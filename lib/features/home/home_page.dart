@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/models.dart';
 import '../../providers.dart';
 import '../../services/profile_store.dart';
+import '../overrides/override_editor_page.dart';
 import '../proxies/proxies_providers.dart';
 import '../profiles/import_sheet.dart';
 
@@ -131,6 +132,13 @@ class _HomePageState extends ConsumerState<HomePage> {
           onReload: current == null
               ? null
               : () => ref.read(coreControllerProvider.notifier).reloadConfig(current!),
+          onOverride: current == null
+              ? null
+              : () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => OverrideEditorPage(profile: current!),
+                    ),
+                  ),
         ),
       ],
     );
@@ -428,6 +436,7 @@ class _ProfileCard extends StatelessWidget {
     required this.onImport,
     required this.onSelect,
     this.onReload,
+    this.onOverride,
   });
 
   final Profile? profile;
@@ -438,6 +447,7 @@ class _ProfileCard extends StatelessWidget {
   final VoidCallback onImport;
   final ValueChanged<Profile> onSelect;
   final Future<void> Function()? onReload;
+  final VoidCallback? onOverride;
 
   @override
   Widget build(BuildContext context) {
@@ -498,6 +508,12 @@ class _ProfileCard extends StatelessWidget {
                       value: running ? (nodeName ?? '—') : '未连接',
                     ),
                   ),
+                  if (onOverride != null)
+                    TextButton.icon(
+                      onPressed: onOverride,
+                      icon: const Icon(Icons.tune, size: 18),
+                      label: const Text('覆写'),
+                    ),
                   if (onReload != null)
                     TextButton.icon(
                       onPressed: running ? onReload : null,

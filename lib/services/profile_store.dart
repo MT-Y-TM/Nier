@@ -2,6 +2,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
+import 'package:yaml/yaml.dart';
+
+import 'config_composer.dart';
 import 'package:path_provider/path_provider.dart';
 
 /// 一个代理配置（订阅或本地文件）。
@@ -153,17 +156,41 @@ class ProfileStore {
     }
   }
 
-  /// 生成最终运行配置。
-  ///
-  /// 当前阶段：原始配置直接作为运行配置（覆写合并将在覆写模块中实现）。
-  Future<String> composeRuntime(Profile profile) async {
+  /// 读取原始配置（YAML → Map）。
+  Future<Map<String, dynamic>> readOriginalMap(Profile profile) async {
     final original = File(profile.originalPath);
     if (!await original.exists()) {
       throw StateError('配置文件不存在: ${profile.originalPath}');
     }
     final content = await original.readAsString();
-    await File(profile.runtimePath).writeAsString(content);
+    final loaded = loadYaml(content);
+    if (loaded is! Map) {
+      throw const FormatException('原始配置必须是 YAML Map');
+    }
+    return toPlainMap(loaded);
+  }
+
+  /// 读取用户覆写（不存在时返回空覆写）。
+  Future<OverrideConfig> readOverride(Profile profile) async {
+    final file = File(profile.overridePath);
+    if (!await file.exists()) return OverrideConfig.empty;
+    return OverrideConfig.fromYaml(await file.readAsString());
+  }
+
+  /// 生成最终运行配置（原始配置 + 覆写合并），写入 runtime.yaml。
+  ///
+  /// 原始 config.yaml 不会被修改；覆写变化后重新调用本方法即可重新生成。
+  Future<String> composeRuntime(Profile profile) async {
+    final yaml = await composeRuntimeYaml(profile);
+    await File(profile.runtimePath).writeAsString(yaml);
     return profile.runtimePath;
+  }
+
+  /// 仅计算最终 YAML（用于预览），不写文件。
+  Future<String> composeRuntimeYaml(Profile profile) async {
+    final base = await readOriginalMap(profile);
+    final override = await readOverride(profile);
+    return ConfigComposer.composeToYaml(base, override);
   }
 
   /// 创建内置的直连测试配置，用于验证 VPN/TUN 链路是否打通。

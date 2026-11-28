@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/models.dart';
 import '../../providers.dart';
 import '../../services/profile_store.dart';
+import '../overrides/override_editor_page.dart';
 import 'import_sheet.dart';
 
 /// 配置管理页：导入、切换、查看与删除配置。
@@ -95,6 +96,11 @@ class ProfilesPage extends ConsumerWidget {
                     ref.invalidate(profilesProvider);
                   },
                   onView: () => _showConfigDialog(context, profile),
+                  onOverride: () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => OverrideEditorPage(profile: profile),
+                    ),
+                  ),
                 );
               },
             );
@@ -143,6 +149,7 @@ class _ProfileTile extends StatelessWidget {
     required this.onUse,
     required this.onDelete,
     required this.onView,
+    required this.onOverride,
   });
 
   final Profile profile;
@@ -150,6 +157,7 @@ class _ProfileTile extends StatelessWidget {
   final VoidCallback onUse;
   final VoidCallback onDelete;
   final VoidCallback onView;
+  final VoidCallback onOverride;
 
   @override
   Widget build(BuildContext context) {
@@ -183,6 +191,7 @@ class _ProfileTile extends StatelessWidget {
               ),
             ),
             IconButton(onPressed: onUse, icon: const Icon(Icons.play_arrow), tooltip: '使用'),
+            IconButton(onPressed: onOverride, icon: const Icon(Icons.tune), tooltip: '配置覆写'),
             IconButton(onPressed: onView, icon: const Icon(Icons.description_outlined), tooltip: '查看配置'),
             IconButton(onPressed: onDelete, icon: const Icon(Icons.delete_outline), tooltip: '删除'),
           ],
