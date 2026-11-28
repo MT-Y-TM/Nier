@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 
 import '../../core/models.dart';
 import '../../providers.dart';
+import '../../ui/app_layout.dart';
 import '../../services/profile_store.dart';
 import 'import_sheet.dart';
 
@@ -130,7 +131,7 @@ class _ProfilesPageState extends ConsumerState<ProfilesPage> {
               );
             }
             return ListView.separated(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+              padding: AppLayout.pagePadding(context, top: 12),
               itemCount: profiles.length,
               separatorBuilder: (_, _) => const SizedBox(height: 10),
               itemBuilder: (context, index) {

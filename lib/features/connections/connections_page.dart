@@ -5,8 +5,24 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models.dart';
 import '../../providers.dart';
+import '../../ui/app_layout.dart';
 
-/// 连接页：查看活动连接并支持断开。
+/// 连接排序方式。
+enum ConnectionSort {
+  upSpeedAsc('当前上传 ↑'),
+  upSpeedDesc('当前上传 ↓'),
+  downSpeedAsc('当前下载 ↑'),
+  downSpeedDesc('当前下载 ↓'),
+  uploadTotalAsc('累计上传 ↑'),
+  uploadTotalDesc('累计上传 ↓'),
+  downloadTotalAsc('累计下载 ↑'),
+  downloadTotalDesc('累计下载 ↓');
+
+  const ConnectionSort(this.label);
+  final String label;
+}
+
+/// 连接页：查看活动连接并支持排序、断开。
 class ConnectionsPage extends ConsumerStatefulWidget {
   const ConnectionsPage({super.key});
 
@@ -18,6 +34,12 @@ class _ConnectionsPageState extends ConsumerState<ConnectionsPage> {
   Timer? _timer;
   ConnectionsSnapshot _snapshot = const ConnectionsSnapshot();
   bool _loading = false;
+  ConnectionSort _sort = ConnectionSort.downloadTotalDesc;
+
+  /// 上一次采样，用于估算每条连接的实时速度（字节/秒）。
+  Map<String, ConnectionInfo> _previous = const {};
+  DateTime? _previousAt;
+  final Map<String, ({int up, int down})> _speeds = {};
 
   @override
   void initState() {
@@ -34,13 +56,21 @@ class _ConnectionsPageState extends ConsumerState<ConnectionsPage> {
   Future<void> _refresh() async {
     final status = ref.read(coreControllerProvider).status;
     if (status.state != CoreState.running) {
-      if (mounted) setState(() => _snapshot = const ConnectionsSnapshot());
+      if (mounted) {
+        setState(() {
+          _snapshot = const ConnectionsSnapshot();
+          _previous = const {};
+          _previousAt = null;
+          _speeds.clear();
+        });
+      }
       return;
     }
     if (_loading) return;
     _loading = true;
     try {
       final snapshot = await ref.read(bridgeProvider).queryConnections();
+      _updateSpeeds(snapshot);
       if (mounted) setState(() => _snapshot = snapshot);
     } catch (_) {
       // 忽略单次查询失败
@@ -49,20 +79,70 @@ class _ConnectionsPageState extends ConsumerState<ConnectionsPage> {
     }
   }
 
+  void _updateSpeeds(ConnectionsSnapshot snapshot) {
+    final now = DateTime.now();
+    final previousAt = _previousAt;
+    final elapsedMs = previousAt == null ? 0 : now.difference(previousAt).inMilliseconds;
+    if (previousAt == null || elapsedMs <= 0) {
+      _previous = {for (final conn in snapshot.connections) conn.id: conn};
+      _previousAt = now;
+      return;
+    }
+    final seconds = elapsedMs / 1000.0;
+    _speeds.clear();
+    for (final conn in snapshot.connections) {
+      final previous = _previous[conn.id];
+      if (previous == null) {
+        _speeds[conn.id] = (up: 0, down: 0);
+        continue;
+      }
+      final up = ((conn.upload - previous.upload) / seconds).round().clamp(0, 1 << 40).toInt();
+      final down = ((conn.download - previous.download) / seconds).round().clamp(0, 1 << 40).toInt();
+      _speeds[conn.id] = (up: up, down: down);
+    }
+    _previous = {for (final conn in snapshot.connections) conn.id: conn};
+    _previousAt = now;
+  }
+
+  int _speedUp(ConnectionInfo conn) => _speeds[conn.id]?.up ?? 0;
+
+  int _speedDown(ConnectionInfo conn) => _speeds[conn.id]?.down ?? 0;
+
+  List<ConnectionInfo> _sorted(List<ConnectionInfo> connections) {
+    final list = [...connections];
+    int compare(ConnectionInfo a, ConnectionInfo b) {
+      final result = switch (_sort) {
+        ConnectionSort.upSpeedAsc => _speedUp(a).compareTo(_speedUp(b)),
+        ConnectionSort.upSpeedDesc => _speedUp(b).compareTo(_speedUp(a)),
+        ConnectionSort.downSpeedAsc => _speedDown(a).compareTo(_speedDown(b)),
+        ConnectionSort.downSpeedDesc => _speedDown(b).compareTo(_speedDown(a)),
+        ConnectionSort.uploadTotalAsc => a.upload.compareTo(b.upload),
+        ConnectionSort.uploadTotalDesc => b.upload.compareTo(a.upload),
+        ConnectionSort.downloadTotalAsc => a.download.compareTo(b.download),
+        ConnectionSort.downloadTotalDesc => b.download.compareTo(a.download),
+      };
+      return result != 0 ? result : a.title.compareTo(b.title);
+    }
+
+    list.sort(compare);
+    return list;
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final running = ref.watch(coreControllerProvider.select((s) => s.status.state == CoreState.running));
+    final running =
+        ref.watch(coreControllerProvider.select((s) => s.status.state == CoreState.running));
 
     if (!running) {
       return _hint(theme, '未连接', '连接 VPN 后这里会显示实时连接');
     }
 
-    final connections = _snapshot.connections;
+    final connections = _sorted(_snapshot.connections);
     return RefreshIndicator(
       onRefresh: _refresh,
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+        padding: AppLayout.pagePadding(context),
         children: [
           Row(
             children: [
@@ -85,13 +165,52 @@ class _ConnectionsPageState extends ConsumerState<ConnectionsPage> {
             '上传 ${TrafficInfo.formatBytes(_snapshot.uploadTotal)} · 下载 ${TrafficInfo.formatBytes(_snapshot.downloadTotal)} · 内存 ${TrafficInfo.formatBytes(_snapshot.memory)}',
             style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 8),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: PopupMenuButton<ConnectionSort>(
+              tooltip: '连接排序',
+              initialValue: _sort,
+              onSelected: (value) => setState(() => _sort = value),
+              itemBuilder: (context) => [
+                for (final value in ConnectionSort.values)
+                  PopupMenuItem<ConnectionSort>(
+                    value: value,
+                    child: Row(
+                      children: [
+                        Expanded(child: Text(value.label)),
+                        if (value == _sort) const Icon(Icons.check, size: 18),
+                      ],
+                    ),
+                  ),
+              ],
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.6),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.sort, size: 18),
+                    const SizedBox(width: 6),
+                    Text('排序：${_sort.label}', style: theme.textTheme.bodySmall),
+                    const Icon(Icons.arrow_drop_down, size: 18),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
           if (connections.isEmpty)
             _hint(theme, '暂无连接', '有流量经过内核时会出现连接记录')
           else
             for (final conn in connections) ...[
               _ConnectionTile(
                 conn: conn,
+                upSpeed: _speedUp(conn),
+                downSpeed: _speedDown(conn),
                 onClose: () async {
                   await ref.read(bridgeProvider).closeConnection(conn.id);
                   await _refresh();
@@ -128,9 +247,16 @@ class _ConnectionsPageState extends ConsumerState<ConnectionsPage> {
 }
 
 class _ConnectionTile extends StatelessWidget {
-  const _ConnectionTile({required this.conn, required this.onClose});
+  const _ConnectionTile({
+    required this.conn,
+    required this.upSpeed,
+    required this.downSpeed,
+    required this.onClose,
+  });
 
   final ConnectionInfo conn;
+  final int upSpeed;
+  final int downSpeed;
   final VoidCallback onClose;
 
   @override
@@ -167,9 +293,23 @@ class _ConnectionTile extends StatelessWidget {
                     ),
                   ],
                   const SizedBox(height: 4),
-                  Text(
-                    '↑ ${TrafficInfo.formatBytes(conn.upload)}  ↓ ${TrafficInfo.formatBytes(conn.download)}',
-                    style: theme.textTheme.labelSmall?.copyWith(color: scheme.onSurfaceVariant),
+                  Wrap(
+                    spacing: 14,
+                    runSpacing: 2,
+                    children: [
+                      Text(
+                        '↑ ${TrafficInfo.formatBytes(upSpeed)}/s',
+                        style: theme.textTheme.labelSmall?.copyWith(color: scheme.primary),
+                      ),
+                      Text(
+                        '↓ ${TrafficInfo.formatBytes(downSpeed)}/s',
+                        style: theme.textTheme.labelSmall?.copyWith(color: scheme.primary),
+                      ),
+                      Text(
+                        '累计 ↑ ${TrafficInfo.formatBytes(conn.upload)} · ↓ ${TrafficInfo.formatBytes(conn.download)}',
+                        style: theme.textTheme.labelSmall?.copyWith(color: scheme.onSurfaceVariant),
+                      ),
+                    ],
                   ),
                 ],
               ),

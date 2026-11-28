@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../providers.dart';
+import '../../ui/app_layout.dart';
 import '../update/update_page.dart';
 import 'about_page.dart';
 import 'theme_settings_page.dart';
@@ -16,7 +17,7 @@ class SettingsPage extends ConsumerWidget {
     final status = ref.watch(coreControllerProvider.select((s) => s.status));
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+      padding: AppLayout.pagePadding(context),
       children: [
         Text('设置', style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700)),
         const SizedBox(height: 16),
@@ -40,32 +41,7 @@ class SettingsPage extends ConsumerWidget {
           subtitle: '版本 ${status.coreVersion.isEmpty ? '' : '· 内核 ${status.coreVersion}'}',
           onTap: () => _push(context, const AboutPage()),
         ),
-        const SizedBox(height: 24),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  '内核状态',
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.w700,
-                    color: theme.colorScheme.primary,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                _InfoRow(
-                  label: '内核版本',
-                  value: status.coreAvailable ? status.coreVersion : '不可用',
-                ),
-                _InfoRow(label: '运行状态', value: _stateLabel(status.state.name)),
-                _InfoRow(label: '工作模式', value: status.mode.label),
-                if (status.error != null) _InfoRow(label: '错误', value: status.error!),
-              ],
-            ),
-          ),
-        ),
+
       ],
     );
   }
@@ -74,20 +50,6 @@ class SettingsPage extends ConsumerWidget {
     Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
   }
 
-  static String _stateLabel(String state) {
-    switch (state) {
-      case 'running':
-        return '已连接';
-      case 'starting':
-        return '正在连接';
-      case 'stopping':
-        return '正在断开';
-      case 'error':
-        return '异常';
-      default:
-        return '未连接';
-    }
-  }
 }
 
 class _SettingsEntryCard extends StatelessWidget {
@@ -141,30 +103,3 @@ class _SettingsEntryCard extends StatelessWidget {
   }
 }
 
-class _InfoRow extends StatelessWidget {
-  const _InfoRow({required this.label, required this.value});
-
-  final String label;
-  final String value;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SizedBox(
-            width: 96,
-            child: Text(
-              label,
-              style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-            ),
-          ),
-          Expanded(child: Text(value, style: theme.textTheme.bodySmall)),
-        ],
-      ),
-    );
-  }
-}

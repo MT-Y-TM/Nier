@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../providers.dart';
+import '../../ui/app_layout.dart';
 import '../update/app_update_controller.dart';
 
 /// 关于页面：应用版本、内核信息与说明。
@@ -17,7 +18,7 @@ class AboutPage extends ConsumerWidget {
     return Scaffold(
       appBar: AppBar(title: const Text('关于')),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
+        padding: AppLayout.pagePadding(context, bottom: 32),
         children: [
           Card(
             child: Padding(

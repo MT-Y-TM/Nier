@@ -3,8 +3,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models.dart';
 import '../../providers.dart';
+import '../../ui/app_layout.dart';
 
-/// 日志页：实时显示内核日志。
+/// 日志页：实时显示内核日志，支持级别过滤与关键字搜索。
 class LogsPage extends ConsumerStatefulWidget {
   const LogsPage({super.key});
 
@@ -14,12 +15,24 @@ class LogsPage extends ConsumerStatefulWidget {
 
 class _LogsPageState extends ConsumerState<LogsPage> {
   int _filter = 0; // 0=全部 1=info 2=warning 3=error
+  final _searchCtrl = TextEditingController();
+  String _query = '';
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final logs = ref.watch(coreControllerProvider.select((s) => s.logs));
+    final query = _query.trim().toLowerCase();
     final filtered = logs.where((log) {
+      if (query.isNotEmpty && !log.message.toLowerCase().contains(query)) {
+        return false;
+      }
       switch (_filter) {
         case 1:
           return !log.isError && !log.isWarning;
@@ -35,7 +48,7 @@ class _LogsPageState extends ConsumerState<LogsPage> {
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
+          padding: AppLayout.pagePadding(context, top: 16, bottom: 8),
           child: Row(
             children: [
               Text('日志', style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700)),
@@ -49,7 +62,35 @@ class _LogsPageState extends ConsumerState<LogsPage> {
           ),
         ),
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 20),
+          padding: EdgeInsets.symmetric(horizontal: AppLayout.horizontalInset(context)),
+          child: TextField(
+            controller: _searchCtrl,
+            onChanged: (value) => setState(() => _query = value),
+            textInputAction: TextInputAction.search,
+            decoration: InputDecoration(
+              isDense: true,
+              hintText: '搜索日志内容',
+              prefixIcon: const Icon(Icons.search, size: 20),
+              suffixIcon: _query.isEmpty
+                  ? null
+                  : IconButton(
+                      tooltip: '清除搜索',
+                      onPressed: () {
+                        _searchCtrl.clear();
+                        setState(() => _query = '');
+                      },
+                      icon: const Icon(Icons.close, size: 18),
+                    ),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+                borderSide: BorderSide(color: theme.colorScheme.outlineVariant),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 8),
+        Padding(
+          padding: EdgeInsets.symmetric(horizontal: AppLayout.horizontalInset(context)),
           child: Wrap(
             spacing: 8,
             children: [
@@ -67,13 +108,15 @@ class _LogsPageState extends ConsumerState<LogsPage> {
           child: filtered.isEmpty
               ? Center(
                   child: Text(
-                    '暂无日志',
-                    style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                    logs.isEmpty ? '暂无日志' : '没有匹配的日志',
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
                   ),
                 )
               : ListView.builder(
                   reverse: true,
-                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+                  padding: AppLayout.pagePadding(context, top: 4),
                   itemCount: filtered.length,
                   itemBuilder: (context, index) {
                     final log = filtered[filtered.length - 1 - index];
