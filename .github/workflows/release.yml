@@ -172,6 +172,17 @@ jobs:
             exit 1
           fi
 
+      - name: Prepare release notes
+        run: |
+          NOTES="release-notes/${GITHUB_REF_NAME}.md"
+          if [ -f "$NOTES" ]; then
+            cp "$NOTES" release-notes.md
+          else
+            echo "## 更新内容" > release-notes.md
+            echo "" >> release-notes.md
+            echo "本次发布 ${GITHUB_REF_NAME}。" >> release-notes.md
+          fi
+
       - name: Download build artifacts
         uses: actions/download-artifact@v8
         with:
@@ -193,7 +204,7 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           name: Nier ${{ github.ref_name }}
-          generate_release_notes: true
+          body_path: release-notes.md
           files: |
             release-assets/*.apk
             release-assets/*.sha256

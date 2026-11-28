@@ -165,14 +165,10 @@ VPN 前台服务使用 `nier_vpn_status` 通知渠道，通知内容包含：
 流量轮询每 1 秒一次，通知栏每 5 秒更新一次以降低系统限流风险。
 Android 13+ 在应用启动时申请 `POST_NOTIFICATIONS` 运行时权限。
 
-### 9. 签名与图标
+### 9. 应用图标
 
-- release 使用本地 keystore 签名，证书主体为 `CN=mt-y-tm`；
-- `android/key.properties`（不入库）提供 `storePassword/keyPassword/keyAlias/storeFile`；
-- keystore `android/app/nier-release.jks` 同样不入库，需在本地生成或备份；
-- 应用图标由 `assests/app_logo.png` 生成，包含传统 mipmap 与自适应图标
-  （`mipmap-anydpi-v26/ic_launcher.xml` + `ic_launcher_foreground.png`）。
-
+应用图标由 `assests/app_logo.png` 生成，包含传统 mipmap 与自适应图标
+（`mipmap-anydpi-v26/ic_launcher.xml` + `ic_launcher_foreground.png`）。
 
 ## 构建
 
@@ -204,7 +200,7 @@ fvm flutter run
 - 通知栏：实时速度/本次累计流量/内存占用/模式，5 秒刷新：通过
 - 订阅刷新：重新下载并覆盖原配置，当前配置运行中热重载：通过
 - 设置二级页：主题与外观、应用更新、关于；更新检查提示尚无 Release：通过
-- release 签名 CN=mt-y-tm，应用图标替换：通过
+- 应用图标替换：通过
 
 ## 已知限制 / 后续计划
 
