@@ -1,0 +1,364 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../models/override_module.dart';
+import '../../providers.dart';
+import '../../services/override_store.dart';
+import '../../services/profile_store.dart';
+import 'override_module_editor_page.dart';
+import 'override_providers.dart';
+
+/// 覆写（顶级模块）：管理可挂载、可排序的配置覆写模块。
+class OverrideModulesPage extends ConsumerWidget {
+  const OverrideModulesPage({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final modulesAsync = ref.watch(overrideModulesProvider);
+    final profilesAsync = ref.watch(profilesProvider);
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('覆写'),
+        actions: [
+          IconButton(
+            tooltip: '新建覆写',
+            onPressed: () => _create(context, ref),
+            icon: const Icon(Icons.add),
+          ),
+        ],
+      ),
+      body: modulesAsync.when(
+        loading: () => const Center(child: CircularProgressIndicator()),
+        error: (error, _) => Center(child: Text('读取覆写失败: $error')),
+        data: (modules) {
+          if (modules.isEmpty) {
+            return _EmptyState(onCreate: () => _create(context, ref));
+          }
+          final profiles = profilesAsync.valueOrNull ?? const <Profile>[];
+          return ListView(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(4, 4, 4, 10),
+                child: Text(
+                  '覆写模块按顺序叠加到配置上：先应用「全局」模块，再应用当前配置挂载的模块。'
+                  '模块只在启用且被挂载（或全局）时生效。',
+                  style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                ),
+              ),
+              for (var index = 0; index < modules.length; index++) ...[
+                _ModuleCard(
+                  module: modules[index],
+                  index: index,
+                  total: modules.length,
+                  profiles: profiles,
+                ),
+                const SizedBox(height: 10),
+              ],
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _create(BuildContext context, WidgetRef ref) async {
+    final store = await OverrideStore.instance();
+    final module = await store.add();
+    ref.invalidate(overrideModulesProvider);
+    if (!context.mounted) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => OverrideModuleEditorPage(moduleId: module.id)),
+    );
+    ref.invalidate(overrideModulesProvider);
+  }
+}
+
+class _EmptyState extends StatelessWidget {
+  const _EmptyState({required this.onCreate});
+
+  final VoidCallback onCreate;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(28),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.tune, size: 56, color: theme.colorScheme.onSurfaceVariant),
+            const SizedBox(height: 16),
+            Text('还没有覆写模块', style: theme.textTheme.titleMedium),
+            const SizedBox(height: 8),
+            Text(
+              '覆写可以在不修改原始订阅的前提下调整 DNS、规则、代理组、TUN 与通用参数。'
+              '模块可以挂载到指定配置，也可以全局应用到所有配置。',
+              textAlign: TextAlign.center,
+              style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+            ),
+            const SizedBox(height: 20),
+            FilledButton.icon(
+              onPressed: onCreate,
+              icon: const Icon(Icons.add),
+              label: const Text('新建覆写'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ModuleCard extends ConsumerWidget {
+  const _ModuleCard({
+    required this.module,
+    required this.index,
+    required this.total,
+    required this.profiles,
+  });
+
+  final OverrideModule module;
+  final int index;
+  final int total;
+  final List<Profile> profiles;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final mountedProfiles = profiles.where((p) => p.overrideIds.contains(module.id)).toList();
+
+    return Card(
+      child: InkWell(
+        onTap: () async {
+          await Navigator.of(context).push(
+            MaterialPageRoute<void>(builder: (_) => OverrideModuleEditorPage(moduleId: module.id)),
+          );
+          ref.invalidate(overrideModulesProvider);
+        },
+        borderRadius: BorderRadius.circular(20),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Switch(
+                    value: module.enabled,
+                    onChanged: (value) async {
+                      final store = await OverrideStore.instance();
+                      await store.update(module.copyWith(enabled: value));
+                      ref.invalidate(overrideModulesProvider);
+                    },
+                  ),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 4,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Text(
+                              module.name,
+                              style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            if (module.global)
+                              _Badge(text: '全局', color: theme.colorScheme.primary),
+                            if (mountedProfiles.isNotEmpty)
+                              _Badge(
+                                text: '挂载 ${mountedProfiles.length}',
+                                color: theme.colorScheme.secondary,
+                              ),
+                            if (module.isEmptyContent)
+                              _Badge(text: '空', color: theme.colorScheme.outline),
+                          ],
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          mountedProfiles.isEmpty
+                              ? (module.global ? '应用到所有配置' : '未挂载到任何配置')
+                              : '挂载：${mountedProfiles.map((p) => p.name).join('、')}',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ],
+                    ),
+                  ),
+                  PopupMenuButton<String>(
+                    tooltip: '更多操作',
+                    onSelected: (action) => _onAction(context, ref, action),
+                    itemBuilder: (context) => [
+                      const PopupMenuItem(value: 'mount', child: Text('挂载与作用范围')),
+                      const PopupMenuItem(value: 'rename', child: Text('重命名')),
+                      const PopupMenuItem(value: 'up', child: Text('上移')),
+                      const PopupMenuItem(value: 'down', child: Text('下移')),
+                      const PopupMenuItem(value: 'delete', child: Text('删除')),
+                    ],
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _onAction(BuildContext context, WidgetRef ref, String action) async {
+    final store = await OverrideStore.instance();
+    switch (action) {
+      case 'mount':
+        if (!context.mounted) return;
+        await _showMountDialog(context, ref, store);
+        break;
+      case 'rename':
+        if (!context.mounted) return;
+        final controller = TextEditingController(text: module.name);
+        final name = await showDialog<String>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('重命名覆写'),
+            content: TextField(
+              controller: controller,
+              autofocus: true,
+              decoration: const InputDecoration(labelText: '名称', border: OutlineInputBorder()),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(context), child: const Text('取消')),
+              FilledButton(
+                onPressed: () => Navigator.pop(context, controller.text.trim()),
+                child: const Text('保存'),
+              ),
+            ],
+          ),
+        );
+        if (name == null || name.isEmpty) return;
+        await store.update(module.copyWith(name: name));
+        ref.invalidate(overrideModulesProvider);
+        break;
+      case 'up':
+        await store.move(module.id, -1);
+        ref.invalidate(overrideModulesProvider);
+        break;
+      case 'down':
+        await store.move(module.id, 1);
+        ref.invalidate(overrideModulesProvider);
+        break;
+      case 'delete':
+        if (!context.mounted) return;
+        final confirmed = await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('删除覆写'),
+            content: Text('确定删除「${module.name}」吗？已挂载的配置会自动解除挂载。'),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('取消')),
+              FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('删除')),
+            ],
+          ),
+        );
+        if (confirmed != true) return;
+        await store.remove(module.id);
+        ref.invalidate(overrideModulesProvider);
+        ref.invalidate(profilesProvider);
+        break;
+    }
+  }
+
+  Future<void> _showMountDialog(BuildContext context, WidgetRef ref, OverrideStore store) async {
+    var global = module.global;
+    final selected = profiles
+        .where((profile) => profile.overrideIds.contains(module.id))
+        .map((profile) => profile.id)
+        .toSet();
+
+    final result = await showDialog<bool>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setState) => AlertDialog(
+          title: const Text('挂载与作用范围'),
+          content: SizedBox(
+            width: double.maxFinite,
+            child: ListView(
+              shrinkWrap: true,
+              children: [
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('应用到所有配置'),
+                  subtitle: const Text('开启后无需单独挂载，对所有配置生效'),
+                  value: global,
+                  onChanged: (value) => setState(() => global = value),
+                ),
+                const Divider(),
+                if (!global)
+                  ...profiles.map(
+                    (profile) => CheckboxListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(profile.name),
+                      value: selected.contains(profile.id),
+                      onChanged: (value) => setState(() {
+                        if (value == true) {
+                          selected.add(profile.id);
+                        } else {
+                          selected.remove(profile.id);
+                        }
+                      }),
+                    ),
+                  )
+                else
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    child: Text(
+                      '全局模式下不需要单独选择配置。',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('取消')),
+            FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('保存')),
+          ],
+        ),
+      ),
+    );
+
+    if (result != true) return;
+    await store.setMounts(
+      module: module,
+      global: global,
+      profileIds: global ? const [] : selected.toList(),
+    );
+    ref.invalidate(overrideModulesProvider);
+    ref.invalidate(profilesProvider);
+  }
+}
+
+class _Badge extends StatelessWidget {
+  const _Badge({required this.text, required this.color});
+
+  final String text;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.16),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Text(text, style: Theme.of(context).textTheme.labelSmall?.copyWith(color: color)),
+    );
+  }
+}

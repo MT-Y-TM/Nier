@@ -5,6 +5,7 @@ import 'package:path/path.dart' as p;
 import 'package:yaml/yaml.dart';
 
 import 'config_composer.dart';
+import 'override_store.dart';
 import 'package:path_provider/path_provider.dart';
 
 /// 一个代理配置（订阅或本地文件）。
@@ -22,6 +23,9 @@ class Profile {
   final DateTime updatedAt;
   final String dirPath;
 
+  /// 挂载的覆写模块 id（按顺序生效）。
+  final List<String> overrideIds;
+
   const Profile({
     required this.id,
     required this.name,
@@ -29,6 +33,7 @@ class Profile {
     required this.dirPath,
     required this.updatedAt,
     this.url,
+    this.overrideIds = const [],
   });
 
   String get originalPath => p.join(dirPath, 'config.yaml');
@@ -38,7 +43,7 @@ class Profile {
 
   bool get hasOverride => File(overridePath).existsSync();
 
-  Profile copyWith({String? name, DateTime? updatedAt}) {
+  Profile copyWith({String? name, DateTime? updatedAt, List<String>? overrideIds}) {
     return Profile(
       id: id,
       name: name ?? this.name,
@@ -46,6 +51,7 @@ class Profile {
       url: url,
       updatedAt: updatedAt ?? this.updatedAt,
       dirPath: dirPath,
+      overrideIds: overrideIds ?? this.overrideIds,
     );
   }
 
@@ -55,6 +61,7 @@ class Profile {
         'type': type,
         'url': url,
         'updatedAt': updatedAt.toIso8601String(),
+        'overrideIds': overrideIds,
       };
 
   static Profile fromMeta(String dirPath, Map<String, dynamic> meta) {
@@ -65,6 +72,7 @@ class Profile {
       url: meta['url'] as String?,
       updatedAt: DateTime.tryParse(meta['updatedAt'] as String? ?? '') ?? DateTime.now(),
       dirPath: dirPath,
+      overrideIds: (meta['overrideIds'] as List? ?? const []).whereType<String>().toList(),
     );
   }
 }
@@ -156,6 +164,11 @@ class ProfileStore {
     }
   }
 
+  /// 保存配置挂载的覆写模块 id 列表。
+  Future<void> setOverrideIds(Profile profile, List<String> ids) async {
+    await saveMeta(profile.copyWith(overrideIds: ids, updatedAt: DateTime.now()));
+  }
+
   /// 读取原始配置（YAML → Map）。
   Future<Map<String, dynamic>> readOriginalMap(Profile profile) async {
     final original = File(profile.originalPath);
@@ -170,14 +183,16 @@ class ProfileStore {
     return toPlainMap(loaded);
   }
 
-  /// 读取用户覆写（不存在时返回空覆写）。
+  /// 读取旧版单配置覆写（不存在时返回空覆写）。
+  ///
+  /// 新版本使用「覆写模块 + 挂载」，这里仅为兼容旧数据保留。
   Future<OverrideConfig> readOverride(Profile profile) async {
     final file = File(profile.overridePath);
     if (!await file.exists()) return OverrideConfig.empty;
     return OverrideConfig.fromYaml(await file.readAsString());
   }
 
-  /// 生成最终运行配置（原始配置 + 覆写合并），写入 runtime.yaml。
+  /// 生成最终运行配置（原始配置 + 挂载的覆写模块），写入 runtime.yaml。
   ///
   /// 原始 config.yaml 不会被修改；覆写变化后重新调用本方法即可重新生成。
   Future<String> composeRuntime(Profile profile) async {
@@ -188,9 +203,28 @@ class ProfileStore {
 
   /// 仅计算最终 YAML（用于预览），不写文件。
   Future<String> composeRuntimeYaml(Profile profile) async {
-    final base = await readOriginalMap(profile);
-    final override = await readOverride(profile);
-    return ConfigComposer.composeToYaml(base, override);
+    var working = await readOriginalMap(profile);
+
+    // 依次应用：全局覆写模块 → 当前配置挂载的覆写模块（按挂载顺序）
+    final overrideStore = await OverrideStore.instance();
+    final modules = await overrideStore.modulesForProfile(profile);
+    for (final module in modules) {
+      if (module.content.trim().isEmpty) continue;
+      try {
+        final override = OverrideConfig.fromYaml(module.content);
+        working = ConfigComposer.compose(working, override);
+      } on FormatException catch (e) {
+        throw FormatException('覆写「${module.name}」无效：${e.message}');
+      }
+    }
+
+    // 兼容旧版本保存的单配置 override.yaml
+    final legacy = await readOverride(profile);
+    if (!legacy.isEmpty) {
+      working = ConfigComposer.compose(working, legacy);
+    }
+
+    return YamlWriter.write(working);
   }
 
   /// 创建内置的直连测试配置，用于验证 VPN/TUN 链路是否打通。

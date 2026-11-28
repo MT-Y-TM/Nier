@@ -250,7 +250,7 @@ class CoreController extends StateNotifier<CoreRuntimeState> {
   }
 }
 
-/// 主导航当前 Tab（首页=0，代理=1，连接=2，日志=3，设置=4）。
+/// 主导航当前 Tab（首页=0，代理=1，连接=2，日志=3，覆写=4，设置=5）。
 final shellTabProvider = StateProvider<int>((ref) => 0);
 
 /// 运行中内核的分流规则。

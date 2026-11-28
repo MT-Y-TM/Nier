@@ -5,6 +5,7 @@ import '../../providers.dart';
 import '../connections/connections_page.dart';
 import '../home/home_page.dart';
 import '../logs/logs_page.dart';
+import '../overrides/override_modules_page.dart';
 import '../proxies/proxies_page.dart';
 import '../settings/settings_page.dart';
 
@@ -16,6 +17,7 @@ class MainShell extends ConsumerWidget {
     ProxiesPage(),
     ConnectionsPage(),
     LogsPage(),
+    OverrideModulesPage(),
     SettingsPage(),
   ];
 
@@ -38,6 +40,7 @@ class MainShell extends ConsumerWidget {
           NavigationDestination(icon: Icon(Icons.swap_vert), label: '代理'),
           NavigationDestination(icon: Icon(Icons.swap_horiz), label: '连接'),
           NavigationDestination(icon: Icon(Icons.article_outlined), label: '日志'),
+          NavigationDestination(icon: Icon(Icons.tune), label: '覆写'),
           NavigationDestination(icon: Icon(Icons.settings_outlined), label: '设置'),
         ],
       ),
