@@ -86,6 +86,9 @@ class NierVpnService : VpnService() {
         CoreManager.markStarting()
         CoreManager.onServiceCreate(this)
         CoreManager.ensureInitialized(this)
+        CoreManager.registerNotificationUpdater { up, down, upTotal, downTotal, memoryBytes ->
+            updateTrafficNotification(up, down, upTotal, downTotal, memoryBytes)
+        }
 
         worker = Thread({
             var error: String? = null
@@ -161,6 +164,7 @@ class NierVpnService : VpnService() {
 
     private fun shutDown(reason: String?) {
         if (!started.compareAndSet(true, false)) return
+        CoreManager.registerNotificationUpdater(null)
         CoreManager.markStopping()
         CoreManager.shutdown()
         runCatching { tunInterface?.close() }
@@ -177,6 +181,7 @@ class NierVpnService : VpnService() {
         if (started.get()) {
             CoreManager.shutdown()
         }
+        CoreManager.registerNotificationUpdater(null)
         CoreManager.onServiceDestroy()
         CoreManager.markStopped()
         runCatching { tunInterface?.close() }
@@ -202,7 +207,7 @@ class NierVpnService : VpnService() {
         manager.createNotificationChannel(channel)
     }
 
-    private fun buildNotification(title: String, text: String): Notification {
+    private fun buildNotification(title: String, text: String, bigText: String = text): Notification {
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Notification.Builder(this, CHANNEL_ID)
         } else {
@@ -218,8 +223,10 @@ class NierVpnService : VpnService() {
         return builder
             .setContentTitle(title)
             .setContentText(text)
+            .setStyle(Notification.BigTextStyle().bigText(bigText))
             .setSmallIcon(R.drawable.ic_nier_notification)
             .setOngoing(true)
+            .setOnlyAlertOnce(true)
             .setContentIntent(contentIntent)
             .build()
     }
@@ -229,6 +236,45 @@ class NierVpnService : VpnService() {
             val manager = getSystemService(NotificationManager::class.java)
             manager.notify(NOTIFICATION_ID, buildNotification("Nier", text))
         }
+    }
+
+    /** 把实时速度、本次连接累计流量与进程内存占用更新到通知栏。 */
+    private fun updateTrafficNotification(
+        up: Long,
+        down: Long,
+        upTotal: Long,
+        downTotal: Long,
+        memoryBytes: Long,
+    ) {
+        val modeLabel = when (CoreManager.mode) {
+            CoreManager.MODE_DIRECT -> "直连"
+            CoreManager.MODE_GLOBAL -> "全局"
+            else -> "规则"
+        }
+        val text = "↑ ${formatBytes(up)}/s   ↓ ${formatBytes(down)}/s"
+        val bigText = buildString {
+            append("本次连接：↑ ").append(formatBytes(upTotal))
+            append("   ↓ ").append(formatBytes(downTotal))
+            append('\n')
+            append("内存占用：").append(formatBytes(memoryBytes))
+            append("   模式：").append(modeLabel)
+        }
+        runCatching {
+            val manager = getSystemService(NotificationManager::class.java)
+            manager.notify(NOTIFICATION_ID, buildNotification("Nier · 已连接", text, bigText))
+        }
+    }
+
+    private fun formatBytes(bytes: Long): String {
+        if (bytes < 1024) return "$bytes B"
+        val units = arrayOf("KB", "MB", "GB", "TB")
+        var value = bytes.toDouble() / 1024
+        var index = 0
+        while (value >= 1024 && index < units.size - 1) {
+            value /= 1024
+            index++
+        }
+        return String.format("%.1f %s", value, units[index])
     }
 
     private fun startForegroundCompat(notification: Notification) {

@@ -1,10 +1,13 @@
 package com.nier.client.core
 
+import android.app.ActivityManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.net.VpnService
+import android.os.Debug
 import android.os.Handler
 import android.os.Looper
+import android.os.Process
 import android.util.Log
 import org.json.JSONObject
 import java.io.File
@@ -341,8 +344,27 @@ object CoreManager : LogListener, SocketProtector {
 
     // ===== 流量轮询 =====
 
+    /** 通知栏更新回调：由 NierVpnService 注册，用于展示实时速度/累计流量/内存占用。 */
+    @Volatile
+    var notificationUpdater: ((up: Long, down: Long, upTotal: Long, downTotal: Long, memoryBytes: Long) -> Unit)? = null
+
+    fun registerNotificationUpdater(updater: ((Long, Long, Long, Long, Long) -> Unit)?) {
+        notificationUpdater = updater
+    }
+
+    private fun processMemoryBytes(): Long {
+        val ctx = appContext ?: return 0L
+        return runCatching {
+            val manager = ctx.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+            val info = manager.getProcessMemoryInfo(intArrayOf(Process.myPid())).firstOrNull()
+                ?: return 0L
+            info.totalPss.toLong() * 1024L
+        }.getOrDefault(0L)
+    }
+
     private fun startTrafficLoop() {
         stopTrafficLoop()
+        var tick = 0
         val runnable = object : Runnable {
             override fun run() {
                 if (state != State.RUNNING) return
@@ -350,15 +372,24 @@ object CoreManager : LogListener, SocketProtector {
                 if (json != null) {
                     runCatching {
                         val obj = JSONObject(json)
+                        val up = obj.optLong("up")
+                        val down = obj.optLong("down")
+                        val upTotal = obj.optLong("upTotal")
+                        val downTotal = obj.optLong("downTotal")
                         emit(
                             mapOf(
                                 "type" to "traffic",
-                                "up" to obj.optLong("up"),
-                                "down" to obj.optLong("down"),
-                                "upTotal" to obj.optLong("upTotal"),
-                                "downTotal" to obj.optLong("downTotal")
+                                "up" to up,
+                                "down" to down,
+                                "upTotal" to upTotal,
+                                "downTotal" to downTotal
                             )
                         )
+                        // 通知栏每 5 秒刷新一次，避免系统因更新过快而限流/折叠
+                        tick++
+                        if (tick % 5 == 1) {
+                            notificationUpdater?.invoke(up, down, upTotal, downTotal, processMemoryBytes())
+                        }
                     }
                 }
                 mainHandler.postDelayed(this, 1000L)

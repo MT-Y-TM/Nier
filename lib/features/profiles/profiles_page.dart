@@ -1,20 +1,90 @@
+import 'dart:convert';
 import 'dart:io' as io;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:http/http.dart' as http;
 
 import '../../core/models.dart';
 import '../../providers.dart';
 import '../../services/profile_store.dart';
-import '../overrides/override_editor_page.dart';
 import 'import_sheet.dart';
 
-/// 配置管理页：导入、切换、查看与删除配置。
-class ProfilesPage extends ConsumerWidget {
+/// 配置管理页：导入、切换、刷新订阅、查看与删除配置。
+class ProfilesPage extends ConsumerStatefulWidget {
   const ProfilesPage({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<ProfilesPage> createState() => _ProfilesPageState();
+}
+
+class _ProfilesPageState extends ConsumerState<ProfilesPage> {
+  final Set<String> _refreshing = {};
+
+  Future<void> _refreshProfile(Profile profile) async {
+    final url = profile.url;
+    if (url == null || url.isEmpty) {
+      _snack('该配置不是订阅链接，无法刷新');
+      return;
+    }
+    if (_refreshing.contains(profile.id)) return;
+    setState(() => _refreshing.add(profile.id));
+    try {
+      final response = await http.get(
+        Uri.parse(url),
+        headers: const {
+          'User-Agent': 'clash.meta/1.19.34',
+          'Accept': 'text/plain, application/yaml, */*',
+        },
+      ).timeout(const Duration(seconds: 30));
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw Exception('HTTP ${response.statusCode}');
+      }
+      var content = utf8.decode(response.bodyBytes, allowMalformed: true);
+      final trimmed = content.trim();
+      if (trimmed.isEmpty) {
+        throw Exception('订阅内容为空');
+      }
+      // 订阅可能是 Base64 编码的 Clash 配置
+      if (!trimmed.contains('proxies:') && !trimmed.contains('proxy-groups:')) {
+        try {
+          final decoded = utf8.decode(
+            base64Decode(trimmed.replaceAll(RegExp(r'\s'), '')),
+            allowMalformed: true,
+          );
+          if (decoded.contains('proxies:') || decoded.contains('proxy-groups:')) {
+            content = decoded;
+          }
+        } catch (_) {
+          // 不是 Base64，按原文处理
+        }
+      }
+
+      final store = await ProfileStore.instance();
+      await store.saveOriginal(profile, content);
+      if (!mounted) return;
+      ref.invalidate(profilesProvider);
+
+      final currentId = ref.read(currentProfileIdProvider);
+      final running = ref.read(coreControllerProvider).status.state == CoreState.running;
+      if (currentId == profile.id && running) {
+        await ref.read(coreControllerProvider.notifier).reloadConfig(profile);
+      }
+      _snack('订阅已刷新：${profile.name}');
+    } catch (e) {
+      _snack('刷新失败：$e');
+    } finally {
+      if (mounted) setState(() => _refreshing.remove(profile.id));
+    }
+  }
+
+  void _snack(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final profilesAsync = ref.watch(profilesProvider);
     final currentId = ref.watch(currentProfileIdProvider);
     final theme = Theme.of(context);
@@ -62,12 +132,13 @@ class ProfilesPage extends ConsumerWidget {
             return ListView.separated(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
               itemCount: profiles.length,
-              separatorBuilder: (_, __) => const SizedBox(height: 10),
+              separatorBuilder: (_, _) => const SizedBox(height: 10),
               itemBuilder: (context, index) {
                 final profile = profiles[index];
                 return _ProfileTile(
                   profile: profile,
                   selected: profile.id == currentId,
+                  refreshing: _refreshing.contains(profile.id),
                   onUse: () async {
                     await ref.read(currentProfileIdProvider.notifier).select(profile.id);
                     final status = ref.read(coreControllerProvider).status;
@@ -75,6 +146,9 @@ class ProfilesPage extends ConsumerWidget {
                       await ref.read(coreControllerProvider.notifier).reloadConfig(profile);
                     }
                   },
+                  onRefresh: profile.url?.isNotEmpty == true
+                      ? () => _refreshProfile(profile)
+                      : null,
                   onDelete: () async {
                     final confirmed = await showDialog<bool>(
                       context: context,
@@ -96,11 +170,6 @@ class ProfilesPage extends ConsumerWidget {
                     ref.invalidate(profilesProvider);
                   },
                   onView: () => _showConfigDialog(context, profile),
-                  onOverride: () => Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => OverrideEditorPage(profile: profile),
-                    ),
-                  ),
                 );
               },
             );
@@ -146,55 +215,67 @@ class _ProfileTile extends StatelessWidget {
   const _ProfileTile({
     required this.profile,
     required this.selected,
+    required this.refreshing,
     required this.onUse,
     required this.onDelete,
     required this.onView,
-    required this.onOverride,
+    required this.onRefresh,
   });
 
   final Profile profile;
   final bool selected;
+  final bool refreshing;
   final VoidCallback onUse;
   final VoidCallback onDelete;
   final VoidCallback onView;
-  final VoidCallback onOverride;
+  final Future<void> Function()? onRefresh;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     return Card(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
-        child: Row(
-          children: [
-            Icon(
-              selected ? Icons.check_circle : Icons.circle_outlined,
-              color: selected ? scheme.primary : scheme.outline,
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    profile.name,
-                    style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    '${_typeLabel(profile.type)} · ${_formatTime(profile.updatedAt)}',
-                    style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
-                  ),
-                ],
+      child: InkWell(
+        onTap: onUse,
+        borderRadius: BorderRadius.circular(20),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
+          child: Row(
+            children: [
+              Icon(
+                selected ? Icons.check_circle : Icons.circle_outlined,
+                color: selected ? scheme.primary : scheme.outline,
               ),
-            ),
-            IconButton(onPressed: onUse, icon: const Icon(Icons.play_arrow), tooltip: '使用'),
-            IconButton(onPressed: onOverride, icon: const Icon(Icons.tune), tooltip: '配置覆写'),
-            IconButton(onPressed: onView, icon: const Icon(Icons.description_outlined), tooltip: '查看配置'),
-            IconButton(onPressed: onDelete, icon: const Icon(Icons.delete_outline), tooltip: '删除'),
-          ],
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      profile.name,
+                      style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '${_typeLabel(profile.type)} · ${_formatTime(profile.updatedAt)}',
+                      style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+                    ),
+                  ],
+                ),
+              ),
+              if (onRefresh != null)
+                IconButton(
+                  onPressed: refreshing ? null : onRefresh,
+                  tooltip: '刷新订阅',
+                  icon: refreshing
+                      ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                      : const Icon(Icons.refresh),
+                ),
+              IconButton(onPressed: onView, icon: const Icon(Icons.description_outlined), tooltip: '查看配置'),
+              IconButton(onPressed: onDelete, icon: const Icon(Icons.delete_outline), tooltip: '删除'),
+            ],
+          ),
         ),
       ),
     );

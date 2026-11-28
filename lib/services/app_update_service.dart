@@ -1,0 +1,589 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:http/http.dart' as http;
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import '../models/update_release.dart';
+
+/// 下载进度快照。
+class UpdateDownloadProgress {
+  const UpdateDownloadProgress({
+    required this.receivedBytes,
+    this.totalBytes,
+    this.speedBytesPerSecond = 0,
+  });
+
+  final int receivedBytes;
+  final int? totalBytes;
+  final double speedBytesPerSecond;
+
+  /// 0..1；总大小未知时为 null。
+  double? get progress {
+    final total = totalBytes;
+    if (total == null || total <= 0) {
+      return null;
+    }
+    return (receivedBytes / total).clamp(0.0, 1.0).toDouble();
+  }
+
+  int? get percent {
+    final value = progress;
+    return value == null ? null : (value * 100).round();
+  }
+
+  String get receivedLabel => formatBytes(receivedBytes);
+
+  String? get totalLabel {
+    final total = totalBytes;
+    return total == null || total <= 0 ? null : formatBytes(total);
+  }
+
+  String get speedLabel => formatSpeed(speedBytesPerSecond);
+}
+
+/// 安装（实际上只是下载完成）结果状态。
+///
+/// nier 不修改 AndroidManifest、也不使用 FileProvider，因此不能在应用内
+/// 拉起系统安装器；下载完成后由 UI 引导用户打开 Release 页面手动安装。
+enum UpdateInstallStatus {
+  /// 已下载并通过完整性校验，可在文件管理器中找到该 APK。
+  downloaded,
+
+  /// 复用了缓存目录中已有的、完整性校验通过的 APK。
+  reusedDownload,
+
+  /// 已打开（或应当打开）Release 网页。
+  openedReleasePage,
+}
+
+/// 下载结果。服务不直接安装，只返回文件路径与提示文案。
+class UpdateInstallResult {
+  const UpdateInstallResult({
+    required this.status,
+    this.filePath,
+    this.message,
+  });
+
+  final UpdateInstallStatus status;
+  final String? filePath;
+  final String? message;
+}
+
+/// 更新流程中的错误类型，[label] 为中文提示。
+enum AppUpdateErrorType {
+  notConfigured,
+  noPublishedRelease,
+  networkUnavailable,
+  serviceUnavailable,
+  missingAndroidAsset,
+  downloadFailed,
+  integrityMismatch,
+  openReleasePageFailed,
+  unknown,
+}
+
+extension AppUpdateErrorLabel on AppUpdateErrorType {
+  String get label {
+    return switch (this) {
+      AppUpdateErrorType.notConfigured => '更新源未配置',
+      AppUpdateErrorType.noPublishedRelease => '尚未发布可用版本',
+      AppUpdateErrorType.networkUnavailable => '网络不可用，请检查网络后重试',
+      AppUpdateErrorType.serviceUnavailable => '更新服务暂时不可用，请稍后重试',
+      AppUpdateErrorType.missingAndroidAsset => '该版本没有可用的 Android APK',
+      AppUpdateErrorType.downloadFailed => 'APK 下载失败，请重试',
+      AppUpdateErrorType.integrityMismatch => 'APK 下载不完整，请重试',
+      AppUpdateErrorType.openReleasePageFailed => '无法打开 Release 页面',
+      AppUpdateErrorType.unknown => '更新失败，请稍后重试',
+    };
+  }
+}
+
+/// 更新模块统一异常。
+class AppUpdateException implements Exception {
+  const AppUpdateException(this.type, {this.statusCode, this.details});
+
+  final AppUpdateErrorType type;
+  final int? statusCode;
+  final String? details;
+
+  String get message {
+    final detail = details?.trim();
+    if (detail == null || detail.isEmpty) {
+      return type.label;
+    }
+    return '${type.label}：$detail';
+  }
+
+  @override
+  String toString() => 'AppUpdateException(${type.name}): $message';
+}
+
+/// 应用更新服务抽象，方便测试与替换更新源。
+abstract class AppUpdateService {
+  /// 是否已配置 GitHub owner/repo。
+  bool get isConfigured;
+
+  /// 查询最新 Release；已是最新时返回 null。
+  Future<UpdateRelease?> checkForUpdate({required String currentVersion});
+
+  /// 下载 APK 到缓存目录，不直接安装。
+  Future<UpdateInstallResult> downloadUpdate(
+    UpdateRelease release, {
+    void Function(UpdateDownloadProgress progress)? onProgress,
+  });
+
+  /// 用系统浏览器打开 Release 页面。
+  Future<void> openReleasePage(UpdateRelease release);
+
+  /// 清理缓存目录中已下载的 APK / 临时文件，返回删除数量。
+  Future<int> clearCachedDownloads();
+
+  void dispose();
+}
+
+/// 基于 GitHub Releases API 的更新服务（Android 优先）。
+class GithubAppUpdateService implements AppUpdateService {
+  GithubAppUpdateService({
+    this.owner = '',
+    this.repo = '',
+    http.Client? client,
+    Future<Directory> Function()? cacheDirectory,
+    this.checkTimeout = const Duration(seconds: 20),
+    this.downloadTimeout = const Duration(minutes: 10),
+  }) : _client = client ?? http.Client(),
+       _cacheDirectory = cacheDirectory;
+
+  static const String _userAgent = 'Nier-Android-Client';
+  static const String _apiHost = 'api.github.com';
+  static const String _apiVersion = '2022-11-28';
+
+  /// GitHub 仓库 owner，默认留空，由调用方（main/providers）注入。
+  final String owner;
+
+  /// GitHub 仓库名，默认留空。
+  final String repo;
+
+  /// 检查更新的网络超时。
+  final Duration checkTimeout;
+
+  /// 下载 APK 的网络超时。
+  final Duration downloadTimeout;
+
+  final http.Client _client;
+  final Future<Directory> Function()? _cacheDirectory;
+
+  @override
+  bool get isConfigured => owner.trim().isNotEmpty && repo.trim().isNotEmpty;
+
+  @override
+  Future<UpdateRelease?> checkForUpdate({
+    required String currentVersion,
+  }) async {
+    if (!isConfigured) {
+      throw const AppUpdateException(AppUpdateErrorType.notConfigured);
+    }
+    final uri = Uri.https(
+      _apiHost,
+      '/repos/${owner.trim()}/${repo.trim()}/releases/latest',
+    );
+    late final http.Response response;
+    try {
+      response = await _client
+          .get(
+            uri,
+            headers: const {
+              'Accept': 'application/vnd.github+json',
+              'X-GitHub-Api-Version': _apiVersion,
+              'User-Agent': _userAgent,
+            },
+          )
+          .timeout(checkTimeout);
+    } on TimeoutException {
+      debugPrint('[AppUpdate] 检查更新超时: $uri');
+      throw const AppUpdateException(
+        AppUpdateErrorType.networkUnavailable,
+        details: '请求超时',
+      );
+    } on SocketException catch (error) {
+      debugPrint('[AppUpdate] 检查更新网络错误: ${error.message}');
+      throw AppUpdateException(
+        AppUpdateErrorType.networkUnavailable,
+        details: error.message,
+      );
+    } on http.ClientException catch (error) {
+      debugPrint('[AppUpdate] 检查更新请求失败: ${error.message}');
+      throw AppUpdateException(
+        AppUpdateErrorType.networkUnavailable,
+        details: error.message,
+      );
+    }
+
+    if (response.statusCode == 404) {
+      throw const AppUpdateException(
+        AppUpdateErrorType.noPublishedRelease,
+        statusCode: 404,
+      );
+    }
+    if (response.statusCode == 403 || response.statusCode == 429) {
+      throw AppUpdateException(
+        AppUpdateErrorType.serviceUnavailable,
+        statusCode: response.statusCode,
+        details: 'GitHub API 访问频率受限',
+      );
+    }
+    if (response.statusCode != 200) {
+      throw AppUpdateException(
+        AppUpdateErrorType.serviceUnavailable,
+        statusCode: response.statusCode,
+        details: 'HTTP ${response.statusCode}',
+      );
+    }
+
+    final UpdateRelease release;
+    try {
+      final decoded = jsonDecode(response.body);
+      if (decoded is! Map<String, dynamic>) {
+        throw const FormatException('响应不是 JSON 对象');
+      }
+      release = UpdateRelease.fromJson(decoded);
+    } catch (error) {
+      debugPrint('[AppUpdate] 解析 Release 失败: $error');
+      throw const AppUpdateException(
+        AppUpdateErrorType.serviceUnavailable,
+        details: '返回数据格式异常',
+      );
+    }
+
+    debugPrint(
+      '[AppUpdate] 最新版本 ${release.version}，当前版本 $currentVersion，'
+      '资产 ${release.assets.length} 个，APK=${release.androidApkAsset?.name ?? '无'}',
+    );
+    if (!isNewerVersion(release.version, currentVersion)) {
+      return null;
+    }
+    return release;
+  }
+
+  @override
+  Future<UpdateInstallResult> downloadUpdate(
+    UpdateRelease release, {
+    void Function(UpdateDownloadProgress progress)? onProgress,
+  }) async {
+    if (!isConfigured) {
+      throw const AppUpdateException(AppUpdateErrorType.notConfigured);
+    }
+    final asset = release.androidApkAsset;
+    if (asset == null) {
+      throw const AppUpdateException(
+        AppUpdateErrorType.missingAndroidAsset,
+        details: '未找到 arm64 / universal 的 .apk 资产',
+      );
+    }
+
+    late final Directory directory;
+    try {
+      directory = await _updatesDirectory();
+      await directory.create(recursive: true);
+    } catch (error) {
+      debugPrint('[AppUpdate] 无法访问缓存目录: $error');
+      throw const AppUpdateException(
+        AppUpdateErrorType.downloadFailed,
+        details: '无法访问应用缓存目录',
+      );
+    }
+    final versionToken = RegExp(r'^[0-9A-Za-z.+_-]+$').hasMatch(release.version)
+        ? release.version
+        : 'latest';
+    final fileName = 'nier-v$versionToken-${_sanitizeFileName(asset.name)}';
+    final apkFile = File(p.join(directory.path, fileName));
+    final partFile = File('${apkFile.path}.part');
+
+    // 缓存命中：文件大小与 Release 资产一致时直接复用，避免重复下载。
+    if (await _isCompleteFile(apkFile, asset)) {
+      debugPrint('[AppUpdate] 复用已下载的 APK: ${apkFile.path}');
+      final cachedBytes = await apkFile.length();
+      onProgress?.call(
+        UpdateDownloadProgress(
+          receivedBytes: cachedBytes,
+          totalBytes: cachedBytes,
+        ),
+      );
+      return UpdateInstallResult(
+        status: UpdateInstallStatus.reusedDownload,
+        filePath: apkFile.path,
+        message: '已复用缓存中的安装包',
+      );
+    }
+
+    final request = http.Request('GET', Uri.parse(asset.browserDownloadUrl));
+    request.headers.addAll(const {
+      'Accept': 'application/octet-stream',
+      'User-Agent': _userAgent,
+    });
+
+    RandomAccessFile? output;
+    try {
+      final response = await _client.send(request).timeout(downloadTimeout);
+      if (response.statusCode != 200) {
+        await response.stream.listen((_) {}).cancel();
+        throw AppUpdateException(
+          AppUpdateErrorType.downloadFailed,
+          statusCode: response.statusCode,
+          details: 'HTTP ${response.statusCode}',
+        );
+      }
+
+      final declaredBytes = response.contentLength;
+      final totalBytes = (declaredBytes != null && declaredBytes > 0)
+          ? declaredBytes
+          : (asset.size > 0 ? asset.size : null);
+      debugPrint(
+        '[AppUpdate] 开始下载 ${asset.name}，content-length=$declaredBytes，'
+        '资产大小=${asset.size}',
+      );
+
+      output = await partFile.open(mode: FileMode.write);
+      var receivedBytes = 0;
+      final stopwatch = Stopwatch()..start();
+      await for (final chunk in response.stream.timeout(downloadTimeout)) {
+        await output.writeFrom(chunk);
+        receivedBytes += chunk.length;
+        if (totalBytes != null && receivedBytes > totalBytes) {
+          throw const AppUpdateException(
+            AppUpdateErrorType.integrityMismatch,
+            details: '下载数据超过声明大小',
+          );
+        }
+        final elapsedMs = stopwatch.elapsedMilliseconds;
+        final speed = elapsedMs <= 0 ? 0.0 : receivedBytes * 1000 / elapsedMs;
+        onProgress?.call(
+          UpdateDownloadProgress(
+            receivedBytes: receivedBytes,
+            totalBytes: totalBytes,
+            speedBytesPerSecond: speed.toDouble(),
+          ),
+        );
+      }
+      await output.flush();
+      await output.close();
+      output = null;
+
+      // 完整性校验：优先比对 HTTP content-length，其次比对 Release 资产大小。
+      final actualBytes = await partFile.length();
+      if (totalBytes != null && actualBytes != totalBytes) {
+        throw AppUpdateException(
+          AppUpdateErrorType.integrityMismatch,
+          details: '已下载 $actualBytes 字节，预期 $totalBytes 字节',
+        );
+      }
+      if (asset.size > 0 && actualBytes != asset.size) {
+        debugPrint(
+          '[AppUpdate] 文件大小与 GitHub 资产大小不一致: '
+          'actual=$actualBytes, asset=${asset.size}',
+        );
+      }
+
+      if (await apkFile.exists()) {
+        await apkFile.delete();
+      }
+      final savedFile = await partFile.rename(apkFile.path);
+      debugPrint('[AppUpdate] 下载完成: ${savedFile.path}（$actualBytes 字节）');
+      return UpdateInstallResult(
+        status: UpdateInstallStatus.downloaded,
+        filePath: savedFile.path,
+        message: '下载完成，可打开 Release 页面手动安装',
+      );
+    } on TimeoutException {
+      debugPrint('[AppUpdate] 下载超时: ${asset.browserDownloadUrl}');
+      throw const AppUpdateException(
+        AppUpdateErrorType.downloadFailed,
+        details: '下载超时',
+      );
+    } on AppUpdateException {
+      rethrow;
+    } on FileSystemException catch (error) {
+      debugPrint('[AppUpdate] 写入缓存失败: ${error.message}');
+      throw AppUpdateException(
+        AppUpdateErrorType.downloadFailed,
+        details: '写入缓存目录失败',
+      );
+    } catch (error) {
+      debugPrint('[AppUpdate] 下载异常: $error');
+      throw AppUpdateException(
+        AppUpdateErrorType.downloadFailed,
+        details: error.toString(),
+      );
+    } finally {
+      try {
+        await output?.close();
+      } catch (error) {
+        debugPrint('[AppUpdate] 关闭临时文件失败: $error');
+      }
+      try {
+        if (await partFile.exists()) {
+          await partFile.delete();
+        }
+      } catch (error) {
+        debugPrint('[AppUpdate] 清理临时文件失败: $error');
+      }
+    }
+  }
+
+  @override
+  Future<void> openReleasePage(UpdateRelease release) async {
+    var url = release.htmlUrl.trim();
+    if (url.isEmpty) {
+      if (!isConfigured) {
+        throw const AppUpdateException(AppUpdateErrorType.notConfigured);
+      }
+      url = 'https://github.com/${owner.trim()}/${repo.trim()}/releases/latest';
+    }
+    final uri = Uri.tryParse(url);
+    if (uri == null || !uri.hasScheme) {
+      throw const AppUpdateException(
+        AppUpdateErrorType.openReleasePageFailed,
+        details: 'Release 地址无效',
+      );
+    }
+    try {
+      final launched = await launchUrl(
+        uri,
+        mode: LaunchMode.externalApplication,
+      );
+      if (!launched) {
+        throw const AppUpdateException(
+          AppUpdateErrorType.openReleasePageFailed,
+          details: '没有可打开该链接的应用',
+        );
+      }
+      debugPrint('[AppUpdate] 已打开 Release 页面: $url');
+    } on AppUpdateException {
+      rethrow;
+    } catch (error) {
+      debugPrint('[AppUpdate] 打开 Release 页面失败: $error');
+      throw AppUpdateException(
+        AppUpdateErrorType.openReleasePageFailed,
+        details: error.toString(),
+      );
+    }
+  }
+
+  @override
+  Future<int> clearCachedDownloads() async {
+    final directory = await _updatesDirectory();
+    if (!await directory.exists()) {
+      return 0;
+    }
+    var removed = 0;
+    await for (final entity in directory.list()) {
+      if (entity is! File) {
+        continue;
+      }
+      final name = p.basename(entity.path);
+      if (!name.endsWith('.apk') && !name.endsWith('.part')) {
+        continue;
+      }
+      try {
+        await entity.delete();
+        removed++;
+      } catch (error) {
+        debugPrint('[AppUpdate] 删除缓存失败 ${entity.path}: $error');
+      }
+    }
+    debugPrint('[AppUpdate] 已清理 $removed 个缓存文件');
+    return removed;
+  }
+
+  @override
+  void dispose() {
+    _client.close();
+  }
+
+  Future<Directory> _updatesDirectory() async {
+    if (_cacheDirectory != null) {
+      return _cacheDirectory();
+    }
+    final cache = await getTemporaryDirectory();
+    return Directory(p.join(cache.path, 'updates'));
+  }
+
+  Future<bool> _isCompleteFile(File file, UpdateAsset asset) async {
+    try {
+      if (!await file.exists()) {
+        return false;
+      }
+      final length = await file.length();
+      if (length <= 0) {
+        return false;
+      }
+      return asset.size <= 0 || length == asset.size;
+    } on FileSystemException {
+      return false;
+    }
+  }
+
+  static String _sanitizeFileName(String name) {
+    final sanitized = name.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_').trim();
+    return sanitized.isEmpty ? 'update.apk' : sanitized;
+  }
+}
+
+/// 版本号比较：返回负数表示 left < right。
+List<int> parseVersionNumbers(String value) {
+  final normalized = value.trim().replaceFirst(RegExp(r'^[vV]'), '');
+  final core = normalized.split('-').first.split('+').first;
+  final parts = core.split('.');
+  return [
+    for (var index = 0; index < 3; index++)
+      if (index < parts.length) int.tryParse(parts[index]) ?? 0 else 0,
+  ];
+}
+
+int compareVersions(String left, String right) {
+  final leftParts = parseVersionNumbers(left);
+  final rightParts = parseVersionNumbers(right);
+  for (var index = 0; index < 3; index++) {
+    final delta = leftParts[index].compareTo(rightParts[index]);
+    if (delta != 0) {
+      return delta;
+    }
+  }
+  return 0;
+}
+
+bool isNewerVersion(String candidate, String current) =>
+    compareVersions(candidate, current) > 0;
+
+/// 人类可读的字节大小。
+String formatBytes(int bytes) {
+  const units = <String>['B', 'KB', 'MB', 'GB'];
+  var value = bytes.toDouble();
+  var unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit++;
+  }
+  final digits = unit == 0 ? 0 : 1;
+  return '${value.toStringAsFixed(digits)} ${units[unit]}';
+}
+
+/// 人类可读的下载速度。
+String formatSpeed(double bytesPerSecond) {
+  if (bytesPerSecond <= 0) {
+    return '—';
+  }
+  return '${formatBytes(bytesPerSecond.round())}/s';
+}
+
+/// 默认更新服务：owner/repo 留空，主代理通过 override 或修改默认值注入。
+final appUpdateServiceProvider = Provider<AppUpdateService>((ref) {
+  final service = GithubAppUpdateService(owner: 'MT-Y-TM', repo: 'Nier');
+  ref.onDispose(service.dispose);
+  return service;
+});
