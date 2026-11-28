@@ -95,3 +95,38 @@ docs/ARCHITECTURE.md        架构与设计说明
 ## 许可
 
 本项目内嵌的 mihomo 以 GPL-3.0 发布；分发本应用时需遵守相应许可证要求。
+
+## GitHub Actions 发布流程
+
+`.github/workflows/release.yml` 在推送 tag 时依次执行：
+
+1. **Quality**：`flutter analyze` + `flutter test`；
+2. **Build Android**：安装 NDK 28.2 与 Go 1.24，用 `tool/build_core.sh` 编译 arm64 内核，
+   再构建 release APK（`--target-platform android-arm64`），校验 ABI 与生成 SHA256；
+3. **Publish Release**：校验 tag 与 `pubspec.yaml` 版本一致后，把
+   `nier-<tag>-arm64.apk`（含 `.sha256`）发布到 GitHub Release。
+
+也支持在 Actions 页面手动 `Run workflow`：只跑质量检查与 APK 构建并上传 artifact，不创建 Release。
+
+### 仓库 Secrets（Settings → Secrets and variables → Actions）
+
+| 名称 | 说明 |
+| --- | --- |
+| `ANDROID_KEYSTORE_BASE64` | `android/app/nier-release.jks` 的 Base64 文本 |
+| `ANDROID_KEYSTORE_PASSWORD` | keystore 密码 |
+| `ANDROID_KEY_ALIAS` | key 别名（当前为 `nier`） |
+| `ANDROID_KEY_PASSWORD` | key 密码 |
+
+无需额外 Repository Variables；`GITHUB_TOKEN` 由 Actions 自动提供（workflow 已声明 `contents: write`）。
+
+> 不要提交 keystore、密码或 Base64 文本到仓库。Base64 可在本地用
+> `[Convert]::ToBase64String([IO.File]::ReadAllBytes("android/app/nier-release.jks"))` 生成。
+
+### 发布新版本
+
+```powershell
+# 1. 修改 pubspec.yaml 的 version（例如 0.1.1+2）
+# 2. 提交后打 tag 并推送（推送 tag 即触发构建与发布）
+git tag v0.1.1
+git push origin v0.1.1
+```
