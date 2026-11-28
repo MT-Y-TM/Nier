@@ -11,6 +11,7 @@ import '../../services/profile_store.dart';
 import '../../services/rule_validator.dart';
 import '../../ui/app_layout.dart';
 import 'override_providers.dart';
+import 'rule_editing_controller.dart';
 
 /// 覆写模块编辑器。
 ///
@@ -37,15 +38,24 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
   String? _loadError;
   OverrideModule? _module;
 
-  final _rulesPrependCtrl = TextEditingController();
-  final _rulesAppendCtrl = TextEditingController();
-  final _rulesRemoveCtrl = TextEditingController();
+  final RuleEditingController _rulesPrependCtrl = RuleEditingController();
+  final RuleEditingController _rulesAppendCtrl = RuleEditingController();
+  final RuleEditingController _rulesRemoveCtrl = RuleEditingController();
   final _dnsCtrl = TextEditingController();
   final _groupsCtrl = TextEditingController();
   final _generalCtrl = TextEditingController();
   final _customCtrl = TextEditingController();
   final _tunMtuCtrl = TextEditingController();
   String? _tunStack;
+
+  // 快速录入状态
+  final _quickAddressCtrl = TextEditingController();
+  String _quickType = 'DOMAIN-SUFFIX';
+  String? _quickTarget;
+  bool _quickNoResolve = false;
+
+  /// 是否校验规则动作（策略组/节点）在当前配置中存在。
+  bool _checkRuleTargets = false;
 
   @override
   void initState() {
@@ -66,6 +76,7 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
     _generalCtrl.dispose();
     _customCtrl.dispose();
     _tunMtuCtrl.dispose();
+    _quickAddressCtrl.dispose();
     super.dispose();
   }
 
@@ -189,10 +200,14 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
     setState(() => _saving = true);
     try {
       final override = _buildOverride();
+        Set<String>? knownTargets;
+      if (_checkRuleTargets) {
+        knownTargets = (await ref.read(ruleActionTargetsProvider.future)).toSet();
+      }
       final issues = [
-        ...RuleValidator.validate('前置规则', override.rulesPrepend),
-        ...RuleValidator.validate('追加规则', override.rulesAppend),
-        ...RuleValidator.validate('删除规则', override.rulesRemove),
+        ...RuleValidator.validate('前置规则', override.rulesPrepend, knownTargets: knownTargets),
+        ...RuleValidator.validate('追加规则', override.rulesAppend, knownTargets: knownTargets),
+        ...RuleValidator.validate('删除规则', override.rulesRemove, knownTargets: knownTargets),
       ];
       if (issues.isNotEmpty) {
         _tabController.animateTo(0);
@@ -355,36 +370,278 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
   }
 
   Widget _buildRulesTab() {
+    final knownTargets = _checkRuleTargets
+        ? ref.watch(ruleActionTargetsProvider).valueOrNull?.toSet()
+        : null;
     return ListView(
       padding: AppLayout.pagePadding(context, top: 16, bottom: 32),
       children: [
         _SectionHeader(
           title: '规则覆写（批量编辑）',
-          description: '每行一条规则，可以直接粘贴多行；保存时按行合并到最终配置。',
+          description: '每行一条规则；输入时实时检查语法，错误行会标红。'
+              '也可以使用下方「快速录入」按步骤生成规则。',
         ),
         const SizedBox(height: 12),
+        _buildTargetCheckCard(),
+        const SizedBox(height: 12),
+        _buildQuickFill(),
+        const SizedBox(height: 16),
         _RuleBatchField(
           title: '前置规则',
+          section: '前置规则',
           subtitle: '追加到原始规则最前面，优先级最高',
           controller: _rulesPrependCtrl,
           hint: 'DOMAIN-SUFFIX,example.com,REJECT',
+          knownTargets: knownTargets,
         ),
         const SizedBox(height: 14),
         _RuleBatchField(
           title: '追加规则',
+          section: '追加规则',
           subtitle: '追加到原始规则最后面（一般不需要，MATCH 兜底应留在最后）',
           controller: _rulesAppendCtrl,
           hint: 'DOMAIN-KEYWORD,google,节点选择',
+          knownTargets: knownTargets,
         ),
         const SizedBox(height: 14),
         _RuleBatchField(
           title: '删除原始规则',
+          section: '删除规则',
           subtitle: '每行一条，内容与原始规则完全一致时删除',
           controller: _rulesRemoveCtrl,
           hint: 'MATCH,DIRECT',
+          knownTargets: knownTargets,
         ),
       ],
     );
+  }
+
+  Widget _buildTargetCheckCard() {
+    final theme = Theme.of(context);
+    final targets = ref.watch(ruleActionTargetsProvider).valueOrNull;
+    void toggle() => setState(() => _checkRuleTargets = !_checkRuleTargets);
+    return Card(
+      child: InkWell(
+        onTap: toggle,
+        borderRadius: BorderRadius.circular(20),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 10, 10, 10),
+          child: Row(
+            children: [
+              Icon(Icons.fact_check_outlined, color: theme.colorScheme.primary),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('校验动作是否合法', style: theme.textTheme.titleSmall),
+                    const SizedBox(height: 2),
+                    Text(
+                      _checkRuleTargets
+                          ? (targets == null
+                              ? '正在读取当前配置的策略组/节点…'
+                              : '当前有 ${targets.length} 个可选策略组/节点，不在列表中的动作会被标红')
+                          : '关闭时只检查语法，适合在导入订阅前先批量录入规则',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Switch(
+                value: _checkRuleTargets,
+                onChanged: (value) => setState(() => _checkRuleTargets = value),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  bool get _quickSupportsNoResolve => const {
+        'GEOIP',
+        'IP-ASN',
+        'IP-CIDR',
+        'IP-CIDR6',
+        'IP-SUFFIX',
+        'RULE-SET',
+      }.contains(_quickType);
+
+  Widget _buildQuickFill() {
+    final theme = Theme.of(context);
+    final targetsAsync = ref.watch(ruleActionTargetsProvider);
+    final targets = targetsAsync.valueOrNull ?? const ['DIRECT', 'REJECT'];
+    final target = targets.contains(_quickTarget) ? _quickTarget! : targets.first;
+    final type = _quickType;
+    final preview = type == 'MATCH'
+        ? 'MATCH,$target'
+        : '$type,${_quickAddressCtrl.text.trim().isEmpty ? '<${RuleValidator.payloadHints[type] ?? '内容'}>' : _quickAddressCtrl.text.trim()},'
+            '$target${_quickSupportsNoResolve && _quickNoResolve ? ',no-resolve' : ''}';
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.auto_fix_high_outlined, size: 20, color: theme.colorScheme.primary),
+                const SizedBox(width: 8),
+                Text(
+                  '快速录入',
+                  style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Text(
+              '选择匹配方式和动作，只需要填写要匹配的地址即可生成一条标准规则。',
+              style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+            ),
+            const SizedBox(height: 12),
+            InputDecorator(
+              decoration: const InputDecoration(
+                labelText: '匹配方式',
+                border: OutlineInputBorder(),
+                isDense: true,
+              ),
+              child: DropdownButtonHideUnderline(
+                child: DropdownButton<String>(
+                  value: type,
+                  isExpanded: true,
+                  items: [
+                    for (final item in RuleValidator.ruleTypes.toList()..sort())
+                      DropdownMenuItem(value: item, child: Text(item)),
+                  ],
+                  onChanged: (value) {
+                    if (value == null) return;
+                    setState(() {
+                      _quickType = value;
+                      if (!_quickSupportsNoResolve) _quickNoResolve = false;
+                    });
+                  },
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _quickAddressCtrl,
+              enabled: type != 'MATCH',
+              onChanged: (_) => setState(() {}),
+              decoration: InputDecoration(
+                labelText: type == 'MATCH' ? '匹配内容（MATCH 不需要填写）' : '匹配内容',
+                hintText: RuleValidator.payloadHints[type] ?? '',
+                border: const OutlineInputBorder(),
+                isDense: true,
+              ),
+            ),
+            const SizedBox(height: 10),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Expanded(
+                  child: InputDecorator(
+                    decoration: const InputDecoration(
+                      labelText: '动作（策略组 / 节点）',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                    child: DropdownButtonHideUnderline(
+                      child: DropdownButton<String>(
+                        value: target,
+                        isExpanded: true,
+                        items: [
+                          for (final item in targets)
+                            DropdownMenuItem(value: item, child: Text(item)),
+                        ],
+                        onChanged: (value) => setState(() => _quickTarget = value),
+                      ),
+                    ),
+                  ),
+                ),
+                if (_quickSupportsNoResolve) ...[
+                  const SizedBox(width: 8),
+                  FilterChip(
+                    label: const Text('no-resolve'),
+                    selected: _quickNoResolve,
+                    onSelected: (value) => setState(() => _quickNoResolve = value),
+                  ),
+                ],
+              ],
+            ),
+            const SizedBox(height: 10),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: BoxDecoration(
+                color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.45),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Text(
+                preview,
+                style: theme.textTheme.bodySmall?.copyWith(fontFamily: 'monospace'),
+              ),
+            ),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                FilledButton.icon(
+                  onPressed: () => _addQuickRule(prepend: true),
+                  icon: const Icon(Icons.playlist_add, size: 18),
+                  label: const Text('添加到前置规则'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: () => _addQuickRule(prepend: false),
+                  icon: const Icon(Icons.playlist_add, size: 18),
+                  label: const Text('添加到追加规则'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _addQuickRule({required bool prepend}) {
+    final targets = ref.read(ruleActionTargetsProvider).valueOrNull ?? const ['DIRECT', 'REJECT'];
+    final target = targets.contains(_quickTarget) ? _quickTarget! : targets.first;
+    final type = _quickType;
+    final address = _quickAddressCtrl.text.trim();
+
+    String line;
+    if (type == 'MATCH') {
+      line = 'MATCH,$target';
+    } else {
+      if (address.isEmpty) {
+        _snack('请先填写要匹配的内容');
+        return;
+      }
+      line = '$type,$address,$target';
+      if (_quickSupportsNoResolve && _quickNoResolve) {
+        line = '$line,no-resolve';
+      }
+    }
+
+    final knownTargets = _checkRuleTargets
+        ? ref.read(ruleActionTargetsProvider).valueOrNull?.toSet()
+        : null;
+    final error = RuleValidator.errorFor(line, knownTargets: knownTargets);
+    if (error != null) {
+      _snack('这条规则还不能添加：$error');
+      return;
+    }
+
+    final controller = prepend ? _rulesPrependCtrl : _rulesAppendCtrl;
+    final existing = controller.text.trimRight();
+    controller.text = existing.isEmpty ? line : '$existing\n$line';
+    _quickAddressCtrl.clear();
+    _snack('已添加到${prepend ? '前置' : '追加'}规则');
   }
 
   Widget _buildGroupsTab() {
@@ -559,15 +816,19 @@ class _SectionHeader extends StatelessWidget {
 class _RuleBatchField extends StatelessWidget {
   const _RuleBatchField({
     required this.title,
+    required this.section,
     required this.subtitle,
     required this.controller,
     required this.hint,
+    this.knownTargets,
   });
 
   final String title;
+  final String section;
   final String subtitle;
-  final TextEditingController controller;
+  final RuleEditingController controller;
   final String hint;
+  final Set<String>? knownTargets;
 
   @override
   Widget build(BuildContext context) {
@@ -588,13 +849,67 @@ class _RuleBatchField extends StatelessWidget {
             TextField(
               controller: controller,
               minLines: 5,
-              maxLines: 12,
+              maxLines: 14,
               style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
               decoration: InputDecoration(
                 hintText: hint,
                 alignLabelWithHint: true,
                 border: const OutlineInputBorder(),
               ),
+            ),
+            const SizedBox(height: 8),
+            ValueListenableBuilder<TextEditingValue>(
+              valueListenable: controller,
+              builder: (context, value, _) {
+                final lines = value.text
+                    .split('\n')
+                    .map((line) => line.trim())
+                    .where((line) => line.isNotEmpty)
+                    .toList();
+                if (lines.isEmpty) {
+                  return Text(
+                    '还没有规则，可在上方快速录入',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  );
+                }
+                final issues = RuleValidator.validate(section, lines, knownTargets: knownTargets);
+                if (issues.isEmpty) {
+                  return Row(
+                    children: [
+                      Icon(Icons.check_circle_outline, size: 16, color: Colors.green),
+                      const SizedBox(width: 6),
+                      Text(
+                        '${lines.length} 条规则语法正确',
+                        style: theme.textTheme.labelSmall?.copyWith(color: Colors.green),
+                      ),
+                    ],
+                  );
+                }
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    for (final issue in issues.take(3))
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 2),
+                        child: Text(
+                          '第 ${issue.line} 行：${issue.message}',
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: theme.colorScheme.error,
+                          ),
+                        ),
+                      ),
+                    if (issues.length > 3)
+                      Text(
+                        '… 还有 ${issues.length - 3} 处语法错误',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: theme.colorScheme.error,
+                        ),
+                      ),
+                  ],
+                );
+              },
             ),
           ],
         ),
