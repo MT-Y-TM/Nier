@@ -51,12 +51,23 @@ class _ImportSheetState extends ConsumerState<_ImportSheet> {
     if (url.isEmpty) return _toast('请输入订阅链接');
     setState(() => _busy = true);
     try {
-      final response = await http.get(Uri.parse(url)).timeout(const Duration(seconds: 30));
+      final response = await http.get(
+        Uri.parse(url),
+        headers: const {
+          // 多数机场会按 UA 返回 Clash 配置；使用 Clash 系 UA 避免拿到空内容
+          'User-Agent': 'clash.meta/1.19.34',
+          'Accept': 'text/plain, application/yaml, */*',
+        },
+      ).timeout(const Duration(seconds: 30));
       if (response.statusCode < 200 || response.statusCode >= 300) {
         _toast('下载失败: HTTP ${response.statusCode}');
         return;
       }
       final content = _decodeContent(response.bodyBytes, response.headers);
+      if (content.trim().isEmpty) {
+        _toast('订阅内容为空（HTTP $response.statusCode，可能被服务端拒绝）');
+        return;
+      }
       final store = await ProfileStore.instance();
       final name = _nameController.text.trim().isNotEmpty
           ? _nameController.text.trim()

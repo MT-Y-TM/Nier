@@ -201,6 +201,7 @@ class NierPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChannel.
                     result.error("bad_args", "path is required", null)
                     return
                 }
+                CoreManager.ensureInitialized(ctx)
                 CoreManager.validateConfig(path) { error -> result.success(error) }
             }
 
@@ -209,6 +210,7 @@ class NierPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChannel.
                     result.error("bad_args", "path is required", null)
                     return
                 }
+                CoreManager.ensureInitialized(ctx)
                 CoreManager.loadConfig(path) { error -> result.success(error) }
             }
 

@@ -46,6 +46,9 @@ var defaultFakeIPFilter = []string{
 
 const defaultFakeIPRange = "28.0.0.0/8"
 
+// mihomoCoreVersion 与 android/app/src/main/golang/go.mod 中锁定的 mihomo 版本保持一致。
+const mihomoCoreVersion = "v1.19.34"
+
 func setLastError(err error) string {
 	if err == nil {
 		lastErr = ""
@@ -59,6 +62,11 @@ func lastErrorString() string {
 	return lastErr
 }
 
+func init() {
+	// 库加载即设置内核版本，保证连接前查询也能拿到真实版本号。
+	C.Version = mihomoCoreVersion
+}
+
 func initCore(home, versionName string, sdkVersion int) {
 	coreMu.Lock()
 	defer coreMu.Unlock()
@@ -70,10 +78,7 @@ func initCore(home, versionName string, sdkVersion int) {
 	}
 
 	C.SetHomeDir(home)
-	C.Version = versionName
-	if versionName == "" {
-		C.Version = "nier"
-	}
+	C.Version = mihomoCoreVersion
 
 	coreInited = true
 	log.Infoln("[NIER] core initialized, home: %s, version: %s, sdk: %d", home, versionName, sdkVersion)

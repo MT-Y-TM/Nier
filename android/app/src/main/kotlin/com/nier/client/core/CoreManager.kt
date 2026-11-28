@@ -87,6 +87,9 @@ object CoreManager : LogListener, SocketProtector {
             return
         }
         val home = File(ctx.filesDir, "core").apply { mkdirs() }
+        // 首次启动时把内置 GeoIP/GeoSite 数据解压到内核工作目录：
+        // 部分网络环境无法访问地理数据库下载源，GEOIP 规则会因此加载失败。
+        ensureGeoAssets(ctx, home)
         val versionName = runCatching {
             ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName
         }.getOrNull() ?: "0.0.0"
@@ -97,6 +100,28 @@ object CoreManager : LogListener, SocketProtector {
         coreInitialized = true
         mode = runCatching { NierCore.nativeQueryMode() }.getOrDefault(MODE_RULE)
         Log.i(TAG, "core initialized, version=${coreVersion()}, home=${home.absolutePath}")
+        emitState()
+    }
+
+    /** 把 assets/geo 下的地理数据库复制到内核工作目录（已存在则跳过）。 */
+    private fun ensureGeoAssets(context: Context, home: File) {
+        extractAsset(context, "geo/geoip.metadb", File(home, "geoip.metadb"))
+        extractAsset(context, "geo/geosite.dat", File(home, "GeoSite.dat"))
+    }
+
+    private fun extractAsset(context: Context, assetName: String, target: File) {
+        if (target.exists() && target.length() > 0L) return
+        try {
+            target.parentFile?.mkdirs()
+            context.assets.open(assetName).use { input ->
+                java.io.FileOutputStream(target).use { output ->
+                    input.copyTo(output, 64 * 1024)
+                }
+            }
+            Log.i(TAG, "geo asset extracted: ${target.name} (${target.length()} bytes)")
+        } catch (t: Throwable) {
+            Log.w(TAG, "extract geo asset failed: $assetName: ${t.message}")
+        }
     }
 
     /** VpnService 建立 TUN 之前调用，注册 protect 目标。 */
