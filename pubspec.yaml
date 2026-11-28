@@ -24,6 +24,14 @@ dependencies:
   yaml: ^3.1.3
   yaml_edit: ^2.2.2
 
+  # 主题系统：颜色选择、背景图片选择、液态玻璃
+  flex_color_picker: ^3.7.1
+  file_picker: ^10.3.2
+  # 液态玻璃 shader 由 third_party/kyant_glass/pubspec.yaml 的 flutter.shaders 声明，
+  # 打包后资源键为 packages/kyant_glass/shaders/*.frag，根工程无需重复注册。
+  kyant_glass:
+    path: third_party/kyant_glass
+
   cupertino_icons: ^1.0.8
 
 dev_dependencies:

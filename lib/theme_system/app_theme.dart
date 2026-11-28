@@ -1,0 +1,118 @@
+import 'package:flutter/material.dart';
+
+import 'app_theme_settings.dart';
+import 'glass_input.dart';
+
+/// 根据亮暗模式和用户主题设置构建 Nier 的完整 [ThemeData]。
+///
+/// 与 next_ddl 一致：`scaffoldBackgroundColor` 保持透明，背景由
+/// `NierThemeBackground` / `NierThemeAppShell` 绘制在页面下层。
+ThemeData buildNierTheme(Brightness brightness, AppThemeSettings settings) {
+  final seed = Color(settings.seedColorValue);
+  final scheme = ColorScheme.fromSeed(seedColor: seed, brightness: brightness);
+  final isDark = brightness == Brightness.dark;
+  final radius = BorderRadius.circular(settings.cornerRadius);
+
+  return ThemeData(
+    useMaterial3: true,
+    extensions: [
+      InputGlassTheme(
+        enabled: settings.liquidGlassInputsEnabled,
+        radius: settings.cornerRadius,
+        parameters: settings.liquidGlassSettings,
+      ),
+    ],
+    colorScheme: scheme,
+    brightness: brightness,
+    fontFamily: settings.fontFamily,
+    scaffoldBackgroundColor: Colors.transparent,
+    pageTransitionsTheme: PageTransitionsTheme(
+      builders: {
+        ...const PageTransitionsTheme().builders,
+        // 桌面端页面共享同一张壁纸，默认缩放转场会出现类似卡顿的重绘。
+        TargetPlatform.windows: const _ImmediatePageTransitionsBuilder(),
+        // Android 默认转场会在壁纸上盖一层不透明表面，这里改用透明内容层。
+        TargetPlatform.android: const FadeForwardsPageTransitionsBuilder(
+          backgroundColor: Colors.transparent,
+        ),
+      },
+    ),
+    appBarTheme: AppBarTheme(
+      elevation: 0,
+      centerTitle: false,
+      backgroundColor: scheme.surface.withValues(alpha: isDark ? 0.88 : 0.92),
+      foregroundColor: scheme.onSurface,
+      surfaceTintColor: Colors.transparent,
+    ),
+    cardTheme: CardThemeData(
+      color: scheme.surface.withValues(alpha: isDark ? 0.88 : 0.94),
+      elevation: 0,
+      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      shape: RoundedRectangleBorder(borderRadius: radius),
+    ),
+    inputDecorationTheme: InputDecorationTheme(
+      border: OutlineInputBorder(borderRadius: radius),
+    ),
+    filledButtonTheme: FilledButtonThemeData(
+      style: FilledButton.styleFrom(
+        shape: RoundedRectangleBorder(borderRadius: radius),
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+      ),
+    ),
+    outlinedButtonTheme: OutlinedButtonThemeData(
+      style: OutlinedButton.styleFrom(
+        shape: RoundedRectangleBorder(borderRadius: radius),
+      ),
+    ),
+    textButtonTheme: TextButtonThemeData(
+      style: TextButton.styleFrom(
+        shape: RoundedRectangleBorder(borderRadius: radius),
+      ),
+    ),
+    dialogTheme: DialogThemeData(
+      shape: RoundedRectangleBorder(borderRadius: radius),
+    ),
+    snackBarTheme: SnackBarThemeData(
+      shape: RoundedRectangleBorder(borderRadius: radius),
+      behavior: SnackBarBehavior.floating,
+    ),
+    navigationBarTheme: NavigationBarThemeData(
+      backgroundColor: scheme.surface.withValues(alpha: isDark ? 0.88 : 0.94),
+      indicatorColor: scheme.primary.withValues(alpha: 0.18),
+      elevation: 0,
+      height: 64,
+    ),
+    segmentedButtonTheme: SegmentedButtonThemeData(
+      style: ButtonStyle(
+        shape: WidgetStatePropertyAll(
+          RoundedRectangleBorder(borderRadius: radius),
+        ),
+      ),
+    ),
+    dividerTheme: DividerThemeData(
+      color: scheme.outlineVariant.withValues(alpha: 0.4),
+      thickness: 1,
+    ),
+  );
+}
+
+class _ImmediatePageTransitionsBuilder extends PageTransitionsBuilder {
+  const _ImmediatePageTransitionsBuilder();
+
+  @override
+  Duration get transitionDuration => Duration.zero;
+
+  @override
+  Duration get reverseTransitionDuration => Duration.zero;
+
+  @override
+  Widget buildTransitions<T>(
+    PageRoute<T> route,
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) {
+    return child;
+  }
+}

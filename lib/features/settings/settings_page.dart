@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../providers.dart';
+import '../../theme_system/theme_system.dart';
 import '../profiles/profiles_page.dart';
 
 /// 设置页。
@@ -28,6 +29,8 @@ class SettingsPage extends ConsumerWidget {
             if (status.error != null) _InfoRow(label: '错误', value: status.error!),
           ],
         ),
+        const SizedBox(height: 14),
+        const ThemeSettingsCard(),
         const SizedBox(height: 14),
         _SectionCard(
           title: '配置',
