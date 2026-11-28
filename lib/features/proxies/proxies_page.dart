@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/effective_node.dart';
 import '../../core/models.dart';
 import '../../providers.dart';
+import '../../ui/app_layout.dart';
 import 'proxies_providers.dart';
 
 /// 代理页：按当前模式展示分组、查看/切换节点、测延迟。
@@ -61,9 +62,9 @@ class _ProxiesPageState extends ConsumerState<ProxiesPage> {
               description: '当前配置不包含 proxy-groups',
             );
           }
-          final ordered = _orderGroups(groups, mode, sort);
+          final ordered = _orderGroups(groups, mode);
           return ListView(
-            padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+            padding: AppLayout.pagePadding(context, top: 12),
             children: [
               Row(
                 children: [
@@ -135,37 +136,18 @@ class _ProxiesPageState extends ConsumerState<ProxiesPage> {
     );
   }
 
-  /// 分组排序：规则模式下按所选排序方式排非 GLOBAL 分组，GLOBAL 始终放在最后
-  /// （全局模式下 GLOBAL 置顶）。
-  static List<ProxyGroup> _orderGroups(List<ProxyGroup> groups, ProxyMode mode, ProxyNodeSort sort) {
+  /// 分组顺序固定按订阅原始顺序（GLOBAL 在规则/直连模式下放最后，全局模式下置顶）。
+  /// 节点排序选项只影响分组内部的节点，不会改变分组本身的顺序。
+  static List<ProxyGroup> _orderGroups(List<ProxyGroup> groups, ProxyMode mode) {
     final global = groups.where((g) => g.name.toUpperCase() == 'GLOBAL').toList();
     final others = groups.where((g) => g.name.toUpperCase() != 'GLOBAL').toList();
     others.sort((a, b) {
-      switch (sort) {
-        case ProxyNodeSort.defaultOrder:
-          final ai = a.order < 0 ? 1 << 20 : a.order;
-          final bi = b.order < 0 ? 1 << 20 : b.order;
-          if (ai != bi) return ai.compareTo(bi);
-          return a.name.compareTo(b.name);
-        case ProxyNodeSort.az:
-          return a.name.toLowerCase().compareTo(b.name.toLowerCase());
-        case ProxyNodeSort.delay:
-          return _groupDelay(a).compareTo(_groupDelay(b));
-      }
+      final ai = a.order < 0 ? 1 << 20 : a.order;
+      final bi = b.order < 0 ? 1 << 20 : b.order;
+      if (ai != bi) return ai.compareTo(bi);
+      return a.name.compareTo(b.name);
     });
     return mode == ProxyMode.global ? [...global, ...others] : [...others, ...global];
-  }
-
-  static int _groupDelay(ProxyGroup group) {
-    for (final node in group.proxies) {
-      if (node.name == group.now) return _delayRank(node.delay);
-    }
-    return 1 << 30;
-  }
-
-  static int _delayRank(int delay) {
-    if (delay <= 0 || delay >= 65535) return 1 << 30;
-    return delay;
   }
 }
 

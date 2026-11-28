@@ -5,6 +5,7 @@ import '../../core/effective_node.dart';
 import '../../core/models.dart';
 import '../../providers.dart';
 import '../../services/profile_store.dart';
+import '../../ui/app_layout.dart';
 import '../profiles/import_sheet.dart';
 import '../profiles/profiles_page.dart';
 
@@ -69,7 +70,7 @@ class _HomePageState extends ConsumerState<HomePage> {
     }
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+      padding: AppLayout.pagePadding(context, top: 12),
       children: [
         _Header(status: status),
         const SizedBox(height: 24),

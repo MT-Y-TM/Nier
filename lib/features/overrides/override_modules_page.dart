@@ -5,6 +5,7 @@ import '../../models/override_module.dart';
 import '../../providers.dart';
 import '../../services/override_store.dart';
 import '../../services/profile_store.dart';
+import '../../ui/app_layout.dart';
 import 'override_module_editor_page.dart';
 import 'override_providers.dart';
 
@@ -19,58 +20,75 @@ class OverrideModulesPage extends ConsumerWidget {
     final profilesAsync = ref.watch(profilesProvider);
 
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('覆写'),
-        actions: [
-          IconButton(
-            tooltip: '新建覆写',
-            onPressed: () => _create(context, ref),
-            icon: const Icon(Icons.add),
+      body: Column(
+        children: [
+          Padding(
+            padding: EdgeInsets.fromLTRB(
+              AppLayout.horizontalInset(context),
+              16,
+              AppLayout.horizontalInset(context),
+              8,
+            ),
+            child: Row(
+              children: [
+                Text(
+                  '覆写',
+                  style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700),
+                ),
+                const Spacer(),
+                IconButton(
+                  tooltip: '新建覆写',
+                  onPressed: () => _create(context, ref),
+                  icon: const Icon(Icons.add),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: modulesAsync.when(
+              loading: () => const Center(child: CircularProgressIndicator()),
+              error: (error, _) => Center(child: Text('读取覆写失败: $error')),
+              data: (modules) {
+                if (modules.isEmpty) {
+                  return _EmptyState(onCreate: () => _create(context, ref));
+                }
+                final profiles = profilesAsync.valueOrNull ?? const <Profile>[];
+                return ListView(
+                  padding: AppLayout.pagePadding(context, top: 4),
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(4, 4, 4, 10),
+                      child: Text(
+                        '覆写模块按顺序叠加到配置上：先应用「全局」模块，再应用当前配置挂载的模块。'
+                        '模块只在启用且被挂载（或全局）时生效。',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                    for (var index = 0; index < modules.length; index++) ...[
+                      _ModuleCard(
+                        module: modules[index],
+                        index: index,
+                        total: modules.length,
+                        profiles: profiles,
+                      ),
+                      const SizedBox(height: 10),
+                    ],
+                  ],
+                );
+              },
+            ),
           ),
         ],
-      ),
-      body: modulesAsync.when(
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error: (error, _) => Center(child: Text('读取覆写失败: $error')),
-        data: (modules) {
-          if (modules.isEmpty) {
-            return _EmptyState(onCreate: () => _create(context, ref));
-          }
-          final profiles = profilesAsync.valueOrNull ?? const <Profile>[];
-          return ListView(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(4, 4, 4, 10),
-                child: Text(
-                  '覆写模块按顺序叠加到配置上：先应用「全局」模块，再应用当前配置挂载的模块。'
-                  '模块只在启用且被挂载（或全局）时生效。',
-                  style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-                ),
-              ),
-              for (var index = 0; index < modules.length; index++) ...[
-                _ModuleCard(
-                  module: modules[index],
-                  index: index,
-                  total: modules.length,
-                  profiles: profiles,
-                ),
-                const SizedBox(height: 10),
-              ],
-            ],
-          );
-        },
       ),
     );
   }
 
+  /// 新建覆写时只打开草稿编辑器，用户点击保存后才真正写入仓库。
   Future<void> _create(BuildContext context, WidgetRef ref) async {
-    final store = await OverrideStore.instance();
-    final module = await store.add();
-    ref.invalidate(overrideModulesProvider);
-    if (!context.mounted) return;
     await Navigator.of(context).push(
-      MaterialPageRoute<void>(builder: (_) => OverrideModuleEditorPage(moduleId: module.id)),
+      MaterialPageRoute<void>(builder: (_) => const OverrideModuleEditorPage()),
     );
     ref.invalidate(overrideModulesProvider);
   }
@@ -135,7 +153,9 @@ class _ModuleCard extends ConsumerWidget {
       child: InkWell(
         onTap: () async {
           await Navigator.of(context).push(
-            MaterialPageRoute<void>(builder: (_) => OverrideModuleEditorPage(moduleId: module.id)),
+            MaterialPageRoute<void>(
+              builder: (_) => OverrideModuleEditorPage(moduleId: module.id),
+            ),
           );
           ref.invalidate(overrideModulesProvider);
         },
@@ -166,7 +186,9 @@ class _ModuleCard extends ConsumerWidget {
                           children: [
                             Text(
                               module.name,
-                              style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+                              style: theme.textTheme.titleSmall?.copyWith(
+                                fontWeight: FontWeight.w600,
+                              ),
                               overflow: TextOverflow.ellipsis,
                             ),
                             if (module.global)
@@ -241,6 +263,7 @@ class _ModuleCard extends ConsumerWidget {
             ],
           ),
         );
+        controller.dispose();
         if (name == null || name.isEmpty) return;
         await store.update(module.copyWith(name: name));
         ref.invalidate(overrideModulesProvider);

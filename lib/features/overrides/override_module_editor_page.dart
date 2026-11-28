@@ -8,16 +8,20 @@ import '../../providers.dart';
 import '../../services/config_composer.dart';
 import '../../services/override_store.dart';
 import '../../services/profile_store.dart';
+import '../../services/rule_validator.dart';
+import '../../ui/app_layout.dart';
 import 'override_providers.dart';
 
 /// 覆写模块编辑器。
 ///
 /// 内容使用 Nier 覆写协议（dns/tun/general/rules/proxy-groups/custom）。
-/// 规则支持一次性批量粘贴（每行一条），保存时统一校验。
+/// 规则支持一次性批量粘贴（每行一条），保存前统一校验。
+/// 传入 [moduleId] 时编辑已有模块；不传则为草稿，只有保存后才写入。
 class OverrideModuleEditorPage extends ConsumerStatefulWidget {
-  const OverrideModuleEditorPage({super.key, required this.moduleId});
+  const OverrideModuleEditorPage({super.key, this.moduleId, this.draftName});
 
-  final String moduleId;
+  final String? moduleId;
+  final String? draftName;
 
   @override
   ConsumerState<OverrideModuleEditorPage> createState() => _OverrideModuleEditorPageState();
@@ -27,6 +31,7 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
     with SingleTickerProviderStateMixin {
   late final TabController _tabController;
 
+  late bool _isNew;
   bool _loading = true;
   bool _saving = false;
   String? _loadError;
@@ -46,6 +51,7 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
   void initState() {
     super.initState();
     _tabController = TabController(length: 7, vsync: this);
+    _isNew = widget.moduleId == null;
     _load();
   }
 
@@ -64,9 +70,21 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
   }
 
   Future<void> _load() async {
+    if (_isNew) {
+      if (!mounted) return;
+      setState(() {
+        _module = OverrideModule(
+          id: '',
+          name: widget.draftName?.trim().isNotEmpty == true ? widget.draftName!.trim() : '新建覆写',
+          updatedAt: DateTime.now(),
+        );
+        _loading = false;
+      });
+      return;
+    }
     try {
       final store = await OverrideStore.instance();
-      final module = store.byId(widget.moduleId);
+      final module = store.byId(widget.moduleId!);
       if (module == null) {
         throw StateError('覆写模块不存在或已被删除');
       }
@@ -171,14 +189,58 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
     setState(() => _saving = true);
     try {
       final override = _buildOverride();
+      final issues = [
+        ...RuleValidator.validate('前置规则', override.rulesPrepend),
+        ...RuleValidator.validate('追加规则', override.rulesAppend),
+        ...RuleValidator.validate('删除规则', override.rulesRemove),
+      ];
+      if (issues.isNotEmpty) {
+        _tabController.animateTo(0);
+        if (!mounted) return;
+        await showDialog<void>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('规则校验未通过'),
+            content: SizedBox(
+              width: double.maxFinite,
+              child: ListView(
+                shrinkWrap: true,
+                children: [
+                  for (final issue in issues.take(8))
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 6),
+                      child: Text('• ${issue.description}', style: const TextStyle(height: 1.4)),
+                    ),
+                  if (issues.length > 8)
+                    Text('… 还有 ${issues.length - 8} 处问题'),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(context), child: const Text('知道了')),
+            ],
+          ),
+        );
+        return;
+      }
+
       final content = override.isEmpty ? '' : override.toYaml();
       // 保存前先自解析一遍，避免写入非法内容
       OverrideConfig.fromYaml(content);
 
       final store = await OverrideStore.instance();
-      final module = store.byId(widget.moduleId);
-      if (module == null) throw StateError('覆写模块不存在');
-      await store.update(module.copyWith(content: content));
+      late OverrideModule module;
+      if (_isNew) {
+        // 新模块只有在这里才真正落库；取消/返回不会写入任何内容。
+        module = await store.add(name: _module?.name, content: content);
+        _module = module;
+        _isNew = false;
+      } else {
+        final existing = store.byId(widget.moduleId!);
+        if (existing == null) throw StateError('覆写模块不存在');
+        module = existing.copyWith(content: content);
+        await store.update(module);
+      }
 
       // 运行中且该模块影响当前配置时热加载
       final currentId = ref.read(currentProfileIdProvider);
@@ -215,6 +277,10 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
     final module = _module;
     return Scaffold(
       appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        surfaceTintColor: Colors.transparent,
+        scrolledUnderElevation: 0,
+        elevation: 0,
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -290,7 +356,7 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
 
   Widget _buildRulesTab() {
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
+      padding: AppLayout.pagePadding(context, top: 16, bottom: 32),
       children: [
         _SectionHeader(
           title: '规则覆写（批量编辑）',
@@ -323,7 +389,7 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
 
   Widget _buildGroupsTab() {
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
+      padding: AppLayout.pagePadding(context, top: 16, bottom: 32),
       children: [
         _SectionHeader(
           title: '代理组覆写',
@@ -349,7 +415,7 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
   Widget _buildTunTab() {
     final theme = Theme.of(context);
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
+      padding: AppLayout.pagePadding(context, top: 16, bottom: 32),
       children: [
         _SectionHeader(
           title: 'TUN 覆写',
@@ -399,7 +465,7 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
     required String template,
   }) {
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
+      padding: AppLayout.pagePadding(context, top: 16, bottom: 32),
       children: [
         _SectionHeader(title: title, description: description),
         const SizedBox(height: 10),
