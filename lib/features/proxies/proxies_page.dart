@@ -9,24 +9,32 @@ import 'proxies_providers.dart';
 /// 代理页：按当前模式展示分组、查看/切换节点、测延迟。
 ///
 /// 节点选择逻辑（与 mihomo 一致）：
-/// - 全局模式：所有流量走 `GLOBAL` 分组，切换 GLOBAL 的节点即可；
-/// - 规则模式：流量由规则决定，每条规则指向某个分组，最终的 `MATCH` 规则是兜底；
-///   需要到对应分组（默认规则分组）里切换节点，切换 `GLOBAL` 不会影响规则模式；
+/// - 全局模式：所有流量走 `GLOBAL` 分组；
+/// - 规则模式：流量由规则决定，最后一条 `MATCH` 规则指向的分组是默认出口；
 /// - 直连模式：不经过任何节点。
-class ProxiesPage extends ConsumerWidget {
+class ProxiesPage extends ConsumerStatefulWidget {
   const ProxiesPage({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<ProxiesPage> createState() => _ProxiesPageState();
+}
+
+class _ProxiesPageState extends ConsumerState<ProxiesPage> {
+  bool _testingAll = false;
+
+  @override
+  Widget build(BuildContext context) {
     final status = ref.watch(coreControllerProvider.select((s) => s.status));
     final proxiesAsync = ref.watch(proxiesProvider);
     final mode = status.mode;
     final matchTarget = ref.watch(matchTargetGroupProvider);
     final effective = ref.watch(effectiveNodeProvider);
+    final sort = ref.watch(proxyNodeSortProvider);
+    final grid = ref.watch(proxyGridProvider);
     final theme = Theme.of(context);
 
     if (status.state != CoreState.running) {
-      return _EmptyHint(
+      return const _EmptyHint(
         icon: Icons.swap_vert,
         title: '未连接',
         description: '连接 VPN 后可以查看代理组并切换节点',
@@ -47,31 +55,66 @@ class ProxiesPage extends ConsumerWidget {
         ),
         data: (groups) {
           if (groups.isEmpty) {
-            return _EmptyHint(
+            return const _EmptyHint(
               icon: Icons.inbox_outlined,
               title: '没有可用代理组',
               description: '当前配置不包含 proxy-groups',
             );
           }
-          final ordered = _orderGroups(groups, mode, matchTarget);
+          final ordered = _orderGroups(groups, mode, sort);
           return ListView(
-            padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+            padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
             children: [
               Row(
                 children: [
-                  Text('代理组', style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700)),
+                  Text(
+                    '代理组',
+                    style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700),
+                  ),
                   const Spacer(),
+                  IconButton(
+                    tooltip: grid ? '切换为单列' : '切换为双列',
+                    onPressed: () => ref.read(proxyGridProvider.notifier).state = !grid,
+                    icon: Icon(grid ? Icons.view_list_outlined : Icons.grid_view_outlined),
+                  ),
+                  PopupMenuButton<ProxyNodeSort>(
+                    tooltip: '节点排序',
+                    icon: const Icon(Icons.sort),
+                    initialValue: sort,
+                    onSelected: (value) => ref.read(proxyNodeSortProvider.notifier).state = value,
+                    itemBuilder: (context) => [
+                      for (final value in ProxyNodeSort.values)
+                        PopupMenuItem<ProxyNodeSort>(
+                          value: value,
+                          child: Row(
+                            children: [
+                              Expanded(child: Text(value.label)),
+                              if (value == sort) const Icon(Icons.check, size: 18),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
                   TextButton.icon(
-                    onPressed: () async {
-                      await ref.read(bridgeProvider).healthCheck();
-                      ref.invalidate(proxiesProvider);
-                    },
-                    icon: const Icon(Icons.speed, size: 18),
-                    label: const Text('测延迟'),
+                    onPressed: _testingAll
+                        ? null
+                        : () async {
+                            setState(() => _testingAll = true);
+                            try {
+                              await ref.read(bridgeProvider).healthCheck();
+                              ref.invalidate(proxiesProvider);
+                            } finally {
+                              if (mounted) setState(() => _testingAll = false);
+                            }
+                          },
+                    icon: _testingAll
+                        ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                        : const Icon(Icons.speed, size: 18),
+                    label: Text(_testingAll ? '测速中' : '测延迟'),
                   ),
                 ],
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: 6),
               _ModeHint(mode: mode, matchTarget: matchTarget, effective: effective),
               const SizedBox(height: 14),
               for (final group in ordered) ...[
@@ -80,8 +123,10 @@ class ProxiesPage extends ConsumerWidget {
                   group: group,
                   mode: mode,
                   matchTarget: matchTarget,
+                  sort: sort,
+                  grid: grid,
                 ),
-                const SizedBox(height: 14),
+                const SizedBox(height: 12),
               ],
             ],
           );
@@ -90,24 +135,37 @@ class ProxiesPage extends ConsumerWidget {
     );
   }
 
-  /// 全局模式把 GLOBAL 放在最前；规则模式把默认（MATCH）分组放在最前，
-  /// 并把 GLOBAL 放到最后（仅全局模式生效），方便快速找到真正需要操作的分组。
-  static List<ProxyGroup> _orderGroups(List<ProxyGroup> groups, ProxyMode mode, String? matchTarget) {
+  /// 分组排序：规则模式下按所选排序方式排非 GLOBAL 分组，GLOBAL 始终放在最后
+  /// （全局模式下 GLOBAL 置顶）。
+  static List<ProxyGroup> _orderGroups(List<ProxyGroup> groups, ProxyMode mode, ProxyNodeSort sort) {
     final global = groups.where((g) => g.name.toUpperCase() == 'GLOBAL').toList();
     final others = groups.where((g) => g.name.toUpperCase() != 'GLOBAL').toList();
-    if (mode == ProxyMode.global) {
-      return [...global, ...others];
-    }
-    final target = <ProxyGroup>[];
-    final rest = <ProxyGroup>[];
-    for (final group in others) {
-      if (matchTarget != null && group.name == matchTarget) {
-        target.add(group);
-      } else {
-        rest.add(group);
+    others.sort((a, b) {
+      switch (sort) {
+        case ProxyNodeSort.defaultOrder:
+          final ai = a.order < 0 ? 1 << 20 : a.order;
+          final bi = b.order < 0 ? 1 << 20 : b.order;
+          if (ai != bi) return ai.compareTo(bi);
+          return a.name.compareTo(b.name);
+        case ProxyNodeSort.az:
+          return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+        case ProxyNodeSort.delay:
+          return _groupDelay(a).compareTo(_groupDelay(b));
       }
+    });
+    return mode == ProxyMode.global ? [...global, ...others] : [...others, ...global];
+  }
+
+  static int _groupDelay(ProxyGroup group) {
+    for (final node in group.proxies) {
+      if (node.name == group.now) return _delayRank(node.delay);
     }
-    return [...target, ...rest, ...global];
+    return 1 << 30;
+  }
+
+  static int _delayRank(int delay) {
+    if (delay <= 0 || delay >= 65535) return 1 << 30;
+    return delay;
   }
 }
 
@@ -149,7 +207,7 @@ class _ModeHint extends StatelessWidget {
     }
 
     return Container(
-      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
       decoration: BoxDecoration(
         color: scheme.primary.withValues(alpha: 0.10),
         borderRadius: BorderRadius.circular(16),
@@ -164,7 +222,7 @@ class _ModeHint extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(title, style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
-                const SizedBox(height: 4),
+                const SizedBox(height: 3),
                 Text(
                   body,
                   style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
@@ -179,49 +237,55 @@ class _ModeHint extends StatelessWidget {
 }
 
 class _GroupCard extends ConsumerStatefulWidget {
-  const _GroupCard({super.key, required this.group, required this.mode, required this.matchTarget});
+  const _GroupCard({
+    super.key,
+    required this.group,
+    required this.mode,
+    required this.matchTarget,
+    required this.sort,
+    required this.grid,
+  });
 
   final ProxyGroup group;
   final ProxyMode mode;
   final String? matchTarget;
+  final ProxyNodeSort sort;
+  final bool grid;
 
   @override
   ConsumerState<_GroupCard> createState() => _GroupCardState();
 }
 
 class _GroupCardState extends ConsumerState<_GroupCard> {
-  bool _expanded = true;
   bool _busy = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _expanded = _isRelevant(widget.mode, widget.matchTarget, widget.group.name);
-  }
-
-  @override
-  void didUpdateWidget(covariant _GroupCard oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    final wasRelevant = _isRelevant(oldWidget.mode, oldWidget.matchTarget, oldWidget.group.name);
-    final isRelevantNow = _isRelevant(widget.mode, widget.matchTarget, widget.group.name);
-    if (!wasRelevant && isRelevantNow) {
-      setState(() => _expanded = true);
-    } else if (wasRelevant && !isRelevantNow) {
-      setState(() => _expanded = false);
-    }
-  }
-
-  /// 规则模式下默认展开 MATCH 目标分组；全局模式下默认展开 GLOBAL。
-  static bool _isRelevant(ProxyMode mode, String? matchTarget, String name) {
-    final isGlobal = name.toUpperCase() == 'GLOBAL';
-    if (isGlobal) return mode == ProxyMode.global;
-    return matchTarget != null && name == matchTarget;
-  }
 
   bool get _isGlobal => widget.group.name.toUpperCase() == 'GLOBAL';
 
   /// mihomo 中只有 Selector 分组支持手动指定节点；URLTest/Fallback 等是自动策略。
   bool get _selectable => widget.group.type.toLowerCase() == 'selector';
+
+  List<ProxyNode> get _sortedNodes {
+    final nodes = [...widget.group.proxies];
+    switch (widget.sort) {
+      case ProxyNodeSort.defaultOrder:
+        break;
+      case ProxyNodeSort.az:
+        nodes.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+        break;
+      case ProxyNodeSort.delay:
+        nodes.sort((a, b) {
+          final rank = _delayRank(a.delay).compareTo(_delayRank(b.delay));
+          return rank != 0 ? rank : a.name.compareTo(b.name);
+        });
+        break;
+    }
+    return nodes;
+  }
+
+  static int _delayRank(int delay) {
+    if (delay <= 0 || delay >= 65535) return 1 << 30;
+    return delay;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -229,15 +293,16 @@ class _GroupCardState extends ConsumerState<_GroupCard> {
     final group = widget.group;
     final isMatchTarget = widget.matchTarget != null && group.name == widget.matchTarget;
     final globalInactive = _isGlobal && widget.mode != ProxyMode.global;
+    final expanded = ref.watch(proxyExpandedProvider)[group.name] ?? false;
 
     return Card(
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+        padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             InkWell(
-              onTap: () => setState(() => _expanded = !_expanded),
+              onTap: () => _toggleExpanded(!expanded),
               child: Row(
                 children: [
                   Expanded(
@@ -288,18 +353,18 @@ class _GroupCardState extends ConsumerState<_GroupCard> {
                         ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
                         : const Icon(Icons.speed, size: 20),
                   ),
-                  Icon(_expanded ? Icons.expand_less : Icons.expand_more),
+                  Icon(expanded ? Icons.expand_less : Icons.expand_more),
                 ],
               ),
             ),
             if (globalInactive) ...[
-              const SizedBox(height: 6),
+              const SizedBox(height: 4),
               Text(
                 '当前为规则模式，GLOBAL 的切换只在全局模式生效。',
                 style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.outline),
               ),
             ],
-            if (_expanded) ...[
+            if (expanded) ...[
               const SizedBox(height: 8),
               const Divider(height: 1),
               const SizedBox(height: 6),
@@ -307,22 +372,62 @@ class _GroupCardState extends ConsumerState<_GroupCard> {
                 Padding(
                   padding: const EdgeInsets.only(bottom: 4),
                   child: Text(
-                    '该分组由内核按延迟/可用性自动选择，不能手动指定；如需固定节点，请在上层 Selector 分组中选择，或使用覆写把规则改到 Selector 分组。',
+                    '该分组由内核按延迟/可用性自动选择，不能手动指定；如需固定节点，请在上层 Selector 分组中选择。',
                     style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
                   ),
                 ),
-              for (final node in group.proxies)
-                _NodeTile(
-                  node: node,
-                  selected: node.name == group.now,
-                  selectable: _selectable,
-                  onTap: () => _onNodeTap(node),
-                ),
+              if (widget.grid) _buildGrid() else _buildList(),
             ],
           ],
         ),
       ),
     );
+  }
+
+  Widget _buildList() {
+    return Column(
+      children: [
+        for (final node in _sortedNodes)
+          _NodeTile(
+            node: node,
+            selected: node.name == widget.group.now,
+            selectable: _selectable,
+            onTap: () => _onNodeTap(node),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildGrid() {
+    final nodes = _sortedNodes;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        const spacing = 8.0;
+        final width = (constraints.maxWidth - spacing) / 2;
+        return Wrap(
+          spacing: spacing,
+          runSpacing: spacing,
+          children: [
+            for (final node in nodes)
+              SizedBox(
+                width: width,
+                child: _GridNodeTile(
+                  node: node,
+                  selected: node.name == widget.group.now,
+                  selectable: _selectable,
+                  onTap: () => _onNodeTap(node),
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+
+  void _toggleExpanded(bool value) {
+    final current = Map<String, bool>.from(ref.read(proxyExpandedProvider));
+    current[widget.group.name] = value;
+    ref.read(proxyExpandedProvider.notifier).state = current;
   }
 
   Future<void> _onNodeTap(ProxyNode node) async {
@@ -371,6 +476,20 @@ class _Tag extends StatelessWidget {
   }
 }
 
+String _delayLabel(ProxyNode node) {
+  if (node.isGroup) return '组';
+  if (node.delay >= 65535) return '超时';
+  if (node.delay <= 0) return '—';
+  return '${node.delay}ms';
+}
+
+Color _delayColor(ThemeData theme, ProxyNode node) {
+  if (node.delay <= 0 || node.delay >= 65535) return theme.colorScheme.onSurfaceVariant;
+  if (node.delay < 200) return Colors.greenAccent;
+  if (node.delay < 500) return Colors.amberAccent;
+  return Colors.redAccent;
+}
+
 class _NodeTile extends StatelessWidget {
   const _NodeTile({
     required this.node,
@@ -388,19 +507,11 @@ class _NodeTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final delayColor = node.delay <= 0 || node.delay >= 65535
-        ? scheme.onSurfaceVariant
-        : node.delay < 200
-            ? Colors.greenAccent
-            : node.delay < 500
-                ? Colors.amberAccent
-                : Colors.redAccent;
-
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(12),
       child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 6),
+        padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 6),
         child: Row(
           children: [
             Icon(
@@ -412,7 +523,7 @@ class _NodeTile extends StatelessWidget {
               size: 20,
               color: selected ? scheme.primary : scheme.outline,
             ),
-            const SizedBox(width: 12),
+            const SizedBox(width: 10),
             Expanded(
               child: Text(
                 node.name,
@@ -427,18 +538,91 @@ class _NodeTile extends StatelessWidget {
               node.type,
               style: theme.textTheme.labelSmall?.copyWith(color: scheme.onSurfaceVariant),
             ),
-            const SizedBox(width: 10),
+            const SizedBox(width: 8),
             Text(
-              node.isGroup
-                  ? '组'
-                  : node.delay >= 65535
-                      ? '超时'
-                      : node.delay > 0
-                          ? '${node.delay}ms'
-                          : '—',
-              style: theme.textTheme.labelSmall?.copyWith(color: delayColor),
+              _delayLabel(node),
+              style: theme.textTheme.labelSmall?.copyWith(color: _delayColor(theme, node)),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _GridNodeTile extends StatelessWidget {
+  const _GridNodeTile({
+    required this.node,
+    required this.selected,
+    required this.selectable,
+    required this.onTap,
+  });
+
+  final ProxyNode node;
+  final bool selected;
+  final bool selectable;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return Material(
+      color: selected
+          ? scheme.primary.withValues(alpha: 0.18)
+          : scheme.surfaceContainerHighest.withValues(alpha: 0.45),
+      borderRadius: BorderRadius.circular(12),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(12),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(
+                    selected
+                        ? Icons.radio_button_checked
+                        : selectable
+                            ? Icons.radio_button_unchecked
+                            : Icons.auto_mode,
+                    size: 16,
+                    color: selected ? scheme.primary : scheme.outline,
+                  ),
+                  const SizedBox(width: 4),
+                  Expanded(
+                    child: Text(
+                      node.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      node.type,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelSmall?.copyWith(color: scheme.onSurfaceVariant),
+                    ),
+                  ),
+                  Text(
+                    _delayLabel(node),
+                    style: theme.textTheme.labelSmall?.copyWith(color: _delayColor(theme, node)),
+                  ),
+                ],
+              ),
+            ],
+          ),
         ),
       ),
     );

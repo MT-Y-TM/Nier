@@ -16,3 +16,22 @@ final connectionsProvider = FutureProvider.autoDispose<ConnectionsSnapshot>((ref
   if (state != CoreState.running) return const ConnectionsSnapshot();
   return ref.watch(bridgeProvider).queryConnections();
 });
+
+/// 节点排序方式。
+enum ProxyNodeSort {
+  defaultOrder('默认排序'),
+  az('A-Z'),
+  delay('延迟低到高');
+
+  const ProxyNodeSort(this.label);
+  final String label;
+}
+
+/// 当前节点排序方式（仅影响展示顺序，不修改配置）。
+final proxyNodeSortProvider = StateProvider<ProxyNodeSort>((ref) => ProxyNodeSort.defaultOrder);
+
+/// 是否使用双列布局展示节点。
+final proxyGridProvider = StateProvider<bool>((ref) => false);
+
+/// 分组展开状态（按分组名保存，避免滚动/重排时状态错位）。
+final proxyExpandedProvider = StateProvider<Map<String, bool>>((ref) => const {});

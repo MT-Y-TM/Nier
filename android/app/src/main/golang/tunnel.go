@@ -34,6 +34,7 @@ type groupInfo struct {
 	Now     string      `json:"now"`
 	Icon    string      `json:"icon"`
 	Hidden  bool        `json:"hidden"`
+	Order   int         `json:"order"`
 	Proxies []proxyItem `json:"proxies"`
 }
 
@@ -155,6 +156,7 @@ func queryProxies() []groupInfo {
 			Now:    g.Now(),
 			Icon:   g.Icon(),
 			Hidden: g.Hidden(),
+			Order:  groupOrderIndex(name),
 		}
 		for _, item := range g.Proxies() {
 			info.Proxies = append(info.Proxies, buildProxyItem(item))

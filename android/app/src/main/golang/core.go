@@ -123,6 +123,34 @@ var (
 	tunCfgMTU   uint32
 )
 
+// 记录订阅原始 proxy-groups 顺序，供界面“默认排序”使用。
+var (
+	groupOrderMu sync.Mutex
+	groupOrder   = map[string]int{}
+)
+
+func captureGroupOrder(raw *config.RawConfig) {
+	order := make(map[string]int, len(raw.ProxyGroup))
+	for index, group := range raw.ProxyGroup {
+		if name, ok := group["name"].(string); ok && name != "" {
+			order[name] = index
+		}
+	}
+
+	groupOrderMu.Lock()
+	groupOrder = order
+	groupOrderMu.Unlock()
+}
+
+func groupOrderIndex(name string) int {
+	groupOrderMu.Lock()
+	defer groupOrderMu.Unlock()
+	if index, ok := groupOrder[name]; ok {
+		return index
+	}
+	return -1
+}
+
 func captureTunOptions(raw *config.RawConfig) {
 	tunCfgMu.Lock()
 	defer tunCfgMu.Unlock()
@@ -161,6 +189,7 @@ func unmarshalConfigBytes(data []byte) (*config.RawConfig, error) {
 	}
 	patchRawConfig(raw)
 	captureTunOptions(raw)
+	captureGroupOrder(raw)
 	return raw, nil
 }
 

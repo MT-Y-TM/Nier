@@ -5,8 +5,8 @@ import '../../core/effective_node.dart';
 import '../../core/models.dart';
 import '../../providers.dart';
 import '../../services/profile_store.dart';
-import '../overrides/override_editor_page.dart';
 import '../profiles/import_sheet.dart';
+import '../profiles/profiles_page.dart';
 
 /// 首页：连接开关、模式切换、实时流量与当前配置。
 class HomePage extends ConsumerStatefulWidget {
@@ -71,7 +71,7 @@ class _HomePageState extends ConsumerState<HomePage> {
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
       children: [
-        _Header(status: status, onRefresh: () => ref.read(coreControllerProvider.notifier).refresh()),
+        _Header(status: status),
         const SizedBox(height: 24),
         _ConnectCard(
           status: status,
@@ -116,16 +116,12 @@ class _HomePageState extends ConsumerState<HomePage> {
           },
           profiles: profiles,
           onPickNode: () => ref.read(shellTabProvider.notifier).state = 1,
+          onOpenProfiles: () => Navigator.of(context).push(
+            MaterialPageRoute(builder: (_) => const ProfilesPage()),
+          ),
           onReload: current == null
               ? null
               : () => ref.read(coreControllerProvider.notifier).reloadConfig(current!),
-          onOverride: current == null
-              ? null
-              : () => Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => OverrideEditorPage(profile: current!),
-                    ),
-                  ),
         ),
       ],
     );
@@ -137,10 +133,9 @@ class _HomePageState extends ConsumerState<HomePage> {
 }
 
 class _Header extends StatelessWidget {
-  const _Header({required this.status, required this.onRefresh});
+  const _Header({required this.status});
 
   final CoreStatus status;
-  final VoidCallback onRefresh;
 
   @override
   Widget build(BuildContext context) {
@@ -159,11 +154,6 @@ class _Header extends StatelessWidget {
           ],
         ),
         const Spacer(),
-        IconButton(
-          onPressed: onRefresh,
-          icon: const Icon(Icons.refresh),
-          tooltip: '刷新状态',
-        ),
       ],
     );
   }
@@ -184,6 +174,8 @@ class _ConnectCard extends StatelessWidget {
     final color = active ? scheme.primary : scheme.surfaceContainerHighest;
 
     return Card(
+      color: Colors.transparent,
+      elevation: 0,
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 28, horizontal: 20),
         child: Column(
@@ -424,7 +416,7 @@ class _ProfileCard extends StatelessWidget {
     required this.onSelect,
     this.onPickNode,
     this.onReload,
-    this.onOverride,
+    this.onOpenProfiles,
   });
 
   final Profile? profile;
@@ -436,7 +428,7 @@ class _ProfileCard extends StatelessWidget {
   final ValueChanged<Profile> onSelect;
   final VoidCallback? onPickNode;
   final Future<void> Function()? onReload;
-  final VoidCallback? onOverride;
+  final VoidCallback? onOpenProfiles;
 
   String get _nodeLabel {
     switch (mode) {
@@ -453,7 +445,7 @@ class _ProfileCard extends StatelessWidget {
     if (!running) return '未连接';
     if (mode == ProxyMode.direct) return '直连（不走节点）';
     if (effective == null) return '读取中…';
-    return effective!.leaf;
+    return '${effective!.leaf}${effective!.delayText}';
   }
 
   @override
@@ -464,44 +456,48 @@ class _ProfileCard extends StatelessWidget {
         padding: const EdgeInsets.fromLTRB(20, 16, 12, 16),
         child: Column(
           children: [
-            Row(
-              children: [
-                Icon(Icons.folder_outlined, color: theme.colorScheme.onSurfaceVariant),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('当前配置', style: theme.textTheme.bodySmall),
-                      const SizedBox(height: 2),
-                      Text(
-                        profile?.name ?? '未选择配置',
-                        style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ],
+            InkWell(
+              onTap: onOpenProfiles,
+              borderRadius: BorderRadius.circular(12),
+              child: Row(
+                children: [
+                  Icon(Icons.folder_outlined, color: theme.colorScheme.onSurfaceVariant),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('当前配置', style: theme.textTheme.bodySmall),
+                        const SizedBox(height: 2),
+                        Text(
+                          profile?.name ?? '未选择配置',
+                          style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-                if (profiles.length > 1)
-                  PopupMenuButton<Profile>(
-                    icon: const Icon(Icons.swap_horiz),
-                    tooltip: '切换配置',
-                    onSelected: onSelect,
-                    itemBuilder: (context) => profiles
-                        .map(
-                          (p) => PopupMenuItem<Profile>(
-                            value: p,
-                            child: Text(p.name),
-                          ),
-                        )
-                        .toList(),
+                  if (profiles.length > 1)
+                    PopupMenuButton<Profile>(
+                      icon: const Icon(Icons.swap_horiz),
+                      tooltip: '切换配置',
+                      onSelected: onSelect,
+                      itemBuilder: (context) => profiles
+                          .map(
+                            (p) => PopupMenuItem<Profile>(
+                              value: p,
+                              child: Text(p.name),
+                            ),
+                          )
+                          .toList(),
+                    ),
+                  IconButton(
+                    onPressed: onImport,
+                    icon: const Icon(Icons.add),
+                    tooltip: '导入配置',
                   ),
-                IconButton(
-                  onPressed: onImport,
-                  icon: const Icon(Icons.add),
-                  tooltip: '导入配置',
-                ),
-              ],
+                ],
+              ),
             ),
             if (profile != null) ...[
               const SizedBox(height: 12),
@@ -513,11 +509,8 @@ class _ProfileCard extends StatelessWidget {
                     child: _InfoTile(
                       label: _nodeLabel,
                       value: _nodeValue(),
-                      secondary: running &&
-                              mode != ProxyMode.direct &&
-                              effective != null &&
-                              effective!.hasChain
-                          ? effective!.chainText
+                      secondary: running && mode != ProxyMode.direct && effective != null
+                          ? effective!.targetGroup
                           : null,
                     ),
                   ),
@@ -529,25 +522,13 @@ class _ProfileCard extends StatelessWidget {
                     ),
                 ],
               ),
-              if (onOverride != null || onReload != null)
+              if (onReload != null)
                 Align(
                   alignment: Alignment.centerRight,
-                  child: Wrap(
-                    spacing: 4,
-                    children: [
-                      if (onOverride != null)
-                        TextButton.icon(
-                          onPressed: onOverride,
-                          icon: const Icon(Icons.tune, size: 18),
-                          label: const Text('覆写'),
-                        ),
-                      if (onReload != null)
-                        TextButton.icon(
-                          onPressed: running ? onReload : null,
-                          icon: const Icon(Icons.sync, size: 18),
-                          label: const Text('重载'),
-                        ),
-                    ],
+                  child: TextButton.icon(
+                    onPressed: running ? onReload : null,
+                    icon: const Icon(Icons.sync, size: 18),
+                    label: const Text('重载配置'),
                   ),
                 ),
             ],

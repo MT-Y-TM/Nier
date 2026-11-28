@@ -11,16 +11,38 @@ class EffectiveNode {
   /// 从目标分组一路解析到出口的链路，例如 [飞鸟云, 自动选择, 台湾02家宽]。
   final List<String> chain;
 
+  /// 出口节点最近一次延迟（毫秒）；无法获取时为 null。
+  final int? delay;
+
   const EffectiveNode({
     required this.leaf,
     required this.targetGroup,
     required this.chain,
+    this.delay,
   });
 
   /// 从出口到分组的展示串，例如 “台湾02家宽 → 自动选择 → 飞鸟云”。
   String get chainText => chain.reversed.join(' → ');
 
   bool get hasChain => chain.length > 1;
+
+  /// 出口延迟的展示文本：（123ms）/（超时）/（—）。
+  String get delayText {
+    final value = delay;
+    if (value == null || value <= 0) return '（—）';
+    if (value >= 65535) return '（超时）';
+    return '（${value}ms）';
+  }
+}
+
+/// 在分组列表中查找节点名对应的延迟（取第一个匹配项）。
+int? findNodeDelay(List<ProxyGroup> groups, String name) {
+  for (final group in groups) {
+    for (final node in group.proxies) {
+      if (node.name == name) return node.delay;
+    }
+  }
+  return null;
 }
 
 /// 推断当前模式下的实际出口节点。
@@ -65,7 +87,12 @@ EffectiveNode? resolveEffectiveNode({
     final group = byName[current];
     if (group == null) {
       chain.add(current);
-      return EffectiveNode(leaf: current, targetGroup: target, chain: chain);
+      return EffectiveNode(
+        leaf: current,
+        targetGroup: target,
+        chain: chain,
+        delay: findNodeDelay(groups, current),
+      );
     }
     chain.add(current);
     final next = group.now.trim();
@@ -75,5 +102,10 @@ EffectiveNode? resolveEffectiveNode({
 
   // 空选择或循环引用：退化为链路中最深的一层作为出口。
   final leaf = chain.length > 1 ? chain.last : target;
-  return EffectiveNode(leaf: leaf, targetGroup: target, chain: chain);
+  return EffectiveNode(
+    leaf: leaf,
+    targetGroup: target,
+    chain: chain,
+    delay: findNodeDelay(groups, leaf),
+  );
 }

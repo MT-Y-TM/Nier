@@ -188,6 +188,9 @@ class ProxyGroup {
   final String now;
   final String icon;
   final bool hidden;
+
+  /// 订阅中 proxy-groups 的原始顺序；-1 表示未知（例如 GLOBAL）。
+  final int order;
   final List<ProxyNode> proxies;
 
   const ProxyGroup({
@@ -196,6 +199,7 @@ class ProxyGroup {
     this.now = '',
     this.icon = '',
     this.hidden = false,
+    this.order = -1,
     this.proxies = const [],
   });
 
@@ -207,6 +211,7 @@ class ProxyGroup {
       now: map['now'] as String? ?? '',
       icon: map['icon'] as String? ?? '',
       hidden: map['hidden'] as bool? ?? false,
+      order: (map['order'] as num?)?.toInt() ?? -1,
       proxies: rawProxies
           .whereType<Map>()
           .map((e) => ProxyNode.fromMap(Map<String, dynamic>.from(e)))
