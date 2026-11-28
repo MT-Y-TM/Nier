@@ -1,0 +1,539 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../core/models.dart';
+import '../../providers.dart';
+import '../../services/profile_store.dart';
+import '../proxies/proxies_providers.dart';
+import '../profiles/import_sheet.dart';
+
+/// 首页：连接开关、模式切换、实时流量与当前配置。
+class HomePage extends ConsumerStatefulWidget {
+  const HomePage({super.key});
+
+  @override
+  ConsumerState<HomePage> createState() => _HomePageState();
+}
+
+class _HomePageState extends ConsumerState<HomePage> {
+  bool _bootstrapRequested = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _bootstrapDefaultProfile());
+  }
+
+  /// 首次启动时创建一个直连测试配置，保证有可用的初始配置。
+  Future<void> _bootstrapDefaultProfile() async {
+    if (_bootstrapRequested) return;
+    _bootstrapRequested = true;
+    final store = await ProfileStore.instance();
+    final profiles = await store.list();
+    if (profiles.isEmpty) {
+      final profile = await store.createDirectTestProfile();
+      await ref.read(currentProfileIdProvider.notifier).select(profile.id);
+      ref.invalidate(profilesProvider);
+    } else if (ref.read(currentProfileIdProvider) == null) {
+      await ref.read(currentProfileIdProvider.notifier).select(profiles.first.id);
+    }
+  }
+
+  Future<Profile?> _currentProfile() async {
+    final store = await ProfileStore.instance();
+    final profiles = await store.list();
+    final currentId = ref.read(currentProfileIdProvider);
+    if (profiles.isEmpty) return null;
+    return profiles.firstWhere(
+      (p) => p.id == currentId,
+      orElse: () => profiles.first,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = ref.watch(coreControllerProvider);
+    final status = state.status;
+    final profilesAsync = ref.watch(profilesProvider);
+    final currentId = ref.watch(currentProfileIdProvider);
+    final proxiesAsync = ref.watch(proxiesProvider);
+
+    final profiles = profilesAsync.valueOrNull ?? const <Profile>[];
+    Profile? current;
+    if (profiles.isNotEmpty) {
+      current = profiles.firstWhere(
+        (p) => p.id == currentId,
+        orElse: () => profiles.first,
+      );
+    }
+
+    String? nodeName;
+    if (status.state == CoreState.running) {
+      final groups = proxiesAsync.valueOrNull ?? const <ProxyGroup>[];
+      if (groups.isNotEmpty) {
+        final group = status.mode == ProxyMode.global
+            ? groups.firstWhere(
+                (g) => g.name.toUpperCase() == 'GLOBAL',
+                orElse: () => groups.first,
+              )
+            : groups.first;
+        nodeName = group.now;
+      }
+    }
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+      children: [
+        _Header(status: status, onRefresh: () => ref.read(coreControllerProvider.notifier).refresh()),
+        const SizedBox(height: 24),
+        _ConnectCard(
+          status: status,
+          busy: state.busy,
+          onToggle: () async {
+            final controller = ref.read(coreControllerProvider.notifier);
+            if (status.state == CoreState.running || status.state == CoreState.starting) {
+              await controller.disconnect();
+            } else {
+              final profile = await _currentProfile();
+              if (profile == null) {
+                _showMessage('请先导入一个代理配置');
+                return;
+              }
+              await controller.connect(profile);
+            }
+          },
+        ),
+        const SizedBox(height: 16),
+        if (state.message != null)
+          _MessageBanner(
+            message: state.message!,
+            onDismiss: () => ref.read(coreControllerProvider.notifier).clearMessage(),
+          ),
+        const SizedBox(height: 16),
+        _ModeSelector(
+          mode: status.mode,
+          enabled: status.state == CoreState.running,
+          onChanged: (mode) => ref.read(coreControllerProvider.notifier).setMode(mode),
+        ),
+        const SizedBox(height: 24),
+        _TrafficCard(traffic: state.traffic),
+        const SizedBox(height: 16),
+        _ProfileCard(
+          profile: current,
+          nodeName: nodeName,
+          mode: status.mode,
+          running: status.state == CoreState.running,
+          onImport: () => showImportSheet(context, ref),
+          onSelect: (profile) {
+            ref.read(currentProfileIdProvider.notifier).select(profile.id);
+          },
+          profiles: profiles,
+          onReload: current == null
+              ? null
+              : () => ref.read(coreControllerProvider.notifier).reloadConfig(current!),
+        ),
+      ],
+    );
+  }
+
+  void _showMessage(String message) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+  }
+}
+
+class _Header extends StatelessWidget {
+  const _Header({required this.status, required this.onRefresh});
+
+  final CoreStatus status;
+  final VoidCallback onRefresh;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Row(
+      children: [
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Nier', style: theme.textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.w700)),
+            const SizedBox(height: 2),
+            Text(
+              status.coreAvailable ? 'Mihomo Core ${status.coreVersion}' : '内核不可用',
+              style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+            ),
+          ],
+        ),
+        const Spacer(),
+        IconButton(
+          onPressed: onRefresh,
+          icon: const Icon(Icons.refresh),
+          tooltip: '刷新状态',
+        ),
+      ],
+    );
+  }
+}
+
+class _ConnectCard extends StatelessWidget {
+  const _ConnectCard({required this.status, required this.busy, required this.onToggle});
+
+  final CoreStatus status;
+  final bool busy;
+  final VoidCallback onToggle;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final active = status.state == CoreState.running;
+    final starting = status.state == CoreState.starting;
+    final color = active ? scheme.primary : scheme.surfaceContainerHighest;
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 28, horizontal: 20),
+        child: Column(
+          children: [
+            GestureDetector(
+              onTap: busy ? null : onToggle,
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 300),
+                width: 132,
+                height: 132,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: color,
+                  boxShadow: active
+                      ? [
+                          BoxShadow(
+                            color: scheme.primary.withValues(alpha: 0.35),
+                            blurRadius: 32,
+                            spreadRadius: 4,
+                          ),
+                        ]
+                      : null,
+                ),
+                child: Center(
+                  child: busy || starting
+                      ? const SizedBox(
+                          width: 34,
+                          height: 34,
+                          child: CircularProgressIndicator(strokeWidth: 3),
+                        )
+                      : Icon(
+                          Icons.power_settings_new,
+                          size: 52,
+                          color: active ? scheme.onPrimary : scheme.onSurfaceVariant,
+                        ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 18),
+            Text(
+              _stateLabel(status.state),
+              style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w600),
+            ),
+            if (status.startTime != null && active) ...[
+              const SizedBox(height: 4),
+              Text(
+                '已连接 ${_formatDuration(DateTime.now().difference(status.startTime!))}',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ],
+            if (status.error != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                status.error!,
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Theme.of(context).colorScheme.error),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  static String _stateLabel(CoreState state) {
+    switch (state) {
+      case CoreState.stopped:
+        return '未连接';
+      case CoreState.starting:
+        return '正在连接…';
+      case CoreState.running:
+        return '已连接';
+      case CoreState.stopping:
+        return '正在断开…';
+      case CoreState.error:
+        return '连接失败';
+    }
+  }
+
+  static String _formatDuration(Duration duration) {
+    final hours = duration.inHours;
+    final minutes = duration.inMinutes.remainder(60);
+    final seconds = duration.inSeconds.remainder(60);
+    if (hours > 0) return '${hours}h${minutes}m';
+    if (minutes > 0) return '${minutes}m${seconds}s';
+    return '${seconds}s';
+  }
+}
+
+class _MessageBanner extends StatelessWidget {
+  const _MessageBanner({required this.message, required this.onDismiss});
+
+  final String message;
+  final VoidCallback onDismiss;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
+      decoration: BoxDecoration(
+        color: scheme.errorContainer.withValues(alpha: 0.5),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Row(
+        children: [
+          Icon(Icons.error_outline, color: scheme.onErrorContainer),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              message,
+              style: TextStyle(color: scheme.onErrorContainer),
+            ),
+          ),
+          IconButton(onPressed: onDismiss, icon: const Icon(Icons.close, size: 20)),
+        ],
+      ),
+    );
+  }
+}
+
+class _ModeSelector extends StatelessWidget {
+  const _ModeSelector({required this.mode, required this.enabled, required this.onChanged});
+
+  final ProxyMode mode;
+  final bool enabled;
+  final ValueChanged<ProxyMode> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SegmentedButton<ProxyMode>(
+          segments: ProxyMode.values
+              .map((m) => ButtonSegment<ProxyMode>(value: m, label: Text(m.label)))
+              .toList(),
+          selected: {mode},
+          onSelectionChanged: enabled ? (values) => onChanged(values.first) : null,
+        ),
+        const SizedBox(height: 8),
+        Text(
+          enabled ? mode.description : '连接后可切换工作模式',
+          textAlign: TextAlign.center,
+          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+        ),
+      ],
+    );
+  }
+}
+
+class _TrafficCard extends StatelessWidget {
+  const _TrafficCard({required this.traffic});
+
+  final TrafficInfo traffic;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 18, horizontal: 20),
+        child: Row(
+          children: [
+            Expanded(
+              child: _TrafficColumn(
+                icon: Icons.arrow_upward,
+                label: '上传',
+                speed: traffic.upSpeed,
+                total: traffic.upTotalText,
+              ),
+            ),
+            Container(
+              width: 1,
+              height: 44,
+              color: theme.colorScheme.outlineVariant.withValues(alpha: 0.4),
+            ),
+            Expanded(
+              child: _TrafficColumn(
+                icon: Icons.arrow_downward,
+                label: '下载',
+                speed: traffic.downSpeed,
+                total: traffic.downTotalText,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _TrafficColumn extends StatelessWidget {
+  const _TrafficColumn({
+    required this.icon,
+    required this.label,
+    required this.speed,
+    required this.total,
+  });
+
+  final IconData icon;
+  final String label;
+  final String speed;
+  final String total;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Column(
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(icon, size: 16, color: theme.colorScheme.onSurfaceVariant),
+            const SizedBox(width: 4),
+            Text(label, style: theme.textTheme.bodySmall),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Text(speed, style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600)),
+        const SizedBox(height: 2),
+        Text(total, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+      ],
+    );
+  }
+}
+
+class _ProfileCard extends StatelessWidget {
+  const _ProfileCard({
+    required this.profile,
+    required this.profiles,
+    required this.nodeName,
+    required this.mode,
+    required this.running,
+    required this.onImport,
+    required this.onSelect,
+    this.onReload,
+  });
+
+  final Profile? profile;
+  final List<Profile> profiles;
+  final String? nodeName;
+  final ProxyMode mode;
+  final bool running;
+  final VoidCallback onImport;
+  final ValueChanged<Profile> onSelect;
+  final Future<void> Function()? onReload;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 16, 12, 16),
+        child: Column(
+          children: [
+            Row(
+              children: [
+                Icon(Icons.folder_outlined, color: theme.colorScheme.onSurfaceVariant),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('当前配置', style: theme.textTheme.bodySmall),
+                      const SizedBox(height: 2),
+                      Text(
+                        profile?.name ?? '未选择配置',
+                        style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
+                  ),
+                ),
+                if (profiles.length > 1)
+                  PopupMenuButton<Profile>(
+                    icon: const Icon(Icons.swap_horiz),
+                    tooltip: '切换配置',
+                    onSelected: onSelect,
+                    itemBuilder: (context) => profiles
+                        .map(
+                          (p) => PopupMenuItem<Profile>(
+                            value: p,
+                            child: Text(p.name),
+                          ),
+                        )
+                        .toList(),
+                  ),
+                IconButton(
+                  onPressed: onImport,
+                  icon: const Icon(Icons.add),
+                  tooltip: '导入配置',
+                ),
+              ],
+            ),
+            if (profile != null) ...[
+              const SizedBox(height: 12),
+              const Divider(height: 1),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: _InfoTile(
+                      label: mode == ProxyMode.global ? '全局节点' : '当前节点',
+                      value: running ? (nodeName ?? '—') : '未连接',
+                    ),
+                  ),
+                  if (onReload != null)
+                    TextButton.icon(
+                      onPressed: running ? onReload : null,
+                      icon: const Icon(Icons.sync, size: 18),
+                      label: const Text('重载'),
+                    ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _InfoTile extends StatelessWidget {
+  const _InfoTile({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label, style: theme.textTheme.bodySmall),
+        const SizedBox(height: 2),
+        Text(
+          value,
+          style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w500),
+          overflow: TextOverflow.ellipsis,
+        ),
+      ],
+    );
+  }
+}

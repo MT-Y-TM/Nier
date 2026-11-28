@@ -1,0 +1,348 @@
+package com.nier.client.core
+
+import android.content.Context
+import android.content.pm.PackageManager
+import android.net.VpnService
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import org.json.JSONObject
+import java.io.File
+import java.util.concurrent.Executors
+
+/**
+ * 内核与 VPN 生命周期管理：持有全局状态、执行内核调用、向 Flutter 推送事件。
+ *
+ * 位于应用主进程；NierVpnService 与 Flutter UI 共享同一进程。
+ */
+object CoreManager : LogListener, SocketProtector {
+
+    private const val TAG = "NierCore"
+    const val MODE_DIRECT = "direct"
+    const val MODE_RULE = "rule"
+    const val MODE_GLOBAL = "global"
+
+    enum class State { STOPPED, STARTING, RUNNING, STOPPING, ERROR }
+
+    interface EventSink {
+        fun onEvent(event: Map<String, Any?>)
+    }
+
+    @Volatile
+    private var eventSink: EventSink? = null
+
+    @Volatile
+    var state: State = State.STOPPED
+        private set
+
+    @Volatile
+    var lastError: String? = null
+        private set
+
+    @Volatile
+    var startTime: Long = 0L
+        private set
+
+    @Volatile
+    var mode: String = MODE_RULE
+        private set
+
+    @Volatile
+    private var appContext: Context? = null
+
+    @Volatile
+    private var coreInitialized = false
+
+    @Volatile
+    private var vpnService: VpnService? = null
+
+    private val ioExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "nier-core-io").apply { isDaemon = true }
+    }
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var trafficTimer: Runnable? = null
+
+    fun attach(context: Context): CoreManager {
+        appContext = context.applicationContext
+        return this
+    }
+
+    fun setEventSink(sink: EventSink?) {
+        eventSink = sink
+    }
+
+    fun isCoreAvailable(): Boolean = NierCore.available
+
+    fun coreVersion(): String = if (NierCore.available) runCatching { NierCore.nativeCoreVersion() }.getOrDefault("unknown") else "unavailable"
+
+    /** 初始化内核（幂等）。必须在任何内核调用前执行。 */
+    @Synchronized
+    fun ensureInitialized(context: Context) {
+        if (coreInitialized) return
+        val ctx = context.applicationContext
+        appContext = ctx
+        if (!NierCore.available) {
+            lastError = NierCore.loadError ?: "native core not loaded"
+            Log.e(TAG, "core unavailable: $lastError")
+            return
+        }
+        val home = File(ctx.filesDir, "core").apply { mkdirs() }
+        val versionName = runCatching {
+            ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName
+        }.getOrNull() ?: "0.0.0"
+        NierCore.nativeInit(home.absolutePath, versionName, android.os.Build.VERSION.SDK_INT)
+        NierCore.nativeSetSocketProtector(this)
+        NierCore.nativeSetLogListener(this)
+        NierCore.nativeSubscribeLog()
+        coreInitialized = true
+        mode = runCatching { NierCore.nativeQueryMode() }.getOrDefault(MODE_RULE)
+        Log.i(TAG, "core initialized, version=${coreVersion()}, home=${home.absolutePath}")
+    }
+
+    /** VpnService 建立 TUN 之前调用，注册 protect 目标。 */
+    fun onServiceCreate(service: VpnService) {
+        vpnService = service
+        if (NierCore.available) {
+            NierCore.nativeSetSocketProtector(this)
+        }
+    }
+
+    fun onServiceDestroy() {
+        vpnService = null
+    }
+
+    override fun protect(fd: Int): Boolean {
+        val service = vpnService ?: return false
+        return runCatching { service.protect(fd) }.getOrDefault(false)
+    }
+
+    override fun onLog(json: String) {
+        val map = runCatching {
+            val obj = JSONObject(json)
+            mapOf<String, Any?>(
+                "type" to "log",
+                "level" to obj.optString("level", "info"),
+                "message" to obj.optString("message", ""),
+                "time" to obj.optLong("time", System.currentTimeMillis())
+            )
+        }.getOrNull() ?: mapOf("type" to "log", "level" to "info", "message" to json)
+        if (BuildConfigCompat.DEBUG_LOG) {
+            Log.d(TAG, "${map["level"]}: ${map["message"]}")
+        }
+        emit(map)
+    }
+
+    private fun emit(event: Map<String, Any?>) {
+        val sink = eventSink ?: return
+        mainHandler.post { sink.onEvent(event) }
+    }
+
+    fun statusMap(): Map<String, Any?> = mapOf(
+        "state" to state.name.lowercase(),
+        "mode" to mode,
+        "error" to lastError,
+        "startTime" to startTime,
+        "coreVersion" to coreVersion(),
+        "coreAvailable" to NierCore.available
+    )
+
+    private fun emitState() {
+        emit(statusMap() + mapOf("type" to "state"))
+    }
+
+    fun markStarting() {
+        state = State.STARTING
+        lastError = null
+        startTime = 0L
+        emitState()
+    }
+
+    fun markRunning() {
+        state = State.RUNNING
+        startTime = System.currentTimeMillis()
+        mode = runCatching { NierCore.nativeQueryMode() }.getOrDefault(mode)
+        emitState()
+        startTrafficLoop()
+        Log.i(TAG, "core running, mode=$mode")
+    }
+
+    fun markError(message: String?) {
+        state = State.ERROR
+        lastError = message
+        stopTrafficLoop()
+        emitState()
+        Log.e(TAG, "core error: $message")
+    }
+
+    fun markStopped() {
+        state = State.STOPPED
+        startTime = 0L
+        stopTrafficLoop()
+        emitState()
+        Log.i(TAG, "core stopped")
+    }
+
+    fun markStopping() {
+        state = State.STOPPING
+        emitState()
+    }
+
+    // ===== 内核操作（均在 IO 线程执行） =====
+
+    /** 启动流程：加载配置 → 建立 TUN → 启动 TUN 监听。返回 null 表示成功，否则错误信息。 */
+    fun startup(configPath: String, tunBuilder: () -> TunParams?, onTunReady: (Int) -> Unit): String? {
+        if (!NierCore.available) {
+            return NierCore.loadError ?: "native core not loaded"
+        }
+        val err = NierCore.nativeLoadConfig(configPath)
+        if (err != null) {
+            return "配置加载失败: $err"
+        }
+        val params = tunBuilder() ?: return "无法建立 VPN 接口"
+        val fd = params.fd
+        val tunErr = NierCore.nativeStartTun(fd, params.stack, params.gateway, params.dns)
+        if (tunErr != 0) {
+            return "TUN 启动失败: ${NierCore.nativeLastError() ?: "unknown"}"
+        }
+        onTunReady(fd)
+        return null
+    }
+
+    fun shutdown() {
+        if (!NierCore.available) return
+        runCatching { NierCore.nativeStopTun() }
+        runCatching { NierCore.nativeStop() }
+        coreInitialized = false
+    }
+
+    fun setMode(newMode: String, callback: (Boolean) -> Unit) {
+        ioExecutor.execute {
+            val ok = if (NierCore.available) {
+                NierCore.nativeSetMode(newMode).also { if (it) mode = newMode.lowercase() }
+            } else false
+            mainHandler.post {
+                if (ok) emitState()
+                callback(ok)
+            }
+        }
+    }
+
+    fun validateConfig(path: String, callback: (String?) -> Unit) {
+        ioExecutor.execute {
+            val error = if (NierCore.available) NierCore.nativeValidateConfig(path) else "核心不可用"
+            mainHandler.post { callback(error) }
+        }
+    }
+
+    fun loadConfig(path: String, callback: (String?) -> Unit) {
+        ioExecutor.execute {
+            val error = if (NierCore.available) NierCore.nativeLoadConfig(path) else "核心不可用"
+            mainHandler.post {
+                if (error == null && state == State.RUNNING) {
+                    mode = runCatching { NierCore.nativeQueryMode() }.getOrDefault(mode)
+                    emitState()
+                }
+                callback(error)
+            }
+        }
+    }
+
+    fun queryProxies(callback: (String?) -> Unit) = queryAsync({ if (NierCore.available) NierCore.nativeQueryProxies() else null }, callback)
+
+    fun queryConnections(callback: (String?) -> Unit) = queryAsync({ if (NierCore.available) NierCore.nativeQueryConnections() else null }, callback)
+
+    fun queryProviders(callback: (String?) -> Unit) = queryAsync({ if (NierCore.available) NierCore.nativeQueryProviders() else null }, callback)
+
+    fun queryTraffic(callback: (String?) -> Unit) = queryAsync({ if (NierCore.available) NierCore.nativeQueryTraffic() else null }, callback)
+
+    private fun queryAsync(block: () -> String?, callback: (String?) -> Unit) {
+        ioExecutor.execute {
+            val result = runCatching(block).getOrNull()
+            mainHandler.post { callback(result) }
+        }
+    }
+
+    fun selectProxy(group: String, name: String, callback: (Boolean) -> Unit) {
+        ioExecutor.execute {
+            val ok = if (NierCore.available) NierCore.nativeSelectProxy(group, name) else false
+            mainHandler.post { callback(ok) }
+        }
+    }
+
+    fun healthCheck(group: String, callback: (Boolean) -> Unit) {
+        ioExecutor.execute {
+            if (NierCore.available) {
+                if (group.isEmpty()) NierCore.nativeHealthCheckAll() else NierCore.nativeHealthCheck(group)
+            }
+            mainHandler.post { callback(true) }
+        }
+    }
+
+    fun closeConnection(id: String, callback: (Boolean) -> Unit) {
+        ioExecutor.execute {
+            val ok = if (NierCore.available) NierCore.nativeCloseConnection(id) else false
+            mainHandler.post { callback(ok) }
+        }
+    }
+
+    fun closeAllConnections(callback: () -> Unit) {
+        ioExecutor.execute {
+            if (NierCore.available) NierCore.nativeCloseAllConnections()
+            mainHandler.post { callback() }
+        }
+    }
+
+    fun updateProvider(type: String, name: String, callback: (Boolean) -> Unit) {
+        ioExecutor.execute {
+            val ok = if (NierCore.available) NierCore.nativeUpdateProvider(type, name) else false
+            mainHandler.post { callback(ok) }
+        }
+    }
+
+    // ===== 流量轮询 =====
+
+    private fun startTrafficLoop() {
+        stopTrafficLoop()
+        val runnable = object : Runnable {
+            override fun run() {
+                if (state != State.RUNNING) return
+                val json = runCatching { if (NierCore.available) NierCore.nativeQueryTraffic() else null }.getOrNull()
+                if (json != null) {
+                    runCatching {
+                        val obj = JSONObject(json)
+                        emit(
+                            mapOf(
+                                "type" to "traffic",
+                                "up" to obj.optLong("up"),
+                                "down" to obj.optLong("down"),
+                                "upTotal" to obj.optLong("upTotal"),
+                                "downTotal" to obj.optLong("downTotal")
+                            )
+                        )
+                    }
+                }
+                mainHandler.postDelayed(this, 1000L)
+            }
+        }
+        trafficTimer = runnable
+        mainHandler.postDelayed(runnable, 1000L)
+    }
+
+    private fun stopTrafficLoop() {
+        trafficTimer?.let { mainHandler.removeCallbacks(it) }
+        trafficTimer = null
+    }
+
+    /** SDK 版本与调试开关的轻量封装，避免引入 BuildConfig 依赖排序问题。 */
+    object BuildConfigCompat {
+        val DEBUG_LOG: Boolean = true
+    }
+}
+
+/** 建立 TUN 所需参数。 */
+data class TunParams(
+    val fd: Int,
+    val stack: String,
+    val gateway: String,
+    val dns: String
+)

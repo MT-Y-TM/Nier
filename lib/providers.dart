@@ -1,0 +1,249 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:path/path.dart' as p;
+
+import '../core/bridge.dart';
+import '../core/models.dart';
+import '../services/profile_store.dart';
+
+/// Android 原生桥。
+final bridgeProvider = Provider<NierBridge>((ref) => NierBridge());
+
+/// 本地配置仓库。
+final profileStoreProvider = FutureProvider<ProfileStore>((ref) async {
+  return ProfileStore.instance();
+});
+
+/// 配置列表（可刷新）。
+final profilesProvider = FutureProvider<List<Profile>>((ref) async {
+  final store = await ref.watch(profileStoreProvider.future);
+  return store.list();
+});
+
+/// 当前选中的配置 id。
+final currentProfileIdProvider =
+    StateNotifierProvider<CurrentProfileController, String?>(
+  (ref) => CurrentProfileController(),
+);
+
+class CurrentProfileController extends StateNotifier<String?> {
+  CurrentProfileController() : super(null) {
+    _load();
+  }
+
+  Future<File> _file() async {
+    final store = await ProfileStore.instance();
+    return File(p.join(store.root.parent.path, 'current_profile'));
+  }
+
+  Future<void> _load() async {
+    try {
+      final file = await _file();
+      if (await file.exists()) {
+        final content = (await file.readAsString()).trim();
+        state = content.isEmpty ? null : content;
+      }
+    } catch (_) {
+      // 忽略读取失败
+    }
+  }
+
+  Future<void> select(String? id) async {
+    state = id;
+    try {
+      final file = await _file();
+      await file.writeAsString(id ?? '');
+    } catch (_) {
+      // 忽略写入失败
+    }
+  }
+}
+
+/// 运行时状态汇总。
+class CoreRuntimeState {
+  final CoreStatus status;
+  final TrafficInfo traffic;
+  final List<LogEntry> logs;
+  final bool busy;
+  final String? message;
+
+  const CoreRuntimeState({
+    this.status = const CoreStatus(),
+    this.traffic = const TrafficInfo(),
+    this.logs = const [],
+    this.busy = false,
+    this.message,
+  });
+
+  CoreRuntimeState copyWith({
+    CoreStatus? status,
+    TrafficInfo? traffic,
+    List<LogEntry>? logs,
+    bool? busy,
+    String? message,
+    bool clearMessage = false,
+  }) {
+    return CoreRuntimeState(
+      status: status ?? this.status,
+      traffic: traffic ?? this.traffic,
+      logs: logs ?? this.logs,
+      busy: busy ?? this.busy,
+      message: clearMessage ? null : (message ?? this.message),
+    );
+  }
+}
+
+final coreControllerProvider =
+    StateNotifierProvider<CoreController, CoreRuntimeState>(
+  (ref) => CoreController(ref.watch(bridgeProvider)),
+);
+
+class CoreController extends StateNotifier<CoreRuntimeState> {
+  CoreController(this._bridge) : super(const CoreRuntimeState()) {
+    _subscription = _bridge.events().listen(_onEvent);
+    refresh();
+  }
+
+  final NierBridge _bridge;
+  StreamSubscription<Map<String, dynamic>>? _subscription;
+
+  Future<void> refresh() async {
+    try {
+      final status = await _bridge.status();
+      state = state.copyWith(status: status);
+      if (status.state == CoreState.running) {
+        final traffic = await _bridge.queryTraffic();
+        state = state.copyWith(traffic: traffic);
+      }
+    } catch (e) {
+      state = state.copyWith(message: '读取内核状态失败: $e');
+    }
+  }
+
+  void _onEvent(Map<String, dynamic> event) {
+    switch (event['type']) {
+      case 'state':
+        final status = CoreStatus.fromMap(event);
+        state = state.copyWith(
+          status: status,
+          traffic: status.state == CoreState.running ? state.traffic : const TrafficInfo(),
+        );
+        break;
+      case 'traffic':
+        state = state.copyWith(traffic: TrafficInfo.fromMap(event));
+        break;
+      case 'log':
+        final entry = LogEntry.fromMap(event);
+        final logs = List<LogEntry>.from(state.logs)..add(entry);
+        if (logs.length > 500) {
+          logs.removeRange(0, logs.length - 500);
+        }
+        state = state.copyWith(logs: logs);
+        break;
+    }
+  }
+
+  /// 启动 VPN：生成运行配置 → 申请授权 → 启动服务。
+  Future<bool> connect(Profile profile) async {
+    if (state.busy) return false;
+    state = state.copyWith(busy: true, clearMessage: true);
+    try {
+      final store = await ProfileStore.instance();
+      final runtimePath = await store.composeRuntime(profile);
+
+      final validationError = await _bridge.validateConfig(runtimePath);
+      if (validationError != null) {
+        state = state.copyWith(busy: false, message: '配置无效: $validationError');
+        return false;
+      }
+
+      final prepared = await _bridge.prepareVpn();
+      if (!prepared) {
+        state = state.copyWith(busy: false, message: 'VPN 授权被拒绝，无法建立连接');
+        return false;
+      }
+
+      final result = await _bridge.startVpn(configPath: runtimePath);
+      if (result['ok'] != true) {
+        state = state.copyWith(
+          busy: false,
+          message: result['error'] as String? ?? '启动失败',
+        );
+        return false;
+      }
+      state = state.copyWith(busy: false);
+      await refresh();
+      return true;
+    } catch (e) {
+      state = state.copyWith(busy: false, message: '启动异常: $e');
+      return false;
+    }
+  }
+
+  Future<void> disconnect() async {
+    if (state.busy) return;
+    state = state.copyWith(busy: true, clearMessage: true);
+    try {
+      await _bridge.stopVpn();
+    } catch (e) {
+      state = state.copyWith(message: '停止失败: $e');
+    } finally {
+      state = state.copyWith(busy: false);
+    }
+  }
+
+  Future<bool> setMode(ProxyMode mode) async {
+    if (state.status.mode == mode) return true;
+    final previous = state.status;
+    state = state.copyWith(status: previous.copyWith(mode: mode), clearMessage: true);
+    try {
+      final ok = await _bridge.setMode(mode);
+      if (!ok) {
+        state = state.copyWith(status: previous, message: '模式切换失败');
+      }
+      return ok;
+    } catch (e) {
+      state = state.copyWith(status: previous, message: '模式切换失败: $e');
+      return false;
+    }
+  }
+
+  /// 配置变更后热加载（不重启 VPN）。
+  Future<void> reloadConfig(Profile profile) async {
+    state = state.copyWith(busy: true, clearMessage: true);
+    try {
+      final store = await ProfileStore.instance();
+      final runtimePath = await store.composeRuntime(profile);
+      final validationError = await _bridge.validateConfig(runtimePath);
+      if (validationError != null) {
+        state = state.copyWith(busy: false, message: '配置无效: $validationError');
+        return;
+      }
+      final loadError = await _bridge.loadConfig(runtimePath);
+      if (loadError != null) {
+        state = state.copyWith(busy: false, message: '配置加载失败: $loadError');
+        return;
+      }
+      state = state.copyWith(busy: false);
+      await refresh();
+    } catch (e) {
+      state = state.copyWith(busy: false, message: '重新加载失败: $e');
+    }
+  }
+
+  void clearLogs() {
+    state = state.copyWith(logs: const []);
+  }
+
+  void clearMessage() {
+    state = state.copyWith(clearMessage: true);
+  }
+
+  @override
+  void dispose() {
+    _subscription?.cancel();
+    super.dispose();
+  }
+}

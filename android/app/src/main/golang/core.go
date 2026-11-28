@@ -1,0 +1,212 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sync"
+
+	"github.com/metacubex/mihomo/config"
+	C "github.com/metacubex/mihomo/constant"
+	"github.com/metacubex/mihomo/hub"
+	"github.com/metacubex/mihomo/log"
+)
+
+var (
+	coreMu     sync.Mutex
+	lastErr    string
+	coreInited bool
+	configPath string
+	logLevelDB = log.INFO
+)
+
+var defaultNameServers = []string{
+	"223.5.5.5",
+	"119.29.29.29",
+	"8.8.4.4",
+	"1.0.0.1",
+}
+
+var defaultFakeIPFilter = []string{
+	"+.stun.*.*",
+	"+.stun.*.*.*",
+	"+.stun.*.*.*.*",
+	"+.stun.*.*.*.*.*",
+	"lens.l.google.com",
+	"*.n.n.srv.nintendo.net",
+	"+.stun.playstation.net",
+	"xbox.*.*.microsoft.com",
+	"*.*.xboxlive.com",
+	"*.msftncsi.com",
+	"*.msftconnecttest.com",
+	"*.mcdn.bilivideo.cn",
+	"WORKGROUP",
+}
+
+const defaultFakeIPRange = "28.0.0.0/8"
+
+func setLastError(err error) string {
+	if err == nil {
+		lastErr = ""
+		return ""
+	}
+	lastErr = err.Error()
+	return lastErr
+}
+
+func lastErrorString() string {
+	return lastErr
+}
+
+func initCore(home, versionName string, sdkVersion int) {
+	coreMu.Lock()
+	defer coreMu.Unlock()
+
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		setLastError(fmt.Errorf("create core home: %w", err))
+		log.Errorln("Init core: %s", lastErr)
+		return
+	}
+
+	C.SetHomeDir(home)
+	C.Version = versionName
+	if versionName == "" {
+		C.Version = "nier"
+	}
+
+	coreInited = true
+	log.Infoln("[NIER] core initialized, home: %s, version: %s, sdk: %d", home, versionName, sdkVersion)
+}
+
+// patchRawConfig 把用户配置调整为 Android 内嵌运行所需形态：
+//  - 关闭内核自带的 TUN 监听与 HTTP 控制器（TUN 由 VpnService 创建、fd 交由内核接管）
+//  - 关闭绑定网卡 / 路由标记（Android 不允许非 root 操作）
+//  - Android 必须开启 DNS，否则 TUN 下的域名解析不可用
+func patchRawConfig(raw *config.RawConfig) {
+	raw.ExternalController = ""
+	raw.ExternalControllerTLS = ""
+	raw.ExternalControllerUnix = ""
+	raw.ExternalControllerPipe = ""
+	raw.Interface = ""
+	raw.RoutingMark = 0
+
+	raw.Tun.Enable = false
+	raw.Tun.AutoRoute = false
+	raw.Tun.AutoDetectInterface = false
+	raw.Tun.AutoRedirect = false
+	raw.Tun.FileDescriptor = 0
+
+	raw.Profile.StoreSelected = false
+	raw.Profile.StoreFakeIP = true
+
+	if !raw.DNS.Enable {
+		raw.DNS = config.DefaultRawConfig().DNS
+		raw.DNS.Enable = true
+		raw.DNS.NameServer = defaultNameServers
+		raw.DNS.EnhancedMode = C.DNSFakeIP
+		raw.DNS.FakeIPRange = defaultFakeIPRange
+		raw.DNS.FakeIPFilter = defaultFakeIPFilter
+	}
+}
+
+func unmarshalConfig(path string) (*config.RawConfig, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read config: %w", err)
+	}
+	return unmarshalConfigBytes(data)
+}
+
+func unmarshalConfigBytes(data []byte) (*config.RawConfig, error) {
+	raw, err := config.UnmarshalRawConfig(data)
+	if err != nil {
+		return nil, fmt.Errorf("parse yaml: %w", err)
+	}
+	patchRawConfig(raw)
+	return raw, nil
+}
+
+// loadConfig 加载并应用配置（可重复调用，实现配置热更新）。
+func loadConfig(path string) error {
+	coreMu.Lock()
+	defer coreMu.Unlock()
+
+	if !coreInited {
+		return errors.New("core not initialized")
+	}
+
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		abs = path
+	}
+	raw, err := unmarshalConfig(abs)
+	if err != nil {
+		return err
+	}
+
+	cfg, err := config.ParseRawConfig(raw)
+	if err != nil {
+		return fmt.Errorf("build config: %w", err)
+	}
+
+	log.Infoln("[NIER] applying config: %s", abs)
+	hub.ApplyConfig(cfg)
+	configPath = abs
+	setLastError(nil)
+
+	go forceGC()
+	return nil
+}
+
+// validateConfig 仅解析与构建配置，不应用，用于界面保存前的校验。
+func validateConfig(path string) error {
+	raw, err := unmarshalConfig(path)
+	if err != nil {
+		return err
+	}
+	if _, err := config.ParseRawConfig(raw); err != nil {
+		return fmt.Errorf("build config: %w", err)
+	}
+	return nil
+}
+
+// validateConfigBytes 供 Dart 侧保存前直接校验 YAML 文本。
+func validateConfigBytes(data []byte) error {
+	raw, err := unmarshalConfigBytes(data)
+	if err != nil {
+		return err
+	}
+	if _, err := config.ParseRawConfig(raw); err != nil {
+		return fmt.Errorf("build config: %w", err)
+	}
+	return nil
+}
+
+// stopCore 清空内核状态（关闭全部连接、停止统计、恢复默认空配置）。
+func stopCore() {
+	coreMu.Lock()
+	defer coreMu.Unlock()
+
+	cfg, err := config.Parse([]byte{})
+	if err != nil {
+		setLastError(fmt.Errorf("reset config: %w", err))
+	} else {
+		hub.ApplyConfig(cfg)
+		configPath = ""
+	}
+
+	closeAllConnectionsLocked()
+	resetStatistic()
+	go forceGC()
+	log.Infoln("[NIER] core stopped")
+}
+
+func forceGC() {
+	// 让 Android 系统尽快回收内核占用的内存
+	runtimeGC()
+}
+
+func coreVersion() string {
+	return C.Version
+}

@@ -1,0 +1,298 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"runtime"
+	"runtime/debug"
+	"sort"
+	"sync"
+	"time"
+
+	"github.com/metacubex/mihomo/adapter/outboundgroup"
+	C "github.com/metacubex/mihomo/constant"
+	P "github.com/metacubex/mihomo/constant/provider"
+	"github.com/metacubex/mihomo/log"
+	"github.com/metacubex/mihomo/tunnel"
+	"github.com/metacubex/mihomo/tunnel/statistic"
+)
+
+const defaultTestURL = "https://www.gstatic.com/generate_204"
+
+type proxyItem struct {
+	Name    string `json:"name"`
+	Type    string `json:"type"`
+	Delay   int    `json:"delay"`
+	Alive   bool   `json:"alive"`
+	IsGroup bool   `json:"isGroup"`
+}
+
+type groupInfo struct {
+	Name    string      `json:"name"`
+	Type    string      `json:"type"`
+	Now     string      `json:"now"`
+	Icon    string      `json:"icon"`
+	Hidden  bool        `json:"hidden"`
+	Proxies []proxyItem `json:"proxies"`
+}
+
+type trafficInfo struct {
+	Up        int64 `json:"up"`
+	Down      int64 `json:"down"`
+	UpTotal   int64 `json:"upTotal"`
+	DownTotal int64 `json:"downTotal"`
+}
+
+type providerInfo struct {
+	Name        string `json:"name"`
+	VehicleType string `json:"vehicleType"`
+	Type        string `json:"type"`
+	UpdatedAt   int64  `json:"updatedAt"`
+}
+
+func runtimeGC() {
+	go func() {
+		runtime.GC()
+		debug.FreeOSMemory()
+	}()
+}
+
+func resetStatistic() {
+	statistic.DefaultManager.ResetStatistic()
+}
+
+// ===== 模式 =====
+
+func queryMode() string {
+	return tunnel.Mode().String()
+}
+
+func setMode(mode string) error {
+	switch mode {
+	case "direct", "Direct":
+		tunnel.SetMode(tunnel.Direct)
+	case "rule", "Rule":
+		tunnel.SetMode(tunnel.Rule)
+	case "global", "Global":
+		tunnel.SetMode(tunnel.Global)
+	default:
+		return fmt.Errorf("invalid mode: %s", mode)
+	}
+	log.Infoln("[NIER] mode changed: %s", tunnel.Mode().String())
+	return nil
+}
+
+// ===== 流量 =====
+
+func queryTraffic() trafficInfo {
+	up, down := statistic.DefaultManager.Now()
+	totalUp, totalDown := statistic.DefaultManager.Total()
+	return trafficInfo{Up: up, Down: down, UpTotal: totalUp, DownTotal: totalDown}
+}
+
+// ===== 代理组 =====
+
+func buildProxyItem(p C.Proxy) proxyItem {
+	testURL := defaultTestURL
+	for k := range p.ExtraDelayHistories() {
+		if len(k) > 0 {
+			testURL = k
+			break
+		}
+	}
+	_, isGroup := p.Adapter().(outboundgroup.ProxyGroup)
+	return proxyItem{
+		Name:    p.Name(),
+		Type:    p.Type().String(),
+		Delay:   int(p.LastDelayForTestUrl(testURL)),
+		Alive:   p.AliveForTestUrl(testURL),
+		IsGroup: isGroup,
+	}
+}
+
+func queryProxies() []groupInfo {
+	proxies := tunnel.Proxies()
+	names := make([]string, 0, len(proxies))
+	for name := range proxies {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	groups := make([]groupInfo, 0, 16)
+	for _, name := range names {
+		p := proxies[name]
+		g, ok := p.Adapter().(outboundgroup.ProxyGroup)
+		if !ok {
+			continue
+		}
+		if name != "GLOBAL" && g.Hidden() {
+			continue
+		}
+		info := groupInfo{
+			Name:   name,
+			Type:   g.Type().String(),
+			Now:    g.Now(),
+			Icon:   g.Icon(),
+			Hidden: g.Hidden(),
+		}
+		for _, item := range g.Proxies() {
+			info.Proxies = append(info.Proxies, buildProxyItem(item))
+		}
+		groups = append(groups, info)
+	}
+	return groups
+}
+
+func selectProxy(group, name string) bool {
+	p := tunnel.Proxies()[group]
+	if p == nil {
+		log.Warnln("[NIER] select proxy: group %s not found", group)
+		return false
+	}
+	g, ok := p.Adapter().(outboundgroup.ProxyGroup)
+	if !ok {
+		return false
+	}
+	s, ok := g.(outboundgroup.SelectAble)
+	if !ok {
+		log.Warnln("[NIER] select proxy: group %s is not selectable", group)
+		return false
+	}
+	if err := s.Set(name); err != nil {
+		log.Warnln("[NIER] select proxy %s -> %s: %s", group, name, err.Error())
+		return false
+	}
+	log.Infoln("[NIER] select proxy %s -> %s", group, name)
+	return true
+}
+
+func healthCheck(name string) {
+	p := tunnel.Proxies()[name]
+	if p == nil {
+		return
+	}
+	g, ok := p.Adapter().(outboundgroup.ProxyGroup)
+	if !ok {
+		return
+	}
+
+	var wg sync.WaitGroup
+	for _, pr := range g.Providers() {
+		wg.Add(1)
+		go func(pr P.ProxyProvider) {
+			defer wg.Done()
+			pr.HealthCheck()
+		}(pr)
+	}
+	wg.Wait()
+
+	// 内联代理（非 provider）没有 HealthCheck，单独逐个测延迟
+	for _, item := range g.Proxies() {
+		if _, isGroup := item.Adapter().(outboundgroup.ProxyGroup); isGroup {
+			// 子组由其自身 providers 覆盖，跳过
+			continue
+		}
+		wg.Add(1)
+		go func(px C.Proxy) {
+			defer wg.Done()
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_, _ = px.URLTest(ctx, defaultTestURL, nil)
+		}(item)
+	}
+	wg.Wait()
+}
+
+func healthCheckAll() {
+	for _, name := range queryGroupNames() {
+		if name == "GLOBAL" {
+			continue
+		}
+		go healthCheck(name)
+	}
+}
+
+func queryGroupNames() []string {
+	names := make([]string, 0, 8)
+	for name, p := range tunnel.Proxies() {
+		if _, ok := p.Adapter().(outboundgroup.ProxyGroup); ok {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	return names
+}
+
+// ===== 连接 =====
+
+func queryConnections() ([]byte, error) {
+	snapshot := statistic.DefaultManager.Snapshot()
+	return json.Marshal(snapshot)
+}
+
+func closeConnection(id string) bool {
+	c := statistic.DefaultManager.Get(id)
+	if c == nil {
+		return false
+	}
+	_ = c.Close()
+	return true
+}
+
+func closeAllConnections() {
+	closeAllConnectionsLocked()
+}
+
+func closeAllConnectionsLocked() {
+	statistic.DefaultManager.Range(func(c statistic.Tracker) bool {
+		_ = c.Close()
+		return true
+	})
+}
+
+// ===== Provider =====
+
+func queryProviders() []providerInfo {
+	result := make([]providerInfo, 0, 16)
+	appendOne := func(p P.Provider) {
+		if p.VehicleType() == P.Compatible {
+			return
+		}
+		var updatedAt int64
+		if s, ok := p.(interface{ UpdatedAt() time.Time }); ok {
+			updatedAt = s.UpdatedAt().UnixMilli()
+		}
+		result = append(result, providerInfo{
+			Name:        p.Name(),
+			VehicleType: p.VehicleType().String(),
+			Type:        p.Type().String(),
+			UpdatedAt:   updatedAt,
+		})
+	}
+	for _, p := range tunnel.RuleProviders() {
+		appendOne(p)
+	}
+	for _, p := range tunnel.Providers() {
+		appendOne(p)
+	}
+	return result
+}
+
+func updateProvider(providerType, name string) error {
+	switch providerType {
+	case "Rule":
+		p := tunnel.RuleProviders()[name]
+		if p == nil {
+			return fmt.Errorf("%s not found", name)
+		}
+		return p.Update()
+	case "Proxy":
+		p := tunnel.Providers()[name]
+		if p == nil {
+			return fmt.Errorf("%s not found", name)
+		}
+		return p.Update()
+	}
+	return fmt.Errorf("invalid provider type: %s", providerType)
+}

@@ -1,0 +1,140 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../core/models.dart';
+import '../../providers.dart';
+
+/// 日志页：实时显示内核日志。
+class LogsPage extends ConsumerStatefulWidget {
+  const LogsPage({super.key});
+
+  @override
+  ConsumerState<LogsPage> createState() => _LogsPageState();
+}
+
+class _LogsPageState extends ConsumerState<LogsPage> {
+  int _filter = 0; // 0=全部 1=info 2=warning 3=error
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final logs = ref.watch(coreControllerProvider.select((s) => s.logs));
+    final filtered = logs.where((log) {
+      switch (_filter) {
+        case 1:
+          return !log.isError && !log.isWarning;
+        case 2:
+          return log.isWarning;
+        case 3:
+          return log.isError;
+        default:
+          return true;
+      }
+    }).toList();
+
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
+          child: Row(
+            children: [
+              Text('日志', style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700)),
+              const Spacer(),
+              IconButton(
+                onPressed: () => ref.read(coreControllerProvider.notifier).clearLogs(),
+                icon: const Icon(Icons.delete_sweep_outlined),
+                tooltip: '清空',
+              ),
+            ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 20),
+          child: Wrap(
+            spacing: 8,
+            children: [
+              for (var i = 0; i < 4; i++)
+                ChoiceChip(
+                  label: Text(const ['全部', '信息', '警告', '错误'][i]),
+                  selected: _filter == i,
+                  onSelected: (_) => setState(() => _filter = i),
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 8),
+        Expanded(
+          child: filtered.isEmpty
+              ? Center(
+                  child: Text(
+                    '暂无日志',
+                    style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                  ),
+                )
+              : ListView.builder(
+                  reverse: true,
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+                  itemCount: filtered.length,
+                  itemBuilder: (context, index) {
+                    final log = filtered[filtered.length - 1 - index];
+                    return _LogLine(log: log);
+                  },
+                ),
+        ),
+      ],
+    );
+  }
+}
+
+class _LogLine extends StatelessWidget {
+  const _LogLine({required this.log});
+
+  final LogEntry log;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final color = log.isError
+        ? scheme.error
+        : log.isWarning
+            ? Colors.amber
+            : scheme.onSurfaceVariant;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 4),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 56,
+            child: Text(
+              _time(log.time),
+              style: theme.textTheme.labelSmall?.copyWith(color: scheme.onSurfaceVariant),
+            ),
+          ),
+          SizedBox(
+            width: 46,
+            child: Text(
+              log.level.toUpperCase(),
+              style: theme.textTheme.labelSmall?.copyWith(color: color),
+            ),
+          ),
+          Expanded(
+            child: SelectableText(
+              log.message,
+              style: theme.textTheme.bodySmall?.copyWith(
+                fontFamily: 'monospace',
+                color: log.isError || log.isWarning ? color : null,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  String _time(DateTime time) {
+    String two(int v) => v.toString().padLeft(2, '0');
+    return '${two(time.hour)}:${two(time.minute)}:${two(time.second)}';
+  }
+}
