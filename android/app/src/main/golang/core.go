@@ -103,7 +103,7 @@ func patchRawConfig(raw *config.RawConfig) {
 	raw.Tun.AutoRedirect = false
 	raw.Tun.FileDescriptor = 0
 
-	raw.Profile.StoreSelected = false
+	raw.Profile.StoreSelected = true
 	raw.Profile.StoreFakeIP = true
 
 	if !raw.DNS.Enable {

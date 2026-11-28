@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/effective_node.dart';
 import '../../core/models.dart';
 import '../../providers.dart';
+import '../../services/proxy_selection_store.dart';
 import '../../ui/app_layout.dart';
 import 'proxies_providers.dart';
 
@@ -21,6 +22,7 @@ class ProxiesPage extends ConsumerStatefulWidget {
 }
 
 class _ProxiesPageState extends ConsumerState<ProxiesPage> {
+  bool _selectionRestoreStarted = false;
   bool _testingAll = false;
 
   @override
@@ -62,6 +64,7 @@ class _ProxiesPageState extends ConsumerState<ProxiesPage> {
               description: '当前配置不包含 proxy-groups',
             );
           }
+          _scheduleSelectionRestore(groups);
           final ordered = _orderGroups(groups, mode);
           return ListView(
             padding: AppLayout.pagePadding(context, top: 12),
@@ -136,6 +139,40 @@ class _ProxiesPageState extends ConsumerState<ProxiesPage> {
     );
   }
 
+  /// 首次展示代理页时，把记住的分组选择再应用一次，并刷新列表，
+  /// 避免连接后内核已恢复但页面仍显示旧选择。
+  void _scheduleSelectionRestore(List<ProxyGroup> groups) {
+    if (_selectionRestoreStarted) return;
+    _selectionRestoreStarted = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      try {
+        var profileId = ref.read(currentProfileIdProvider);
+        if (profileId == null) {
+          final profiles = await ref.read(profilesProvider.future);
+          if (profiles.isEmpty) return;
+          profileId = profiles.first.id;
+        }
+        final store = await ProxySelectionStore.instance();
+        final remembered = store.forProfile(profileId);
+        if (remembered.isEmpty) return;
+        var changed = false;
+        for (final group in groups) {
+          final expected = remembered[group.name];
+          if (expected == null) continue;
+          if (group.type.toLowerCase() != 'selector') continue;
+          if (group.now == expected) continue;
+          if (!group.proxies.any((node) => node.name == expected)) continue;
+          await ref.read(bridgeProvider).selectProxy(group.name, expected);
+          changed = true;
+        }
+        if (changed && mounted) {
+          ref.invalidate(proxiesProvider);
+        }
+      } catch (_) {
+        // 恢复失败不阻塞页面
+      }
+    });
+  }
   /// 分组顺序固定按订阅原始顺序（GLOBAL 在规则/直连模式下放最后，全局模式下置顶）。
   /// 节点排序选项只影响分组内部的节点，不会改变分组本身的顺序。
   static List<ProxyGroup> _orderGroups(List<ProxyGroup> groups, ProxyMode mode) {
@@ -422,6 +459,21 @@ class _GroupCardState extends ConsumerState<_GroupCard> {
     if (!ok) {
       _snack('切换节点失败，请稍后重试');
       return;
+    }
+    var profileId = ref.read(currentProfileIdProvider);
+    if (profileId == null) {
+      try {
+        final profiles = await ref.read(profilesProvider.future);
+        if (profiles.isNotEmpty) profileId = profiles.first.id;
+      } catch (_) {}
+    }
+    if (profileId != null) {
+      try {
+        final store = await ProxySelectionStore.instance();
+        await store.save(profileId, widget.group.name, node.name);
+      } catch (_) {
+        // 记忆失败不影响当前切换
+      }
     }
     ref.invalidate(proxiesProvider);
     if (_isGlobal && widget.mode != ProxyMode.global) {

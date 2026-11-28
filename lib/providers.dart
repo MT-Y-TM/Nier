@@ -9,6 +9,7 @@ import '../core/effective_node.dart';
 import '../core/models.dart';
 import 'features/proxies/proxies_providers.dart';
 import '../services/profile_store.dart';
+import '../services/proxy_selection_store.dart';
 
 /// Android 原生桥。
 final bridgeProvider = Provider<NierBridge>((ref) => NierBridge());
@@ -177,6 +178,7 @@ class CoreController extends StateNotifier<CoreRuntimeState> {
       }
       state = state.copyWith(busy: false);
       await refresh();
+      await _restoreProxySelections(profile);
       return true;
     } catch (e) {
       state = state.copyWith(busy: false, message: '启动异常: $e');
@@ -184,6 +186,56 @@ class CoreController extends StateNotifier<CoreRuntimeState> {
     }
   }
 
+
+  /// 连接/重载后重新应用用户记住的分组节点选择。
+  Future<void> _restoreProxySelections(Profile profile) async {
+    try {
+      final store = await ProxySelectionStore.instance();
+      final remembered = store.forProfile(profile.id);
+      if (remembered.isEmpty) return;
+
+      // 内核刚启动时代理列表可能还没准备好，短暂重试以确保选择能落下去。
+      List<ProxyGroup> groups = const [];
+      for (var attempt = 0; attempt < 12; attempt++) {
+        try {
+          groups = await _bridge.queryProxies();
+        } catch (_) {
+          groups = const [];
+        }
+        if (groups.isNotEmpty) break;
+        await Future<void>.delayed(const Duration(milliseconds: 400));
+      }
+      if (groups.isEmpty) return;
+
+
+      Future<void> applyOnce() async {
+        List<ProxyGroup> current;
+        try {
+          current = await _bridge.queryProxies();
+        } catch (_) {
+          return;
+        }
+        final byName = {for (final group in current) group.name: group};
+        for (final entry in remembered.entries) {
+          final group = byName[entry.key];
+          if (group == null) continue;
+          if (group.type.toLowerCase() != 'selector') continue;
+          if (group.now == entry.value) continue;
+          if (!group.proxies.any((node) => node.name == entry.value)) continue;
+          await _bridge.selectProxy(entry.key, entry.value);
+        }
+      }
+
+      await applyOnce();
+      // 内核初始化可能在校验后再次重置选择，延迟一段时间再校正一次。
+      await Future<void>.delayed(const Duration(milliseconds: 1600));
+      await applyOnce();
+      await Future<void>.delayed(const Duration(milliseconds: 800));
+      await applyOnce();
+    } catch (_) {
+      // 恢复选择失败不影响正常连接
+    }
+  }
   Future<void> disconnect() async {
     if (state.busy) return;
     state = state.copyWith(busy: true, clearMessage: true);
@@ -230,6 +282,7 @@ class CoreController extends StateNotifier<CoreRuntimeState> {
       }
       state = state.copyWith(busy: false);
       await refresh();
+      await _restoreProxySelections(profile);
     } catch (e) {
       state = state.copyWith(busy: false, message: '重新加载失败: $e');
     }
@@ -275,4 +328,9 @@ final effectiveNodeProvider = Provider.autoDispose<EffectiveNode?>((ref) {
   final groups = ref.watch(proxiesProvider).valueOrNull ?? const <ProxyGroup>[];
   final rules = ref.watch(rulesProvider).valueOrNull ?? const <ProxyRule>[];
   return resolveEffectiveNode(groups: groups, rules: rules, mode: mode);
+});
+
+/// 代理组节点选择记忆仓库。
+final proxySelectionStoreProvider = FutureProvider<ProxySelectionStore>((ref) async {
+  return ProxySelectionStore.instance();
 });
