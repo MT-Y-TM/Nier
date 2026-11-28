@@ -59,6 +59,12 @@ class NierBridge {
     return ProxyGroup.parseList(json);
   }
 
+  /// 读取当前生效的分流规则（用于推断默认分流分组）。
+  Future<List<ProxyRule>> queryRules() async {
+    final json = await _method.invokeMethod<String>('queryRules');
+    return ProxyRule.parseList(json);
+  }
+
   Future<ConnectionsSnapshot> queryConnections() async {
     final json = await _method.invokeMethod<String>('queryConnections');
     return ConnectionsSnapshot.fromJson(json);

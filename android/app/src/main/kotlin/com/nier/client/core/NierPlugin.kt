@@ -158,6 +158,8 @@ class NierPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChannel.
 
             "queryProviders" -> CoreManager.queryProviders { json -> result.success(json) }
 
+            "queryRules" -> CoreManager.queryRules { json -> result.success(json) }
+
             "queryTraffic" -> CoreManager.queryTraffic { json -> result.success(json) }
 
             "selectProxy" -> {

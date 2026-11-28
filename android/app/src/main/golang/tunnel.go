@@ -51,6 +51,26 @@ type providerInfo struct {
 	UpdatedAt   int64  `json:"updatedAt"`
 }
 
+type ruleInfo struct {
+	Type    string `json:"type"`
+	Payload string `json:"payload"`
+	Adapter string `json:"adapter"`
+}
+
+// queryRules 返回当前生效的规则列表，供界面推断默认（最终）分流分组。
+func queryRules() []ruleInfo {
+	rules := tunnel.Rules()
+	result := make([]ruleInfo, 0, len(rules))
+	for _, rule := range rules {
+		result = append(result, ruleInfo{
+			Type:    rule.RuleType().String(),
+			Payload: rule.Payload(),
+			Adapter: rule.Adapter(),
+		})
+	}
+	return result
+}
+
 func runtimeGC() {
 	go func() {
 		runtime.GC()

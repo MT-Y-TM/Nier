@@ -5,7 +5,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 
 import '../core/bridge.dart';
+import '../core/effective_node.dart';
 import '../core/models.dart';
+import 'features/proxies/proxies_providers.dart';
 import '../services/profile_store.dart';
 
 /// Android 原生桥。
@@ -247,3 +249,30 @@ class CoreController extends StateNotifier<CoreRuntimeState> {
     super.dispose();
   }
 }
+
+/// 主导航当前 Tab（首页=0，代理=1，连接=2，日志=3，设置=4）。
+final shellTabProvider = StateProvider<int>((ref) => 0);
+
+/// 运行中内核的分流规则。
+final rulesProvider = FutureProvider.autoDispose<List<ProxyRule>>((ref) async {
+  final state = ref.watch(coreControllerProvider.select((s) => s.status.state));
+  if (state != CoreState.running) return const [];
+  return ref.watch(bridgeProvider).queryRules();
+});
+
+/// 规则模式下的默认（最终 MATCH）分流分组名。
+final matchTargetGroupProvider = Provider.autoDispose<String?>((ref) {
+  final rules = ref.watch(rulesProvider).valueOrNull ?? const <ProxyRule>[];
+  for (final rule in rules.reversed) {
+    if (rule.isMatch && rule.adapter.isNotEmpty) return rule.adapter;
+  }
+  return null;
+});
+
+/// 当前模式下实际生效的出口节点。
+final effectiveNodeProvider = Provider.autoDispose<EffectiveNode?>((ref) {
+  final mode = ref.watch(coreControllerProvider.select((s) => s.status.mode));
+  final groups = ref.watch(proxiesProvider).valueOrNull ?? const <ProxyGroup>[];
+  final rules = ref.watch(rulesProvider).valueOrNull ?? const <ProxyRule>[];
+  return resolveEffectiveNode(groups: groups, rules: rules, mode: mode);
+});

@@ -354,3 +354,32 @@ class LogEntry {
   bool get isError => level.toLowerCase() == 'error';
   bool get isWarning => level.toLowerCase() == 'warning' || level.toLowerCase() == 'warn';
 }
+
+/// 当前生效的一条分流规则（来自运行中的内核）。
+class ProxyRule {
+  final String type;
+  final String payload;
+  final String adapter;
+
+  const ProxyRule({required this.type, required this.payload, required this.adapter});
+
+  factory ProxyRule.fromMap(Map<String, dynamic> map) {
+    return ProxyRule(
+      type: map['type'] as String? ?? '',
+      payload: map['payload'] as String? ?? '',
+      adapter: map['adapter'] as String? ?? '',
+    );
+  }
+
+  bool get isMatch => type.toLowerCase() == 'match';
+
+  static List<ProxyRule> parseList(String? json) {
+    if (json == null || json.isEmpty) return const [];
+    final decoded = jsonDecode(json);
+    if (decoded is! List) return const [];
+    return decoded
+        .whereType<Map>()
+        .map((e) => ProxyRule.fromMap(Map<String, dynamic>.from(e)))
+        .toList();
+  }
+}

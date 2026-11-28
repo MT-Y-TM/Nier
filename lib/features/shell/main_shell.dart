@@ -1,21 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../providers.dart';
 import '../connections/connections_page.dart';
 import '../home/home_page.dart';
 import '../logs/logs_page.dart';
 import '../proxies/proxies_page.dart';
 import '../settings/settings_page.dart';
 
-class MainShell extends ConsumerStatefulWidget {
+class MainShell extends ConsumerWidget {
   const MainShell({super.key});
-
-  @override
-  ConsumerState<MainShell> createState() => _MainShellState();
-}
-
-class _MainShellState extends ConsumerState<MainShell> {
-  int _index = 0;
 
   static const _pages = [
     HomePage(),
@@ -26,18 +20,19 @@ class _MainShellState extends ConsumerState<MainShell> {
   ];
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final index = ref.watch(shellTabProvider);
     return Scaffold(
       body: SafeArea(
         bottom: false,
         child: IndexedStack(
-          index: _index,
+          index: index,
           children: _pages,
         ),
       ),
       bottomNavigationBar: NavigationBar(
-        selectedIndex: _index,
-        onDestinationSelected: (value) => setState(() => _index = value),
+        selectedIndex: index,
+        onDestinationSelected: (value) => ref.read(shellTabProvider.notifier).state = value,
         destinations: const [
           NavigationDestination(icon: Icon(Icons.power_settings_new), label: '首页'),
           NavigationDestination(icon: Icon(Icons.swap_vert), label: '代理'),

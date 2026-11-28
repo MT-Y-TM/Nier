@@ -289,6 +289,8 @@ object CoreManager : LogListener, SocketProtector {
 
     fun queryConnections(callback: (String?) -> Unit) = queryAsync({ if (NierCore.available) NierCore.nativeQueryConnections() else null }, callback)
 
+    fun queryRules(callback: (String?) -> Unit) = queryAsync({ if (NierCore.available) NierCore.nativeQueryRules() else null }, callback)
+
     fun queryProviders(callback: (String?) -> Unit) = queryAsync({ if (NierCore.available) NierCore.nativeQueryProviders() else null }, callback)
 
     fun queryTraffic(callback: (String?) -> Unit) = queryAsync({ if (NierCore.available) NierCore.nativeQueryTraffic() else null }, callback)

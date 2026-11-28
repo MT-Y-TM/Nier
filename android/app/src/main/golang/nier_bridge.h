@@ -37,6 +37,8 @@ char* nierQueryTraffic();
 
 char* nierQueryTunConfig();
 
+char* nierQueryRules();
+
 char* nierQueryProxies();
 int nierSelectProxy(char* group, char* name);
 void nierHealthCheck(char* name);

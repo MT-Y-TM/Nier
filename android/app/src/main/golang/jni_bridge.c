@@ -189,6 +189,12 @@ Java_com_nier_client_core_NierCore_nativeQueryTunConfig(JNIEnv* env, jobject thi
 }
 
 JNIEXPORT jstring JNICALL
+Java_com_nier_client_core_NierCore_nativeQueryRules(JNIEnv* env, jobject thiz) {
+    (void)thiz;
+    return nier_to_jstring(env, nierQueryRules());
+}
+
+JNIEXPORT jstring JNICALL
 Java_com_nier_client_core_NierCore_nativeQueryProxies(JNIEnv* env, jobject thiz) {
     (void)thiz;
     return nier_to_jstring(env, nierQueryProxies());

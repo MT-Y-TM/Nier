@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/effective_node.dart';
 import '../../core/models.dart';
 import '../../providers.dart';
 import '../../services/profile_store.dart';
 import '../overrides/override_editor_page.dart';
-import '../proxies/proxies_providers.dart';
 import '../profiles/import_sheet.dart';
 
 /// 首页：连接开关、模式切换、实时流量与当前配置。
@@ -57,7 +57,7 @@ class _HomePageState extends ConsumerState<HomePage> {
     final status = state.status;
     final profilesAsync = ref.watch(profilesProvider);
     final currentId = ref.watch(currentProfileIdProvider);
-    final proxiesAsync = ref.watch(proxiesProvider);
+    final effective = ref.watch(effectiveNodeProvider);
 
     final profiles = profilesAsync.valueOrNull ?? const <Profile>[];
     Profile? current;
@@ -66,20 +66,6 @@ class _HomePageState extends ConsumerState<HomePage> {
         (p) => p.id == currentId,
         orElse: () => profiles.first,
       );
-    }
-
-    String? nodeName;
-    if (status.state == CoreState.running) {
-      final groups = proxiesAsync.valueOrNull ?? const <ProxyGroup>[];
-      if (groups.isNotEmpty) {
-        final group = status.mode == ProxyMode.global
-            ? groups.firstWhere(
-                (g) => g.name.toUpperCase() == 'GLOBAL',
-                orElse: () => groups.first,
-              )
-            : groups.first;
-        nodeName = group.now;
-      }
     }
 
     return ListView(
@@ -121,7 +107,7 @@ class _HomePageState extends ConsumerState<HomePage> {
         const SizedBox(height: 16),
         _ProfileCard(
           profile: current,
-          nodeName: nodeName,
+          effective: effective,
           mode: status.mode,
           running: status.state == CoreState.running,
           onImport: () => showImportSheet(context, ref),
@@ -129,6 +115,7 @@ class _HomePageState extends ConsumerState<HomePage> {
             ref.read(currentProfileIdProvider.notifier).select(profile.id);
           },
           profiles: profiles,
+          onPickNode: () => ref.read(shellTabProvider.notifier).state = 1,
           onReload: current == null
               ? null
               : () => ref.read(coreControllerProvider.notifier).reloadConfig(current!),
@@ -430,24 +417,44 @@ class _ProfileCard extends StatelessWidget {
   const _ProfileCard({
     required this.profile,
     required this.profiles,
-    required this.nodeName,
+    required this.effective,
     required this.mode,
     required this.running,
     required this.onImport,
     required this.onSelect,
+    this.onPickNode,
     this.onReload,
     this.onOverride,
   });
 
   final Profile? profile;
   final List<Profile> profiles;
-  final String? nodeName;
+  final EffectiveNode? effective;
   final ProxyMode mode;
   final bool running;
   final VoidCallback onImport;
   final ValueChanged<Profile> onSelect;
+  final VoidCallback? onPickNode;
   final Future<void> Function()? onReload;
   final VoidCallback? onOverride;
+
+  String get _nodeLabel {
+    switch (mode) {
+      case ProxyMode.direct:
+        return '代理模式';
+      case ProxyMode.global:
+        return '全局节点';
+      case ProxyMode.rule:
+        return '规则节点';
+    }
+  }
+
+  String _nodeValue() {
+    if (!running) return '未连接';
+    if (mode == ProxyMode.direct) return '直连（不走节点）';
+    if (effective == null) return '读取中…';
+    return effective!.leaf;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -504,24 +511,45 @@ class _ProfileCard extends StatelessWidget {
                 children: [
                   Expanded(
                     child: _InfoTile(
-                      label: mode == ProxyMode.global ? '全局节点' : '当前节点',
-                      value: running ? (nodeName ?? '—') : '未连接',
+                      label: _nodeLabel,
+                      value: _nodeValue(),
+                      secondary: running &&
+                              mode != ProxyMode.direct &&
+                              effective != null &&
+                              effective!.hasChain
+                          ? effective!.chainText
+                          : null,
                     ),
                   ),
-                  if (onOverride != null)
+                  if (onPickNode != null && running && mode != ProxyMode.direct)
                     TextButton.icon(
-                      onPressed: onOverride,
-                      icon: const Icon(Icons.tune, size: 18),
-                      label: const Text('覆写'),
-                    ),
-                  if (onReload != null)
-                    TextButton.icon(
-                      onPressed: running ? onReload : null,
-                      icon: const Icon(Icons.sync, size: 18),
-                      label: const Text('重载'),
+                      onPressed: onPickNode,
+                      icon: const Icon(Icons.swap_vert, size: 18),
+                      label: const Text('选择节点'),
                     ),
                 ],
               ),
+              if (onOverride != null || onReload != null)
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: Wrap(
+                    spacing: 4,
+                    children: [
+                      if (onOverride != null)
+                        TextButton.icon(
+                          onPressed: onOverride,
+                          icon: const Icon(Icons.tune, size: 18),
+                          label: const Text('覆写'),
+                        ),
+                      if (onReload != null)
+                        TextButton.icon(
+                          onPressed: running ? onReload : null,
+                          icon: const Icon(Icons.sync, size: 18),
+                          label: const Text('重载'),
+                        ),
+                    ],
+                  ),
+                ),
             ],
           ],
         ),
@@ -531,10 +559,11 @@ class _ProfileCard extends StatelessWidget {
 }
 
 class _InfoTile extends StatelessWidget {
-  const _InfoTile({required this.label, required this.value});
+  const _InfoTile({required this.label, required this.value, this.secondary});
 
   final String label;
   final String value;
+  final String? secondary;
 
   @override
   Widget build(BuildContext context) {
@@ -549,6 +578,14 @@ class _InfoTile extends StatelessWidget {
           style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w500),
           overflow: TextOverflow.ellipsis,
         ),
+        if (secondary != null) ...[
+          const SizedBox(height: 2),
+          Text(
+            secondary!,
+            style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+            overflow: TextOverflow.ellipsis,
+          ),
+        ],
       ],
     );
   }

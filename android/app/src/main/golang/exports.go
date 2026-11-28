@@ -168,6 +168,11 @@ func nierQueryTunConfig() *C.char {
 	return cJSON(queryTunOptions())
 }
 
+//export nierQueryRules
+func nierQueryRules() *C.char {
+	return cJSON(queryRules())
+}
+
 //export nierQueryProxies
 func nierQueryProxies() *C.char {
 	return cJSON(queryProxies())
