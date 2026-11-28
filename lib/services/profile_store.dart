@@ -11,10 +11,10 @@ import 'package:path_provider/path_provider.dart';
 /// 一个代理配置（订阅或本地文件）。
 ///
 /// 目录结构：
-///   profiles/<id>/config.yaml   原始配置（只读，永不修改）
-///   profiles/<id>/override.yaml 用户覆写（可选）
-///   profiles/<id>/runtime.yaml  合并后的最终运行配置（每次启动/覆写变更时重新生成）
-///   profiles/<id>/meta.json     元信息
+///   profiles/{id}/config.yaml   原始配置（只读，永不修改）
+///   profiles/{id}/override.yaml 用户覆写（可选）
+///   profiles/{id}/runtime.yaml  合并后的最终运行配置（每次启动/覆写变更时重新生成）
+///   profiles/{id}/meta.json     元信息
 class Profile {
   final String id;
   final String name;

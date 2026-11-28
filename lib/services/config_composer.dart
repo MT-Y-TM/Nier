@@ -400,7 +400,7 @@ class YamlWriter {
     final pad = ' ' * indent;
     if (value is Map) {
       if (value.isEmpty) {
-        buffer.writeln('${pad}{}');
+        buffer.writeln('$pad{}');
         return;
       }
       value.forEach((key, item) {
@@ -416,7 +416,7 @@ class YamlWriter {
     }
     if (value is List) {
       if (value.isEmpty) {
-        buffer.writeln('${pad}[]');
+        buffer.writeln('$pad[]');
         return;
       }
       for (final item in value) {
