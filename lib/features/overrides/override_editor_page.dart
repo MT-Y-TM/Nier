@@ -35,7 +35,8 @@ class _OverrideEditorPageState extends ConsumerState<OverrideEditorPage>
 
   // 其它 YAML 段
   final _dnsController = TextEditingController();
-  final _tunController = TextEditingController();
+  final _tunMtuController = TextEditingController();
+  String? _tunStack;
   final _generalController = TextEditingController();
   final _customController = TextEditingController();
   final _groupsController = TextEditingController();
@@ -52,7 +53,7 @@ class _OverrideEditorPageState extends ConsumerState<OverrideEditorPage>
   void dispose() {
     _tabController.dispose();
     _dnsController.dispose();
-    _tunController.dispose();
+    _tunMtuController.dispose();
     _generalController.dispose();
     _customController.dispose();
     _groupsController.dispose();
@@ -70,7 +71,9 @@ class _OverrideEditorPageState extends ConsumerState<OverrideEditorPage>
         _rulesAppend.addAll(override.rulesAppend);
         _rulesRemove.addAll(override.rulesRemove);
         _dnsController.text = _dumpSection(override.dns);
-        _tunController.text = _dumpSection(override.tun);
+        _tunStack = (override.tun['stack'] as String?)?.trim();
+        final mtuValue = override.tun['mtu'];
+        _tunMtuController.text = mtuValue == null ? '' : mtuValue.toString();
         _generalController.text = _dumpSection(override.general);
         _customController.text = _dumpSection(override.custom);
         _groupsController.text =
@@ -127,7 +130,7 @@ class _OverrideEditorPageState extends ConsumerState<OverrideEditorPage>
   OverrideConfig _buildOverride() {
     return OverrideConfig(
       dns: _parseSection(_dnsController.text, 'dns'),
-      tun: _parseSection(_tunController.text, 'tun'),
+      tun: _buildTunSection(),
       general: _parseSection(_generalController.text, 'general'),
       custom: _parseSection(_customController.text, 'custom'),
       rulesPrepend: List.of(_rulesPrepend),
@@ -212,7 +215,8 @@ class _OverrideEditorPageState extends ConsumerState<OverrideEditorPage>
       _rulesAppend.clear();
       _rulesRemove.clear();
       _dnsController.clear();
-      _tunController.clear();
+      _tunMtuController.clear();
+      _tunStack = null;
       _generalController.clear();
       _customController.clear();
       _groupsController.clear();
@@ -314,13 +318,7 @@ class _OverrideEditorPageState extends ConsumerState<OverrideEditorPage>
                       template: 'nameserver:\n  - 8.8.8.8\nenhanced-mode: fake-ip\n',
                     ),
                     _buildGroupsTab(),
-                    _buildYamlTab(
-                      title: 'TUN 覆写',
-                      description: '与原始 tun 段深合并；应用内 TUN 由 VpnService 建立，'
-                          '此处配置会随最终配置一起生效（enable 由应用强制接管）。',
-                      controller: _tunController,
-                      template: 'mtu: 9000\nstack: mixed\ndns-hijack:\n  - any:53\n',
-                    ),
+                    _buildTunTab(),
                     _buildYamlTab(
                       title: '通用参数覆写',
                       description: '覆盖原始配置的顶层字段（不能使用 rules/dns/tun 等专用键）。',
@@ -423,6 +421,73 @@ class _OverrideEditorPageState extends ConsumerState<OverrideEditorPage>
             border: OutlineInputBorder(),
             hintText: '自动选择',
           ),
+        ),
+      ],
+    );
+  }
+
+  /// 仅提交应用真正会使用的 TUN 字段（stack / mtu）。
+  Map<String, dynamic> _buildTunSection() {
+    final result = <String, dynamic>{};
+    if (_tunStack != null && _tunStack!.isNotEmpty) {
+      result['stack'] = _tunStack;
+    }
+    final mtuText = _tunMtuController.text.trim();
+    if (mtuText.isNotEmpty) {
+      final mtu = int.tryParse(mtuText);
+      if (mtu == null || mtu < 1280 || mtu > 65535) {
+        throw const FormatException('MTU 必须是 1280 到 65535 之间的整数');
+      }
+      result['mtu'] = mtu;
+    }
+    return result;
+  }
+
+  Widget _buildTunTab() {
+    final theme = Theme.of(context);
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
+      children: [
+        _SectionHeader(
+          title: 'TUN 覆写',
+          description: 'TUN 设备由 Android VpnService 创建。这里的 stack 与 MTU 会应用到'
+              '实际的 TUN 接口与内核监听器；其余 TUN 参数由应用统一接管，避免与 VpnService 冲突。',
+        ),
+        const SizedBox(height: 16),
+        InputDecorator(
+          decoration: const InputDecoration(
+            labelText: '网络栈 (stack)',
+            border: OutlineInputBorder(),
+          ),
+          child: DropdownButtonHideUnderline(
+            child: DropdownButton<String?>(
+              isExpanded: true,
+              value: _tunStack,
+              items: const [
+                DropdownMenuItem<String?>(value: null, child: Text('跟随配置（默认 mixed）')),
+                DropdownMenuItem<String?>(value: 'system', child: Text('system（系统栈）')),
+                DropdownMenuItem<String?>(value: 'gvisor', child: Text('gvisor（用户态栈）')),
+                DropdownMenuItem<String?>(value: 'mixed', child: Text('mixed（混合）')),
+              ],
+              onChanged: (value) => setState(() => _tunStack = value),
+            ),
+          ),
+        ),
+        const SizedBox(height: 20),
+        TextField(
+          controller: _tunMtuController,
+          keyboardType: TextInputType.number,
+          decoration: const InputDecoration(
+            labelText: 'MTU',
+            hintText: '留空使用默认值 9000',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        const SizedBox(height: 12),
+        Text(
+          'MTU 会同时作用于 VpnService.Builder 与内核 TUN 监听器；不合适的值可能导致网络异常，'
+          '建议保持默认，或在网络环境较复杂时使用 1500。',
+          style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
         ),
       ],
     );

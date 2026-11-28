@@ -81,7 +81,7 @@ AppSupport/profiles/<id>/
 
 | 覆写段 | 合并语义 |
 | --- | --- |
-| `dns` / `tun` | 段内深合并：Map 递归合并，列表整体替换 |
+| `dns` / `tun` | 段内深合并：Map 递归合并，列表整体替换（TUN 段目前仅 `stack` / `mtu` 会应用到实际 TUN 接口，其它字段由应用接管） |
 | `general` | 顶层同名键深合并，禁止 rules/dns/tun 等专用键 |
 | `rules.prepend/append/remove` | 删除指定原始规则后，前置 + 原始 + 后置 |
 | `proxy-groups` | 按 name 合并：同名深合并，新组追加 |

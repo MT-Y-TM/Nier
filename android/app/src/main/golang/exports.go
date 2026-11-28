@@ -163,6 +163,11 @@ func nierQueryTraffic() *C.char {
 	return cJSON(queryTraffic())
 }
 
+//export nierQueryTunConfig
+func nierQueryTunConfig() *C.char {
+	return cJSON(queryTunOptions())
+}
+
 //export nierQueryProxies
 func nierQueryProxies() *C.char {
 	return cJSON(queryProxies())

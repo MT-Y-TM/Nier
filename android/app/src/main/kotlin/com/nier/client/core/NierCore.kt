@@ -47,6 +47,8 @@ object NierCore {
 
     external fun nativeQueryTraffic(): String?
 
+    external fun nativeQueryTunConfig(): String?
+
     external fun nativeQueryProxies(): String?
 
     external fun nativeSelectProxy(group: String, name: String): Boolean

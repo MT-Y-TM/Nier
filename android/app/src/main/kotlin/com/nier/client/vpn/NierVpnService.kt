@@ -13,6 +13,7 @@ import com.nier.client.MainActivity
 import com.nier.client.R
 import com.nier.client.core.CoreManager
 import com.nier.client.core.NierCore
+import com.nier.client.core.TunOverrides
 import com.nier.client.core.TunParams
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -65,7 +66,6 @@ class NierVpnService : VpnService() {
         }
 
         val configPath = intent?.getStringExtra(EXTRA_CONFIG_PATH)
-        val stack = intent?.getStringExtra(EXTRA_STACK) ?: "mixed"
         val ipv6 = intent?.getBooleanExtra(EXTRA_IPV6, false) ?: false
 
         if (configPath.isNullOrEmpty()) {
@@ -73,11 +73,11 @@ class NierVpnService : VpnService() {
             stopSelf()
             return START_NOT_STICKY
         }
-        startTunnel(configPath, stack, ipv6)
+        startTunnel(configPath, ipv6)
         return START_NOT_STICKY
     }
 
-    private fun startTunnel(configPath: String, stack: String, ipv6: Boolean) {
+    private fun startTunnel(configPath: String, ipv6: Boolean) {
         if (!started.compareAndSet(false, true)) {
             Log.w(TAG, "tunnel already started, ignore")
             return
@@ -92,7 +92,7 @@ class NierVpnService : VpnService() {
             try {
                 error = CoreManager.startup(
                     configPath = configPath,
-                    tunBuilder = { establishTun(stack, ipv6) },
+                    tunBuilder = { overrides -> establishTun(overrides, ipv6) },
                     onTunReady = { /* fd 已由 Go 接管 */ }
                 )
             } catch (t: Throwable) {
@@ -110,10 +110,13 @@ class NierVpnService : VpnService() {
         worker?.start()
     }
 
-    private fun establishTun(stack: String, ipv6: Boolean): TunParams? {
+    private fun establishTun(overrides: TunOverrides, ipv6: Boolean): TunParams? {
+        val mtu = overrides.mtu ?: TUN_MTU
+        val stack = overrides.stack ?: "mixed"
+        Log.i(TAG, "establish tun: mtu=$mtu stack=$stack ipv6=$ipv6")
         val builder = Builder()
             .setSession("Nier")
-            .setMtu(TUN_MTU)
+            .setMtu(mtu)
             .addAddress(TUN_IPV4_GATEWAY, TUN_IPV4_PREFIX)
             .addRoute("0.0.0.0", 0)
             .addDnsServer(TUN_PORTAL)

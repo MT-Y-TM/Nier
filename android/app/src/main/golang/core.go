@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	"github.com/metacubex/mihomo/config"
@@ -115,6 +116,36 @@ func patchRawConfig(raw *config.RawConfig) {
 	}
 }
 
+// 记录最近一次配置中的 TUN 相关字段（stack/mtu），供 Kotlin 建立 TUN 时使用。
+var (
+	tunCfgMu    sync.Mutex
+	tunCfgStack string
+	tunCfgMTU   uint32
+)
+
+func captureTunOptions(raw *config.RawConfig) {
+	tunCfgMu.Lock()
+	defer tunCfgMu.Unlock()
+
+	tunCfgMTU = raw.Tun.MTU
+	tunCfgStack = ""
+	stack := strings.ToLower(raw.Tun.Stack.String())
+	switch stack {
+	case "system", "gvisor", "mixed":
+		tunCfgStack = stack
+	}
+}
+
+func queryTunOptions() map[string]any {
+	tunCfgMu.Lock()
+	defer tunCfgMu.Unlock()
+
+	return map[string]any{
+		"stack": tunCfgStack,
+		"mtu":   tunCfgMTU,
+	}
+}
+
 func unmarshalConfig(path string) (*config.RawConfig, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -129,6 +160,7 @@ func unmarshalConfigBytes(data []byte) (*config.RawConfig, error) {
 		return nil, fmt.Errorf("parse yaml: %w", err)
 	}
 	patchRawConfig(raw)
+	captureTunOptions(raw)
 	return raw, nil
 }
 

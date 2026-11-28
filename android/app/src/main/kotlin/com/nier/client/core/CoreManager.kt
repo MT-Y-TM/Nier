@@ -215,7 +215,7 @@ object CoreManager : LogListener, SocketProtector {
     // ===== 内核操作（均在 IO 线程执行） =====
 
     /** 启动流程：加载配置 → 建立 TUN → 启动 TUN 监听。返回 null 表示成功，否则错误信息。 */
-    fun startup(configPath: String, tunBuilder: () -> TunParams?, onTunReady: (Int) -> Unit): String? {
+    fun startup(configPath: String, tunBuilder: (TunOverrides) -> TunParams?, onTunReady: (Int) -> Unit): String? {
         if (!NierCore.available) {
             return NierCore.loadError ?: "native core not loaded"
         }
@@ -223,7 +223,8 @@ object CoreManager : LogListener, SocketProtector {
         if (err != null) {
             return "配置加载失败: $err"
         }
-        val params = tunBuilder() ?: return "无法建立 VPN 接口"
+        val overrides = queryTunOverrides()
+        val params = tunBuilder(overrides) ?: return "无法建立 VPN 接口"
         val fd = params.fd
         val tunErr = NierCore.nativeStartTun(fd, params.stack, params.gateway, params.dns)
         if (tunErr != 0) {
@@ -231,6 +232,18 @@ object CoreManager : LogListener, SocketProtector {
         }
         onTunReady(fd)
         return null
+    }
+
+    /** 读取当前配置里的 TUN 覆写参数（stack / mtu）。 */
+    fun queryTunOverrides(): TunOverrides {
+        if (!NierCore.available) return TunOverrides(null, null)
+        val json = runCatching { NierCore.nativeQueryTunConfig() }.getOrNull() ?: return TunOverrides(null, null)
+        return runCatching {
+            val obj = JSONObject(json)
+            val stack = obj.optString("stack", "").trim().ifEmpty { null }
+            val mtu = obj.optInt("mtu", 0).takeIf { it > 0 }
+            TunOverrides(stack, mtu)
+        }.getOrDefault(TunOverrides(null, null))
     }
 
     fun shutdown() {
@@ -363,6 +376,9 @@ object CoreManager : LogListener, SocketProtector {
         val DEBUG_LOG: Boolean = true
     }
 }
+
+/** 配置覆写提供建立 TUN 的可选参数。 */
+data class TunOverrides(val stack: String?, val mtu: Int?)
 
 /** 建立 TUN 所需参数。 */
 data class TunParams(
