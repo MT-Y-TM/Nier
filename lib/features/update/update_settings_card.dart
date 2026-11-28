@@ -201,30 +201,28 @@ class UpdateSettingsCard extends ConsumerWidget {
                     icon: const Icon(Icons.install_desktop_outlined, size: 18),
                     label: const Text('立即安装'),
                   ),
-                if (state.filePath != null)
-                  OutlinedButton.icon(
-                    key: const ValueKey('update-clear-cache-button'),
-                    onPressed: state.isBusy
-                        ? null
-                        : () async {
-                            final removed = await controller
-                                .clearCachedDownloads();
-                            if (!context.mounted) {
-                              return;
-                            }
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text(
-                                  removed == 0
-                                      ? '没有可清理的缓存文件'
-                                      : '已清理 $removed 个缓存文件',
-                                ),
+                OutlinedButton.icon(
+                  key: const ValueKey('update-clear-cache-button'),
+                  onPressed: state.isBusy
+                      ? null
+                      : () async {
+                          final removed = await controller.clearCachedDownloads();
+                          if (!context.mounted) {
+                            return;
+                          }
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                removed == 0
+                                    ? '没有可清理的安装包缓存'
+                                    : '已清理 $removed 个安装包缓存',
                               ),
-                            );
-                          },
-                    icon: const Icon(Icons.delete_outline, size: 18),
-                    label: const Text('清理缓存'),
-                  ),
+                            ),
+                          );
+                        },
+                  icon: const Icon(Icons.delete_outline, size: 18),
+                  label: const Text('清理安装包缓存'),
+                ),
               ],
             ),
           ],
