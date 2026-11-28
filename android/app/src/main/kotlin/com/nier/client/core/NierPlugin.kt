@@ -3,10 +3,12 @@ package com.nier.client.core
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.net.VpnService
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import com.nier.client.vpn.NierVpnService
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.embedding.engine.plugins.activity.ActivityAware
@@ -133,6 +135,28 @@ class NierPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChannel.
                     result.success(mapOf("ok" to true))
                 } catch (t: Throwable) {
                     result.success(mapOf("ok" to false, "error" to (t.message ?: t.toString())))
+                }
+            }
+
+            "canInstallApk" -> {
+                val can = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    ctx.packageManager.canRequestPackageInstalls()
+                } else {
+                    true
+                }
+                result.success(can)
+            }
+
+            "openInstallPermissionSettings" -> {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    val intent = Intent(
+                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:${ctx.packageName}")
+                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    runCatching { ctx.startActivity(intent) }
+                    result.success(true)
+                } else {
+                    result.success(false)
                 }
             }
 

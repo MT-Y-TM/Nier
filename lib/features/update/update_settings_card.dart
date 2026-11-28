@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../services/apk_installer.dart';
 import '../../services/app_update_service.dart';
 import 'app_update_controller.dart';
 import 'app_update_state.dart';
@@ -182,7 +183,7 @@ class UpdateSettingsCard extends ConsumerWidget {
                     key: const ValueKey('update-download-button'),
                     onPressed: state.isBusy
                         ? null
-                        : () => controller.downloadUpdate(),
+                        : () => _downloadAndPrompt(context, ref),
                     icon: const Icon(Icons.download_outlined, size: 18),
                     label: const Text('下载 APK'),
                   ),
@@ -192,6 +193,13 @@ class UpdateSettingsCard extends ConsumerWidget {
                     onPressed: () => controller.openReleasePage(),
                     icon: const Icon(Icons.open_in_new, size: 18),
                     label: const Text('打开 Release 页面'),
+                  ),
+                if (state.filePath != null)
+                  FilledButton.icon(
+                    key: const ValueKey('update-install-button'),
+                    onPressed: state.isBusy ? null : () => _install(context, ref),
+                    icon: const Icon(Icons.install_desktop_outlined, size: 18),
+                    label: const Text('立即安装'),
                   ),
                 if (state.filePath != null)
                   OutlinedButton.icon(
@@ -223,6 +231,65 @@ class UpdateSettingsCard extends ConsumerWidget {
         ),
       ),
     );
+  }
+
+  Future<void> _downloadAndPrompt(BuildContext context, WidgetRef ref) async {
+    final controller = ref.read(appUpdateControllerProvider.notifier);
+    await controller.downloadUpdate();
+    if (!context.mounted) return;
+    final state = ref.read(appUpdateControllerProvider);
+    if (state.status != AppUpdateStatus.ready || state.filePath == null) {
+      return;
+    }
+    final installNow = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('下载完成'),
+        content: const Text('安装包已下载完成，是否立即安装新版本？'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('稍后')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('立即安装')),
+        ],
+      ),
+    );
+    if (installNow == true && context.mounted) {
+      await _install(context, ref);
+    }
+  }
+
+  Future<void> _install(BuildContext context, WidgetRef ref) async {
+    final path = ref.read(appUpdateControllerProvider).filePath;
+    if (path == null || path.isEmpty) {
+      _snack(context, '安装包不存在，请重新下载');
+      return;
+    }
+    final installer = ref.read(apkInstallerProvider);
+    final result = await installer.install(path);
+    if (!context.mounted) return;
+    if (result == ApkInstallStatus.permissionRequired) {
+      final goSettings = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('需要安装权限'),
+          content: const Text('请允许「Nier」安装未知应用，然后返回本页面再次点击「立即安装」。'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('取消')),
+            FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('去设置')),
+          ],
+        ),
+      );
+      if (goSettings == true) {
+        await installer.openInstallPermissionSettings();
+      }
+      return;
+    }
+    if (result == ApkInstallStatus.failed) {
+      _snack(context, '无法启动系统安装器，请稍后重试');
+    }
+  }
+
+  void _snack(BuildContext context, String message) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
   }
 
   String _statusText(AppUpdateState state) {
