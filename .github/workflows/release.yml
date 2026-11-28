@@ -125,11 +125,22 @@ jobs:
 
       - name: Verify ARM64-only APK
         run: |
-          ABIS=$(unzip -Z -1 build/app/outputs/flutter-apk/app-release.apk | awk -F/ '$1 == "lib" && NF > 2 { print $2 }' | sort -u)
-          if [ "$ABIS" != "arm64-v8a" ]; then
-            echo "Unexpected APK ABIs: $ABIS"
-            exit 1
-          fi
+          python3 - <<'PY'
+          import sys
+          import zipfile
+
+          apk = "build/app/outputs/flutter-apk/app-release.apk"
+          abis = sorted(
+              {
+                  name.split("/")[1]
+                  for name in zipfile.ZipFile(apk).namelist()
+                  if name.startswith("lib/") and name.count("/") >= 2
+              }
+          )
+          print("APK ABIs:", abis)
+          if abis != ["arm64-v8a"]:
+              sys.exit("Unexpected APK ABIs: %r" % (abis,))
+          PY
 
       - name: Generate APK checksum
         working-directory: build/app/outputs/flutter-apk

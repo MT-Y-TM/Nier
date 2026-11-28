@@ -45,8 +45,10 @@ Android 13+ 启动时会申请通知权限，通知栏内容每 5 秒刷新一�
 
 ```powershell
 .\tool\build_core.ps1          # 编译 arm64-v8a 内核
-fvm flutter build apk --release
+fvm flutter build apk --release --target-platform android-arm64
 ```
+
+release 构建会剔除 armeabi-v7a / x86_64 的插件桩库，产物只含 arm64-v8a（约 96 MB）。
 
 release 使用本地 keystore（证书 `CN=mt-y-tm`）签名：
 

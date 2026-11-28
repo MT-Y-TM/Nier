@@ -65,6 +65,18 @@ android {
             }
         }
     }
+
+    packaging {
+        jniLibs {
+            // 应用只内置 arm64-v8a 内核，第三方插件自带的其它 ABI 桩库一并剔除，
+            // 避免打进出无法运行的 armeabi-v7a / x86_64 变体。
+            excludes += setOf(
+                "lib/armeabi-v7a/**",
+                "lib/x86/**",
+                "lib/x86_64/**",
+            )
+        }
+    }
 }
 
 flutter {
