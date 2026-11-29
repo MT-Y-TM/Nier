@@ -6,6 +6,8 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 
+import 'contrast_theme.dart';
+
 /// 背景可读性分析结果：主色、平均亮度和建议的前景色。
 class BackgroundReadability {
   const BackgroundReadability({
@@ -131,134 +133,16 @@ class WallpaperRegion extends StatelessWidget {
     final readability = WallpaperReadability.maybeOf(context);
     if (readability == null) return child;
     final base = Theme.of(context);
-    final foreground = readability.foreground;
-    TextStyle readable(TextStyle? style) => (style ?? const TextStyle())
-        .copyWith(color: foreground, shadows: const []);
-    final textTheme = base.textTheme.copyWith(
-      displayLarge: readable(base.textTheme.displayLarge),
-      displayMedium: readable(base.textTheme.displayMedium),
-      displaySmall: readable(base.textTheme.displaySmall),
-      headlineLarge: readable(base.textTheme.headlineLarge),
-      headlineMedium: readable(base.textTheme.headlineMedium),
-      headlineSmall: readable(base.textTheme.headlineSmall),
-      titleLarge: readable(base.textTheme.titleLarge),
-      titleMedium: readable(base.textTheme.titleMedium),
-      titleSmall: readable(base.textTheme.titleSmall),
-      bodyLarge: readable(base.textTheme.bodyLarge),
-      bodyMedium: readable(base.textTheme.bodyMedium),
-      bodySmall: readable(base.textTheme.bodySmall),
-      labelLarge: readable(base.textTheme.labelLarge),
-      labelMedium: readable(base.textTheme.labelMedium),
-      labelSmall: readable(base.textTheme.labelSmall),
-    );
-    final border = BorderSide(color: foreground.withValues(alpha: 0.8));
-    final lightText = foreground.computeLuminance() > 0.45;
-    final scrim = lightText
-        ? Colors.black.withValues(alpha: 0.62)
-        : Colors.white.withValues(alpha: 0.88);
-    final softScrim = lightText
-        ? Colors.black.withValues(alpha: 0.45)
-        : Colors.white.withValues(alpha: 0.76);
-    final originalInput = base.inputDecorationTheme;
     return Theme(
-      data: base.copyWith(
-        textTheme: textTheme,
-        colorScheme: base.colorScheme.copyWith(
-          onSurface: foreground,
-          onSurfaceVariant: foreground,
-        ),
-        iconTheme: base.iconTheme.copyWith(color: foreground),
-        textSelectionTheme: base.textSelectionTheme.copyWith(
-          cursorColor: foreground,
-          selectionHandleColor: foreground,
-          selectionColor: foreground.withValues(alpha: 0.25),
-        ),
-        listTileTheme: base.listTileTheme.copyWith(
-          textColor: foreground,
-          iconColor: foreground,
-          titleTextStyle: readable(base.textTheme.bodyLarge),
-          subtitleTextStyle: readable(base.textTheme.bodyMedium),
-          leadingAndTrailingTextStyle: readable(base.textTheme.bodyMedium),
-        ),
-        inputDecorationTheme: originalInput.copyWith(
-          labelStyle: readable(originalInput.labelStyle),
-          floatingLabelStyle: readable(originalInput.floatingLabelStyle),
-          hintStyle: readable(originalInput.hintStyle),
-          helperStyle: readable(originalInput.helperStyle),
-          prefixIconColor: foreground,
-          suffixIconColor: foreground,
-          enabledBorder:
-              (originalInput.enabledBorder ??
-                      originalInput.border ??
-                      const OutlineInputBorder())
-                  .copyWith(borderSide: border),
-          focusedBorder:
-              (originalInput.focusedBorder ??
-                      originalInput.border ??
-                      const OutlineInputBorder())
-                  .copyWith(borderSide: border.copyWith(width: 2)),
-        ),
-        cardTheme: base.cardTheme.copyWith(color: scrim),
-        dialogTheme: base.dialogTheme.copyWith(backgroundColor: scrim),
-        bottomSheetTheme: base.bottomSheetTheme.copyWith(
-          backgroundColor: scrim,
-          modalBackgroundColor: scrim,
-        ),
-        appBarTheme: base.appBarTheme.copyWith(
-          backgroundColor: Colors.transparent,
-          foregroundColor: foreground,
-          iconTheme: IconThemeData(color: foreground),
-        ),
-        navigationBarTheme: base.navigationBarTheme.copyWith(
-          backgroundColor: softScrim,
-          iconTheme: WidgetStatePropertyAll(IconThemeData(color: foreground)),
-          labelTextStyle: WidgetStatePropertyAll(readable(base.textTheme.labelMedium)),
-        ),
-        popupMenuTheme: base.popupMenuTheme.copyWith(
-          color: scrim,
-          textStyle: readable(base.popupMenuTheme.textStyle),
-        ),
-        chipTheme: base.chipTheme.copyWith(
-          backgroundColor: softScrim,
-          selectedColor: foreground.withValues(alpha: 0.22),
-          labelStyle: readable(base.chipTheme.labelStyle),
-          secondaryLabelStyle: readable(base.chipTheme.secondaryLabelStyle),
-          side: border,
-        ),
-        dividerTheme: base.dividerTheme.copyWith(
-          color: foreground.withValues(alpha: 0.2),
-        ),
-        checkboxTheme: base.checkboxTheme.copyWith(side: border),
-        textButtonTheme: TextButtonThemeData(
-          style: (base.textButtonTheme.style ?? const ButtonStyle()).copyWith(
-            foregroundColor: WidgetStateProperty.resolveWith(
-              (states) => foreground.withValues(
-                alpha: states.contains(WidgetState.disabled) ? 0.5 : 1,
-              ),
-            ),
-          ),
-        ),
-        outlinedButtonTheme: OutlinedButtonThemeData(
-          style: (base.outlinedButtonTheme.style ?? const ButtonStyle())
-              .copyWith(
-                foregroundColor: WidgetStateProperty.resolveWith(
-                  (states) => foreground.withValues(
-                    alpha: states.contains(WidgetState.disabled) ? 0.5 : 1,
-                  ),
-                ),
-                side: WidgetStatePropertyAll(border),
-              ),
-        ),
-      ),
+      data: readableSurfaceTheme(base, readability),
       child: DefaultTextStyle.merge(
-        style: TextStyle(color: foreground, shadows: const []),
+        style: TextStyle(color: readability.foreground, shadows: const []),
         child: child,
       ),
     );
   }
 }
 
-/// 直接绘制在壁纸上的文字，自动使用可读前景色。
 class WallpaperText extends StatelessWidget {
   const WallpaperText(
     this.data, {

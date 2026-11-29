@@ -11,6 +11,7 @@ export 'app_theme.dart';
 export 'app_theme_settings.dart';
 export 'background.dart';
 export 'background_readability.dart';
+export 'contrast_theme.dart';
 export 'glass_input.dart';
 export 'liquid_glass_settings.dart';
 export 'settings/background_image_editor_page.dart';
