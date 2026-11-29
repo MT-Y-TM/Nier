@@ -189,7 +189,65 @@ func selectProxy(group, name string) bool {
 	return true
 }
 
-func healthCheck(name string) {
+const (
+	defaultHealthCheckConcurrency = 20
+	healthCheckTimeout            = 4 * time.Second
+)
+
+func clampHealthCheckConcurrency(concurrency int) int {
+	if concurrency <= 0 {
+		return defaultHealthCheckConcurrency
+	}
+	if concurrency > 64 {
+		return 64
+	}
+	return concurrency
+}
+
+func isTestableProxy(name string, p C.Proxy) bool {
+	if _, isGroup := p.Adapter().(outboundgroup.ProxyGroup); isGroup {
+		return false
+	}
+	switch name {
+	case "", "DIRECT", "REJECT", "REJECT-DROP", "PASS", "COMPATIBLE":
+		return false
+	}
+	return true
+}
+
+// testProxies 以固定并发数测试一批节点；并发数由设置页控制（最低可降为 1）。
+func testProxies(proxies []C.Proxy, concurrency int) {
+	if len(proxies) == 0 {
+		return
+	}
+	sem := make(chan struct{}, concurrency)
+	var wg sync.WaitGroup
+	for _, px := range proxies {
+		wg.Add(1)
+		go func(proxy C.Proxy) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			ctx, cancel := context.WithTimeout(context.Background(), healthCheckTimeout)
+			defer cancel()
+			_, _ = proxy.URLTest(ctx, defaultTestURL, nil)
+		}(px)
+	}
+	wg.Wait()
+}
+
+func collectGroupTargets(g outboundgroup.ProxyGroup, proxies map[string]C.Proxy, providers map[string]P.ProxyProvider) {
+	for _, pr := range g.Providers() {
+		providers[pr.Name()] = pr
+	}
+	for _, item := range g.Proxies() {
+		if isTestableProxy(item.Name(), item) {
+			proxies[item.Name()] = item
+		}
+	}
+}
+
+func healthCheck(name string, concurrency int) {
 	p := tunnel.Proxies()[name]
 	if p == nil {
 		return
@@ -198,41 +256,65 @@ func healthCheck(name string) {
 	if !ok {
 		return
 	}
+	concurrency = clampHealthCheckConcurrency(concurrency)
+
+	proxies := map[string]C.Proxy{}
+	providers := map[string]P.ProxyProvider{}
+	collectGroupTargets(g, proxies, providers)
 
 	var wg sync.WaitGroup
-	for _, pr := range g.Providers() {
+	for _, pr := range providers {
 		wg.Add(1)
-		go func(pr P.ProxyProvider) {
+		go func(provider P.ProxyProvider) {
 			defer wg.Done()
-			pr.HealthCheck()
+			provider.HealthCheck()
 		}(pr)
 	}
 	wg.Wait()
 
-	// 内联代理（非 provider）没有 HealthCheck，单独逐个测延迟
-	for _, item := range g.Proxies() {
-		if _, isGroup := item.Adapter().(outboundgroup.ProxyGroup); isGroup {
-			// 子组由其自身 providers 覆盖，跳过
-			continue
-		}
-		wg.Add(1)
-		go func(px C.Proxy) {
-			defer wg.Done()
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			_, _ = px.URLTest(ctx, defaultTestURL, nil)
-		}(item)
+	list := make([]C.Proxy, 0, len(proxies))
+	for _, proxy := range proxies {
+		list = append(list, proxy)
 	}
-	wg.Wait()
+	testProxies(list, concurrency)
 }
 
-func healthCheckAll() {
+// healthCheckAll 对整个配置中的节点去重后一次性并发测试，
+// 避免同一节点被多个分组重复测速。
+func healthCheckAll(concurrency int) {
+	concurrency = clampHealthCheckConcurrency(concurrency)
+	proxies := map[string]C.Proxy{}
+	providers := map[string]P.ProxyProvider{}
 	for _, name := range queryGroupNames() {
 		if name == "GLOBAL" {
 			continue
 		}
-		go healthCheck(name)
+		p := tunnel.Proxies()[name]
+		if p == nil {
+			continue
+		}
+		g, ok := p.Adapter().(outboundgroup.ProxyGroup)
+		if !ok {
+			continue
+		}
+		collectGroupTargets(g, proxies, providers)
 	}
+
+	var wg sync.WaitGroup
+	for _, pr := range providers {
+		wg.Add(1)
+		go func(provider P.ProxyProvider) {
+			defer wg.Done()
+			provider.HealthCheck()
+		}(pr)
+	}
+	wg.Wait()
+
+	list := make([]C.Proxy, 0, len(proxies))
+	for _, proxy := range proxies {
+		list = append(list, proxy)
+	}
+	testProxies(list, concurrency)
 }
 
 func queryGroupNames() []string {

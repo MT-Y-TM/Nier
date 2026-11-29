@@ -212,18 +212,18 @@ Java_com_nier_client_core_NierCore_nativeSelectProxy(JNIEnv* env, jobject thiz, 
 }
 
 JNIEXPORT void JNICALL
-Java_com_nier_client_core_NierCore_nativeHealthCheck(JNIEnv* env, jobject thiz, jstring name) {
+Java_com_nier_client_core_NierCore_nativeHealthCheck(JNIEnv* env, jobject thiz, jstring name, jint concurrency) {
     (void)thiz;
     char* c_name = nier_copy_string(env, name);
-    nierHealthCheck(c_name);
+    nierHealthCheck(c_name, (int)concurrency);
     free(c_name);
 }
 
 JNIEXPORT void JNICALL
-Java_com_nier_client_core_NierCore_nativeHealthCheckAll(JNIEnv* env, jobject thiz) {
+Java_com_nier_client_core_NierCore_nativeHealthCheckAll(JNIEnv* env, jobject thiz, jint concurrency) {
     (void)env;
     (void)thiz;
-    nierHealthCheckAll();
+    nierHealthCheckAll((int)concurrency);
 }
 
 JNIEXPORT jstring JNICALL

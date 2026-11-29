@@ -8,6 +8,7 @@ import '../core/bridge.dart';
 import '../core/effective_node.dart';
 import '../core/models.dart';
 import 'features/proxies/proxies_providers.dart';
+import '../services/health_check_settings.dart';
 import '../services/profile_store.dart';
 import '../services/proxy_selection_store.dart';
 
@@ -179,6 +180,7 @@ class CoreController extends StateNotifier<CoreRuntimeState> {
       state = state.copyWith(busy: false);
       await refresh();
       await _restoreProxySelections(profile);
+      unawaited(_quickLatencyCheck());
       return true;
     } catch (e) {
       state = state.copyWith(busy: false, message: '启动异常: $e');
@@ -236,6 +238,16 @@ class CoreController extends StateNotifier<CoreRuntimeState> {
       // 恢复选择失败不影响正常连接
     }
   }
+  /// 连接成功后后台主动做一次并发延迟检测，尽快得到可用节点延迟。
+  Future<void> _quickLatencyCheck() async {
+    try {
+      final concurrency = await healthCheckConcurrencyFromPrefs();
+      await _bridge.healthCheck(concurrency: concurrency);
+    } catch (_) {
+      // 自动测速失败不影响连接
+    }
+  }
+
   Future<void> disconnect() async {
     if (state.busy) return;
     state = state.copyWith(busy: true, clearMessage: true);

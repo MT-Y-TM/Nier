@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../providers.dart';
+import '../../services/health_check_settings.dart';
 import '../../ui/app_layout.dart';
 import '../update/update_page.dart';
 import 'about_page.dart';
@@ -33,6 +34,17 @@ class SettingsPage extends ConsumerWidget {
           title: '应用更新',
           subtitle: '检查并下载新版本',
           onTap: () => _push(context, const UpdatePage()),
+        ),
+        const SizedBox(height: 10),
+        Card(
+          child: SwitchListTile(
+            value: ref.watch(concurrentHealthCheckProvider),
+            onChanged: (value) =>
+                ref.read(concurrentHealthCheckProvider.notifier).setEnabled(value),
+            secondary: const Icon(Icons.speed_outlined),
+            title: const Text('并发测速'),
+            subtitle: const Text('同时检测 20 个节点，测速更快；低端设备可关闭后逐个检测'),
+          ),
         ),
         const SizedBox(height: 10),
         _SettingsEntryCard(

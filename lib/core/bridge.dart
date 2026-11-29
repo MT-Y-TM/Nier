@@ -83,8 +83,11 @@ class NierBridge {
   }
 
   /// 对代理组或全部节点测延迟；返回刷新后的代理组列表。
-  Future<List<ProxyGroup>> healthCheck({String group = ''}) async {
-    final json = await _method.invokeMethod<String>('healthCheck', {'group': group});
+  Future<List<ProxyGroup>> healthCheck({String group = '', int concurrency = 20}) async {
+    final json = await _method.invokeMethod<String>('healthCheck', {
+      'group': group,
+      'concurrency': concurrency,
+    });
     return ProxyGroup.parseList(json);
   }
 

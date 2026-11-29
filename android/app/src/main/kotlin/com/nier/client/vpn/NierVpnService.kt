@@ -103,7 +103,7 @@ class NierVpnService : VpnService() {
             }
             if (error == null) {
                 CoreManager.markRunning()
-                updateNotification("已连接")
+                updateNotification("↑ 0 B/s   ↓ 0 B/s")
             } else {
                 Log.e(TAG, "startup failed: $error")
                 CoreManager.markError(error)
@@ -207,7 +207,7 @@ class NierVpnService : VpnService() {
         manager.createNotificationChannel(channel)
     }
 
-    private fun buildNotification(title: String, text: String, bigText: String = text): Notification {
+    private fun buildNotification(title: String?, text: String, bigText: String = text): Notification {
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Notification.Builder(this, CHANNEL_ID)
         } else {
@@ -220,8 +220,10 @@ class NierVpnService : VpnService() {
             Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+        if (!title.isNullOrBlank()) {
+            builder.setContentTitle(title)
+        }
         return builder
-            .setContentTitle(title)
             .setContentText(text)
             .setStyle(Notification.BigTextStyle().bigText(bigText))
             .setSmallIcon(R.drawable.ic_nier_notification)
@@ -234,7 +236,7 @@ class NierVpnService : VpnService() {
     private fun updateNotification(text: String) {
         runCatching {
             val manager = getSystemService(NotificationManager::class.java)
-            manager.notify(NOTIFICATION_ID, buildNotification("Nier", text))
+            manager.notify(NOTIFICATION_ID, buildNotification(null, text))
         }
     }
 
@@ -253,15 +255,18 @@ class NierVpnService : VpnService() {
         }
         val text = "↑ ${formatBytes(up)}/s   ↓ ${formatBytes(down)}/s"
         val bigText = buildString {
-            append("本次连接：↑ ").append(formatBytes(upTotal))
-            append("   ↓ ").append(formatBytes(downTotal))
+            append("上行速度 ").append(formatBytes(up)).append("/s")
+            append("   下行速度 ").append(formatBytes(down)).append("/s")
+            append('\n')
+            append("本次连接：上行 ").append(formatBytes(upTotal))
+            append("   下行 ").append(formatBytes(downTotal))
             append('\n')
             append("内存占用：").append(formatBytes(memoryBytes))
             append("   模式：").append(modeLabel)
         }
         runCatching {
             val manager = getSystemService(NotificationManager::class.java)
-            manager.notify(NOTIFICATION_ID, buildNotification("Nier · 已连接", text, bigText))
+            manager.notify(NOTIFICATION_ID, buildNotification(null, text, bigText))
         }
     }
 

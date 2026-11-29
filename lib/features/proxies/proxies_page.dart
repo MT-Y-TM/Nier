@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/effective_node.dart';
 import '../../core/models.dart';
 import '../../providers.dart';
+import '../../services/health_check_settings.dart';
 import '../../services/proxy_selection_store.dart';
 import '../../ui/app_layout.dart';
 import 'proxies_providers.dart';
@@ -24,6 +27,45 @@ class ProxiesPage extends ConsumerStatefulWidget {
 class _ProxiesPageState extends ConsumerState<ProxiesPage> {
   bool _selectionRestoreStarted = false;
   bool _testingAll = false;
+  Timer? _healthPollTimer;
+  bool _initialRefreshStarted = false;
+
+  int get _healthConcurrency =>
+      ref.read(concurrentHealthCheckProvider) ? 20 : 1;
+
+  @override
+  void dispose() {
+    _healthPollTimer?.cancel();
+    super.dispose();
+  }
+
+  void _startHealthPolling() {
+    _healthPollTimer?.cancel();
+    _healthPollTimer = Timer.periodic(const Duration(milliseconds: 400), (_) {
+      if (!mounted) return;
+      ref.invalidate(proxiesProvider);
+    });
+  }
+
+  void _stopHealthPolling() {
+    _healthPollTimer?.cancel();
+    _healthPollTimer = null;
+  }
+
+  /// 连接后内核会在后台自动测速，页面打开时短时间轮询几次以显示增量结果。
+  void _scheduleInitialRefresh() {
+    if (_initialRefreshStarted) return;
+    _initialRefreshStarted = true;
+    var ticks = 0;
+    Timer.periodic(const Duration(milliseconds: 500), (timer) {
+      ticks++;
+      if (!mounted || ticks > 12) {
+        timer.cancel();
+        return;
+      }
+      ref.invalidate(proxiesProvider);
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -65,6 +107,7 @@ class _ProxiesPageState extends ConsumerState<ProxiesPage> {
             );
           }
           _scheduleSelectionRestore(groups);
+          _scheduleInitialRefresh();
           final ordered = _orderGroups(groups, mode);
           return ListView(
             padding: AppLayout.pagePadding(context, top: 12),
@@ -104,11 +147,15 @@ class _ProxiesPageState extends ConsumerState<ProxiesPage> {
                         ? null
                         : () async {
                             setState(() => _testingAll = true);
+                            _startHealthPolling();
                             try {
-                              await ref.read(bridgeProvider).healthCheck();
-                              ref.invalidate(proxiesProvider);
+                              await ref.read(bridgeProvider).healthCheck(
+                                    concurrency: _healthConcurrency,
+                                  );
                             } finally {
+                              _stopHealthPolling();
                               if (mounted) setState(() => _testingAll = false);
+                              ref.invalidate(proxiesProvider);
                             }
                           },
                     icon: _testingAll
@@ -277,6 +324,13 @@ class _GroupCard extends ConsumerStatefulWidget {
 
 class _GroupCardState extends ConsumerState<_GroupCard> {
   bool _busy = false;
+  Timer? _pollTimer;
+
+  @override
+  void dispose() {
+    _pollTimer?.cancel();
+    super.dispose();
+  }
 
   bool get _isGlobal => widget.group.name.toUpperCase() == 'GLOBAL';
 
@@ -361,11 +415,24 @@ class _GroupCardState extends ConsumerState<_GroupCard> {
                         ? null
                         : () async {
                             setState(() => _busy = true);
+                            _pollTimer?.cancel();
+                            _pollTimer = Timer.periodic(
+                              const Duration(milliseconds: 400),
+                              (_) {
+                                if (mounted) ref.invalidate(proxiesProvider);
+                              },
+                            );
                             try {
-                              await ref.read(bridgeProvider).healthCheck(group: group.name);
-                              ref.invalidate(proxiesProvider);
+                              await ref.read(bridgeProvider).healthCheck(
+                                    group: group.name,
+                                    concurrency:
+                                        ref.read(concurrentHealthCheckProvider) ? 20 : 1,
+                                  );
                             } finally {
+                              _pollTimer?.cancel();
+                              _pollTimer = null;
                               if (mounted) setState(() => _busy = false);
+                              ref.invalidate(proxiesProvider);
                             }
                           },
                     icon: _busy

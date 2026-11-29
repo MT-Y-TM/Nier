@@ -62,6 +62,10 @@ object CoreManager : LogListener, SocketProtector {
     private val ioExecutor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "nier-core-io").apply { isDaemon = true }
     }
+    // 测速单独使用线程池，避免阻塞 selectProxy / 查询等交互操作。
+    private val healthCheckExecutor = Executors.newFixedThreadPool(4) { r ->
+        Thread(r, "nier-health").apply { isDaemon = true }
+    }
     private val mainHandler = Handler(Looper.getMainLooper())
     private var trafficTimer: Runnable? = null
 
@@ -312,10 +316,14 @@ object CoreManager : LogListener, SocketProtector {
         }
     }
 
-    fun healthCheck(group: String, callback: (Boolean) -> Unit) {
-        ioExecutor.execute {
+    fun healthCheck(group: String, concurrency: Int, callback: (Boolean) -> Unit) {
+        healthCheckExecutor.execute {
             if (NierCore.available) {
-                if (group.isEmpty()) NierCore.nativeHealthCheckAll() else NierCore.nativeHealthCheck(group)
+                if (group.isEmpty()) {
+                    NierCore.nativeHealthCheckAll(concurrency)
+                } else {
+                    NierCore.nativeHealthCheck(group, concurrency)
+                }
             }
             mainHandler.post { callback(true) }
         }

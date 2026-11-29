@@ -41,8 +41,8 @@ char* nierQueryRules();
 
 char* nierQueryProxies();
 int nierSelectProxy(char* group, char* name);
-void nierHealthCheck(char* name);
-void nierHealthCheckAll();
+void nierHealthCheck(char* name, int concurrency);
+void nierHealthCheckAll(int concurrency);
 
 char* nierQueryConnections();
 int nierCloseConnection(char* id);

@@ -187,13 +187,13 @@ func nierSelectProxy(group, name *C.char) C.int {
 }
 
 //export nierHealthCheck
-func nierHealthCheck(name *C.char) {
-	healthCheck(C.GoString(name))
+func nierHealthCheck(name *C.char, concurrency C.int) {
+	healthCheck(C.GoString(name), int(concurrency))
 }
 
 //export nierHealthCheckAll
-func nierHealthCheckAll() {
-	healthCheckAll()
+func nierHealthCheckAll(concurrency C.int) {
+	healthCheckAll(int(concurrency))
 }
 
 //export nierQueryConnections

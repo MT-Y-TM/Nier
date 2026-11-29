@@ -198,7 +198,8 @@ class NierPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChannel.
 
             "healthCheck" -> {
                 val group = call.argument<String>("group") ?: ""
-                CoreManager.healthCheck(group) {
+                val concurrency = call.argument<Int>("concurrency") ?: 20
+                CoreManager.healthCheck(group, concurrency) {
                     CoreManager.queryProxies { json -> result.success(json) }
                 }
             }

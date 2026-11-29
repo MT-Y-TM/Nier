@@ -55,9 +55,9 @@ object NierCore {
 
     external fun nativeSelectProxy(group: String, name: String): Boolean
 
-    external fun nativeHealthCheck(name: String)
+    external fun nativeHealthCheck(name: String, concurrency: Int)
 
-    external fun nativeHealthCheckAll()
+    external fun nativeHealthCheckAll(concurrency: Int)
 
     external fun nativeQueryConnections(): String?
 
