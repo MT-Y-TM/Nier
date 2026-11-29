@@ -6,6 +6,7 @@ import '../../providers.dart';
 import '../../theme_system/theme_system.dart';
 import '../../services/override_store.dart';
 import '../../services/profile_store.dart';
+import '../../services/runtime_actions.dart';
 import '../../ui/app_layout.dart';
 import 'override_module_editor_page.dart';
 import 'override_providers.dart';
@@ -174,6 +175,7 @@ class _ModuleCard extends ConsumerWidget {
                       final store = await OverrideStore.instance();
                       await store.update(module.copyWith(enabled: value));
                       ref.invalidate(overrideModulesProvider);
+                      await reloadCurrentProfileIfRunning(ref);
                     },
                   ),
                   Expanded(
@@ -272,10 +274,12 @@ class _ModuleCard extends ConsumerWidget {
       case 'up':
         await store.move(module.id, -1);
         ref.invalidate(overrideModulesProvider);
+        await reloadCurrentProfileIfRunning(ref);
         break;
       case 'down':
         await store.move(module.id, 1);
         ref.invalidate(overrideModulesProvider);
+        await reloadCurrentProfileIfRunning(ref);
         break;
       case 'delete':
         if (!context.mounted) return;
@@ -294,6 +298,7 @@ class _ModuleCard extends ConsumerWidget {
         await store.remove(module.id);
         ref.invalidate(overrideModulesProvider);
         ref.invalidate(profilesProvider);
+        await reloadCurrentProfileIfRunning(ref);
         break;
     }
   }
@@ -365,6 +370,7 @@ class _ModuleCard extends ConsumerWidget {
     );
     ref.invalidate(overrideModulesProvider);
     ref.invalidate(profilesProvider);
+    await reloadCurrentProfileIfRunning(ref);
   }
 }
 

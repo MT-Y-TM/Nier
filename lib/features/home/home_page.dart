@@ -5,6 +5,7 @@ import '../../core/effective_node.dart';
 import '../../core/models.dart';
 import '../../providers.dart';
 import '../../services/profile_store.dart';
+import '../../services/runtime_actions.dart';
 import '../../ui/app_layout.dart';
 import '../profiles/import_sheet.dart';
 import '../profiles/profiles_page.dart';
@@ -26,17 +27,13 @@ class _HomePageState extends ConsumerState<HomePage> {
     WidgetsBinding.instance.addPostFrameCallback((_) => _bootstrapDefaultProfile());
   }
 
-  /// 首次启动时创建一个直连测试配置，保证有可用的初始配置。
+  /// 首次启动时只恢复上次使用的配置；没有配置时等待用户导入。
   Future<void> _bootstrapDefaultProfile() async {
     if (_bootstrapRequested) return;
     _bootstrapRequested = true;
     final store = await ProfileStore.instance();
     final profiles = await store.list();
-    if (profiles.isEmpty) {
-      final profile = await store.createDirectTestProfile();
-      await ref.read(currentProfileIdProvider.notifier).select(profile.id);
-      ref.invalidate(profilesProvider);
-    } else if (ref.read(currentProfileIdProvider) == null) {
+    if (profiles.isNotEmpty && ref.read(currentProfileIdProvider) == null) {
       await ref.read(currentProfileIdProvider.notifier).select(profiles.first.id);
     }
   }
@@ -112,17 +109,15 @@ class _HomePageState extends ConsumerState<HomePage> {
           mode: status.mode,
           running: status.state == CoreState.running,
           onImport: () => showImportSheet(context, ref),
-          onSelect: (profile) {
-            ref.read(currentProfileIdProvider.notifier).select(profile.id);
+          onSelect: (profile) async {
+            await ref.read(currentProfileIdProvider.notifier).select(profile.id);
+            await reloadCurrentProfileIfRunning(ref);
           },
           profiles: profiles,
           onPickNode: () => ref.read(shellTabProvider.notifier).state = 1,
           onOpenProfiles: () => Navigator.of(context).push(
             MaterialPageRoute(builder: (_) => const ProfilesPage()),
           ),
-          onReload: current == null
-              ? null
-              : () => ref.read(coreControllerProvider.notifier).reloadConfig(current!),
         ),
       ],
     );
@@ -416,7 +411,6 @@ class _ProfileCard extends StatelessWidget {
     required this.onImport,
     required this.onSelect,
     this.onPickNode,
-    this.onReload,
     this.onOpenProfiles,
   });
 
@@ -428,7 +422,6 @@ class _ProfileCard extends StatelessWidget {
   final VoidCallback onImport;
   final ValueChanged<Profile> onSelect;
   final VoidCallback? onPickNode;
-  final Future<void> Function()? onReload;
   final VoidCallback? onOpenProfiles;
 
   String get _nodeLabel {
@@ -523,15 +516,6 @@ class _ProfileCard extends StatelessWidget {
                     ),
                 ],
               ),
-              if (onReload != null)
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: TextButton.icon(
-                    onPressed: running ? onReload : null,
-                    icon: const Icon(Icons.sync, size: 18),
-                    label: const Text('重载配置'),
-                  ),
-                ),
             ],
           ],
         ),

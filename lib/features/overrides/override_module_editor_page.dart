@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:yaml/yaml.dart';
 
-import '../../core/models.dart';
 import '../../models/override_module.dart';
 import '../../providers.dart';
 import '../../theme_system/theme_system.dart';
@@ -10,6 +9,7 @@ import '../../services/config_composer.dart';
 import '../../services/override_store.dart';
 import '../../services/profile_store.dart';
 import '../../services/rule_validator.dart';
+import '../../services/runtime_actions.dart';
 import '../../ui/app_layout.dart';
 import 'override_providers.dart';
 import 'rule_editing_controller.dart';
@@ -262,21 +262,10 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
         await store.update(module);
       }
 
-      // 运行中且该模块影响当前配置时热加载
-      final currentId = ref.read(currentProfileIdProvider);
-      final profiles = await (await ProfileStore.instance()).list();
-      Profile? current;
-      for (final profile in profiles) {
-        if (profile.id == currentId) current = profile;
-      }
-      final running = ref.read(coreControllerProvider).status.state == CoreState.running;
-      final affects = module.global || (current?.overrideIds.contains(module.id) ?? false);
-      if (running && current != null && affects) {
-        await ref.read(coreControllerProvider.notifier).reloadConfig(current);
-      }
       ref.invalidate(overrideModulesProvider);
+      await reloadCurrentProfileIfRunning(ref);
       if (!mounted) return;
-      _snack(running && affects ? '覆写已保存并热加载' : '覆写已保存');
+      _snack('覆写已保存');
     } on FormatException catch (e) {
       _snack('格式错误：${e.message}');
     } catch (e) {

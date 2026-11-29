@@ -117,7 +117,7 @@ class _ProfilesPageState extends ConsumerState<ProfilesPage> {
                   Text('还没有配置', textAlign: TextAlign.center, style: theme.textTheme.titleMedium),
                   const SizedBox(height: 8),
                   Text(
-                    '可以导入订阅链接、粘贴 YAML 或创建直连测试配置',
+                    '可以导入订阅链接或粘贴 YAML 配置',
                     textAlign: TextAlign.center,
                     style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
                   ),

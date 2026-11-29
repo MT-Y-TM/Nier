@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import '../../providers.dart';
 import '../../theme_system/theme_system.dart';
 import '../../services/profile_store.dart';
+import '../../services/runtime_actions.dart';
 
 /// 打开配置导入面板。
 Future<void> showImportSheet(BuildContext context, WidgetRef ref) async {
@@ -44,6 +45,8 @@ class _ImportSheetState extends ConsumerState<_ImportSheet> {
   Future<void> _finish(Profile profile) async {
     await ref.read(currentProfileIdProvider.notifier).select(profile.id);
     ref.invalidate(profilesProvider);
+    // 运行中导入新配置时立即热加载，不需要用户先断开连接。
+    await reloadCurrentProfileIfRunning(ref);
     if (mounted) Navigator.of(context).pop();
   }
 
@@ -93,17 +96,6 @@ class _ImportSheetState extends ConsumerState<_ImportSheet> {
       await _finish(profile);
     } catch (e) {
       _toast('导入失败: $e');
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  Future<void> _createDirectTest() async {
-    setState(() => _busy = true);
-    try {
-      final store = await ProfileStore.instance();
-      final profile = await store.createDirectTestProfile();
-      await _finish(profile);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -210,17 +202,6 @@ class _ImportSheetState extends ConsumerState<_ImportSheet> {
                   : const Text('保存配置'),
             ),
           ],
-          const SizedBox(height: 12),
-          OutlinedButton.icon(
-            onPressed: _busy ? null : _createDirectTest,
-            icon: const Icon(Icons.wifi_tethering),
-            label: const Text('创建直连测试配置'),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            '直连测试配置不经过任何代理节点，可用于验证 VPN / TUN 接管是否正常。',
-            style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-          ),
         ],
       ),
     );

@@ -226,32 +226,4 @@ class ProfileStore {
 
     return YamlWriter.write(working);
   }
-
-  /// 创建内置的直连测试配置，用于验证 VPN/TUN 链路是否打通。
-  Future<Profile> createDirectTestProfile() async {
-    const yaml = '''
-# Nier 直连测试配置：所有流量直连，用于验证 VPN/TUN 接管是否正常
-mixed-port: 7890
-mode: rule
-log-level: info
-dns:
-  enable: true
-  ipv6: false
-  nameserver:
-    - 223.5.5.5
-    - 119.29.29.29
-proxies:
-  - name: DIRECT-NODE
-    type: direct
-    udp: true
-proxy-groups:
-  - name: 节点选择
-    type: select
-    proxies:
-      - DIRECT-NODE
-rules:
-  - MATCH,节点选择
-''';
-    return addFromYaml(yaml, name: '直连测试配置', type: 'builtin');
-  }
 }
