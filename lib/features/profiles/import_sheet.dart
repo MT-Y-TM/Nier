@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 
 import '../../providers.dart';
+import '../../theme_system/theme_system.dart';
 import '../../services/profile_store.dart';
 
 /// 打开配置导入面板。
@@ -158,7 +159,7 @@ class _ImportSheetState extends ConsumerState<_ImportSheet> {
         children: [
           Text('导入配置', style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700)),
           const SizedBox(height: 16),
-          TextField(
+          GlassTextField(
             controller: _nameController,
             decoration: const InputDecoration(labelText: '名称（可选）', border: OutlineInputBorder()),
           ),
@@ -173,7 +174,7 @@ class _ImportSheetState extends ConsumerState<_ImportSheet> {
           ),
           const SizedBox(height: 16),
           if (_tab == 0) ...[
-            TextField(
+            GlassTextField(
               controller: _urlController,
               keyboardType: TextInputType.url,
               decoration: const InputDecoration(
@@ -190,7 +191,7 @@ class _ImportSheetState extends ConsumerState<_ImportSheet> {
                   : const Text('下载并导入'),
             ),
           ] else ...[
-            TextField(
+            GlassTextField(
               controller: _yamlController,
               minLines: 6,
               maxLines: 12,

@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../models/override_module.dart';
 import '../../providers.dart';
+import '../../theme_system/theme_system.dart';
 import '../../services/override_store.dart';
 import '../../services/profile_store.dart';
 import '../../ui/app_layout.dart';
@@ -249,7 +250,7 @@ class _ModuleCard extends ConsumerWidget {
           context: context,
           builder: (context) => AlertDialog(
             title: const Text('重命名覆写'),
-            content: TextField(
+            content: GlassTextField(
               controller: controller,
               autofocus: true,
               decoration: const InputDecoration(labelText: '名称', border: OutlineInputBorder()),

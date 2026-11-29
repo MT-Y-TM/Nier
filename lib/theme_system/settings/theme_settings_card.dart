@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../app_theme_settings.dart';
+import '../glass_input.dart';
 import '../liquid_glass_settings.dart';
 import '../theme_asset_service.dart';
 import '../theme_controller.dart';
@@ -435,7 +436,7 @@ class _ThemeSettingsCardBodyState
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('自定义字体'),
-        content: TextField(
+        content: GlassTextField(
           controller: controller,
           autofocus: true,
           decoration: const InputDecoration(
