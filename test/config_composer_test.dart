@@ -242,4 +242,13 @@ custom:
       expect(reparsed['rules'], contains('MATCH,DIRECT'));
     });
   });
+
+  test('规则中的注释行不会写入最终配置', () {
+    final base = toPlainMap(loadYaml('rules:\n  - MATCH,DIRECT\n') as Map);
+    final result = ConfigComposer.compose(
+      base,
+      OverrideConfig.fromYaml('rules:\n  prepend:\n    - "# 注释"\n    - "DOMAIN,a.com,DIRECT"\n'),
+    );
+    expect(result['rules'], ['DOMAIN,a.com,DIRECT', 'MATCH,DIRECT']);
+  });
 }

@@ -5,6 +5,7 @@ import 'package:yaml/yaml.dart';
 import '../../core/models.dart';
 import '../../models/override_module.dart';
 import '../../providers.dart';
+import '../../theme_system/theme_system.dart';
 import '../../services/config_composer.dart';
 import '../../services/override_store.dart';
 import '../../services/profile_store.dart';
@@ -50,6 +51,9 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
 
   // 快速录入状态
   final _quickAddressCtrl = TextEditingController();
+  final _ruleSearchCtrl = TextEditingController();
+  static const _allRuleSections = ['前置规则', '追加规则', '删除规则'];
+  final Set<String> _searchSections = {'前置规则', '追加规则', '删除规则'};
   String _quickType = 'DOMAIN-SUFFIX';
   String? _quickTarget;
   bool _quickNoResolve = false;
@@ -77,6 +81,7 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
     _customCtrl.dispose();
     _tunMtuCtrl.dispose();
     _quickAddressCtrl.dispose();
+    _ruleSearchCtrl.dispose();
     super.dispose();
   }
 
@@ -385,6 +390,8 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
         _buildTargetCheckCard(),
         const SizedBox(height: 12),
         _buildQuickFill(),
+        const SizedBox(height: 12),
+        _buildRuleSearchCard(),
         const SizedBox(height: 16),
         _RuleBatchField(
           title: '前置规则',
@@ -460,6 +467,141 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
     );
   }
 
+  Widget _buildRuleSearchCard() {
+    final theme = Theme.of(context);
+    final controllers = {
+      '前置规则': _rulesPrependCtrl,
+      '追加规则': _rulesAppendCtrl,
+      '删除规则': _rulesRemoveCtrl,
+    };
+    return ListenableBuilder(
+      listenable: Listenable.merge([...controllers.values, _ruleSearchCtrl]),
+      builder: (context, _) {
+        final query = _ruleSearchCtrl.text.trim().toLowerCase();
+        final results = <({String section, int line, String rule})>[];
+        if (query.isNotEmpty) {
+          for (final entry in controllers.entries) {
+            if (!_searchSections.contains(entry.key)) continue;
+            final lines = entry.value.text.split('\n');
+            for (var index = 0; index < lines.length; index++) {
+              final rule = lines[index].trim();
+              if (rule.isEmpty || rule.startsWith('#')) continue;
+              if (!rule.toLowerCase().contains(query)) continue;
+              results.add((section: entry.key, line: index + 1, rule: rule));
+            }
+          }
+        }
+
+        return Card(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(Icons.search, size: 20, color: theme.colorScheme.primary),
+                    const SizedBox(width: 8),
+                    Text(
+                      '搜索规则',
+                      style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                GlassTextField(
+                  controller: _ruleSearchCtrl,
+                  decoration: InputDecoration(
+                    isDense: true,
+                    hintText: '输入关键字，例如 qq.com、REJECT',
+                    prefixIcon: const Icon(Icons.search, size: 20),
+                    suffixIcon: _ruleSearchCtrl.text.isEmpty
+                        ? null
+                        : IconButton(
+                            tooltip: '清除搜索',
+                            onPressed: () => setState(_ruleSearchCtrl.clear),
+                            icon: const Icon(Icons.close, size: 18),
+                          ),
+                    border: const OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    for (final section in _allRuleSections)
+                      FilterChip(
+                        label: Text(section),
+                        selected: _searchSections.contains(section),
+                        onSelected: (value) => setState(() {
+                          if (value) {
+                            _searchSections.add(section);
+                          } else {
+                            _searchSections.remove(section);
+                          }
+                        }),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                if (query.isEmpty)
+                  Text(
+                    '支持按关键字搜索，并可用上方标签限定只搜索某些分区。',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  )
+                else ...[
+                  Text(
+                    '找到 ${results.length} 条规则',
+                    style: theme.textTheme.labelSmall,
+                  ),
+                  const SizedBox(height: 4),
+                  for (final result in results.take(20))
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 2),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Container(
+                            margin: const EdgeInsets.only(top: 1),
+                            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                            decoration: BoxDecoration(
+                              color: theme.colorScheme.primary.withValues(alpha: 0.16),
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                            child: Text(
+                              result.section,
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: theme.colorScheme.primary,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              result.rule,
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                fontFamily: 'monospace',
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  if (results.length > 20)
+                    Text(
+                      '… 还有 ${results.length - 20} 条，缩小关键字范围查看更多',
+                      style: theme.textTheme.labelSmall,
+                    ),
+                ],
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
   bool get _quickSupportsNoResolve => const {
         'GEOIP',
         'IP-ASN',
@@ -475,10 +617,19 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
     final targets = targetsAsync.valueOrNull ?? const ['DIRECT', 'REJECT'];
     final target = targets.contains(_quickTarget) ? _quickTarget! : targets.first;
     final type = _quickType;
+    final addresses = _quickAddressCtrl.text
+        .split('\n')
+        .map((line) => line.trim())
+        .where((line) => line.isNotEmpty)
+        .toList();
+    final optionSuffix = _quickSupportsNoResolve && _quickNoResolve ? ',no-resolve' : '';
     final preview = type == 'MATCH'
         ? 'MATCH,$target'
-        : '$type,${_quickAddressCtrl.text.trim().isEmpty ? '<${RuleValidator.payloadHints[type] ?? '内容'}>' : _quickAddressCtrl.text.trim()},'
-            '$target${_quickSupportsNoResolve && _quickNoResolve ? ',no-resolve' : ''}';
+        : addresses.isEmpty
+            ? '$type,<${RuleValidator.payloadHints[type] ?? '内容'}>,$target$optionSuffix'
+            : addresses.length == 1
+                ? '$type,${addresses.first},$target$optionSuffix'
+                : '将生成 ${addresses.length} 条规则（每行一条地址）';
 
     return Card(
       child: Padding(
@@ -527,9 +678,11 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
               ),
             ),
             const SizedBox(height: 10),
-            TextField(
+            GlassTextField(
               controller: _quickAddressCtrl,
               enabled: type != 'MATCH',
+              minLines: 1,
+              maxLines: 4,
               onChanged: (_) => setState(() {}),
               decoration: InputDecoration(
                 labelText: type == 'MATCH' ? '匹配内容（MATCH 不需要填写）' : '匹配内容',
@@ -612,36 +765,46 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
     final targets = ref.read(ruleActionTargetsProvider).valueOrNull ?? const ['DIRECT', 'REJECT'];
     final target = targets.contains(_quickTarget) ? _quickTarget! : targets.first;
     final type = _quickType;
-    final address = _quickAddressCtrl.text.trim();
-
-    String line;
-    if (type == 'MATCH') {
-      line = 'MATCH,$target';
-    } else {
-      if (address.isEmpty) {
-        _snack('请先填写要匹配的内容');
-        return;
-      }
-      line = '$type,$address,$target';
-      if (_quickSupportsNoResolve && _quickNoResolve) {
-        line = '$line,no-resolve';
-      }
-    }
-
+    final addresses = _quickAddressCtrl.text
+        .split('\n')
+        .map((line) => line.trim())
+        .where((line) => line.isNotEmpty)
+        .toList();
     final knownTargets = _checkRuleTargets
         ? ref.read(ruleActionTargetsProvider).valueOrNull?.toSet()
         : null;
-    final error = RuleValidator.errorFor(line, knownTargets: knownTargets);
-    if (error != null) {
-      _snack('这条规则还不能添加：$error');
-      return;
+
+    final generated = <String>[];
+    if (type == 'MATCH') {
+      generated.add('MATCH,$target');
+    } else {
+      if (addresses.isEmpty) {
+        _snack('请先填写要匹配的内容');
+        return;
+      }
+      final optionSuffix = _quickSupportsNoResolve && _quickNoResolve ? ',no-resolve' : '';
+      for (final address in addresses) {
+        // 允许在快速录入里直接粘贴 # 注释行。
+        if (address.startsWith('#')) {
+          generated.add(address);
+          continue;
+        }
+        final line = '$type,$address,$target$optionSuffix';
+        final error = RuleValidator.errorFor(line, knownTargets: knownTargets);
+        if (error != null) {
+          _snack('「$address」无法添加：$error');
+          return;
+        }
+        generated.add(line);
+      }
     }
 
     final controller = prepend ? _rulesPrependCtrl : _rulesAppendCtrl;
     final existing = controller.text.trimRight();
-    controller.text = existing.isEmpty ? line : '$existing\n$line';
+    controller.text = existing.isEmpty ? generated.join('\n') : '$existing\n${generated.join('\n')}';
     _quickAddressCtrl.clear();
-    _snack('已添加到${prepend ? '前置' : '追加'}规则');
+    final added = generated.where((line) => !line.startsWith('#')).length;
+    _snack('已添加 $added 条规则到${prepend ? '前置' : '追加'}规则');
   }
 
   Widget _buildGroupsTab() {
@@ -653,7 +816,7 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
           description: '按 name 合并：同名代理组深合并字段，新组追加。内容为 YAML 列表。',
         ),
         const SizedBox(height: 10),
-        TextField(
+        GlassTextField(
           controller: _groupsCtrl,
           minLines: 12,
           maxLines: 24,
@@ -697,7 +860,7 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
           ),
         ),
         const SizedBox(height: 20),
-        TextField(
+        GlassTextField(
           controller: _tunMtuCtrl,
           keyboardType: TextInputType.number,
           decoration: const InputDecoration(
@@ -726,7 +889,7 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
       children: [
         _SectionHeader(title: title, description: description),
         const SizedBox(height: 10),
-        TextField(
+        GlassTextField(
           controller: controller,
           minLines: 12,
           maxLines: 24,
@@ -846,7 +1009,7 @@ class _RuleBatchField extends StatelessWidget {
               style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
             ),
             const SizedBox(height: 10),
-            TextField(
+            GlassTextField(
               controller: controller,
               minLines: 5,
               maxLines: 14,

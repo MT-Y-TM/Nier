@@ -151,7 +151,8 @@ abstract final class RuleValidator {
     final rule = raw.trim();
     if (rule.isEmpty) return '规则不能为空';
     if (rule.contains('\n') || rule.contains('\r')) return '规则不能包含换行';
-    if (rule.startsWith('#')) return '不支持 # 注释，请删除这一行';
+    // 允许 YAML 风格注释：以 # 开头的行直接忽略。
+    if (rule.startsWith('#')) return null;
 
     final parts = rule.split(',').map((part) => part.trim()).toList();
     if (parts.isEmpty || parts[0].isEmpty) return '缺少规则类型';

@@ -80,6 +80,7 @@ void main() {
     });
 
     actionTargetChecks();
+    commentHandlingChecks();
 
     test('正则表达式语法错误会被拦截', () {
       final issues = RuleValidator.validate('前置规则', [
@@ -112,5 +113,13 @@ void actionTargetChecks() {
       ),
       isNull,
     );
+  });
+}
+
+void commentHandlingChecks() {
+  test('规则行支持 # 注释', () {
+    expect(RuleValidator.errorFor('# 这是注释'), isNull);
+    expect(RuleValidator.errorFor('   # 缩进注释'), isNull);
+    expect(RuleValidator.errorFor('#'), isNull);
   });
 }

@@ -319,11 +319,14 @@ class ConfigComposer {
         override.rulesAppend.isNotEmpty ||
         override.rulesRemove.isNotEmpty) {
       final baseRules = _asStringList(result['rules']);
-      final kept = baseRules.where((rule) => !override.rulesRemove.contains(rule)).toList();
+      final remove = override.rulesRemove
+          .where((rule) => !_isRuleComment(rule))
+          .toList();
+      final kept = baseRules.where((rule) => !remove.contains(rule)).toList();
       result['rules'] = [
-        ...override.rulesPrepend,
+        ...override.rulesPrepend.where((rule) => !_isRuleComment(rule)),
         ...kept,
-        ...override.rulesAppend,
+        ...override.rulesAppend.where((rule) => !_isRuleComment(rule)),
       ];
     }
 
@@ -377,6 +380,11 @@ class ConfigComposer {
         .whereType<Map>()
         .map((e) => toPlainMap(e))
         .toList();
+  }
+
+  static bool _isRuleComment(String line) {
+    final trimmed = line.trim();
+    return trimmed.isEmpty || trimmed.startsWith('#');
   }
 
   static List<String> _asStringList(dynamic value) {
