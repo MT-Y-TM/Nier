@@ -2,13 +2,48 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'features/shell/main_shell.dart';
+import 'services/app_performance_settings.dart';
 import 'theme_system/theme_system.dart';
 
-class NierApp extends ConsumerWidget {
+class NierApp extends ConsumerStatefulWidget {
   const NierApp({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<NierApp> createState() => _NierAppState();
+}
+
+class _NierAppState extends ConsumerState<NierApp> with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final backgrounded = state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached;
+    if (backgrounded) {
+      if (!ref.read(releaseMemoryInBackgroundProvider)) return;
+      // 释放图片缓存与界面树，保留代理内核与前台服务。
+      PaintingBinding.instance.imageCache
+        ..clear()
+        ..clearLiveImages();
+      ref.read(appBackgroundedProvider.notifier).state = true;
+    } else if (state == AppLifecycleState.resumed) {
+      ref.read(appBackgroundedProvider.notifier).state = false;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final settings = ref.watch(themeSettingsProvider);
     final themeMode = ref.watch(themeModeProvider);
 

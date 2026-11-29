@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../providers.dart';
+import '../../services/app_performance_settings.dart';
 import '../../services/health_check_settings.dart';
 import '../../ui/app_layout.dart';
 import '../update/update_page.dart';
@@ -16,6 +17,7 @@ class SettingsPage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final status = ref.watch(coreControllerProvider.select((s) => s.status));
+    final concurrency = ref.watch(concurrentHealthCheckProvider);
 
     return ListView(
       padding: AppLayout.pagePadding(context),
@@ -37,13 +39,65 @@ class SettingsPage extends ConsumerWidget {
         ),
         const SizedBox(height: 10),
         Card(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(Icons.speed_outlined, color: theme.colorScheme.primary),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('并发测速', style: theme.textTheme.titleSmall),
+                          const SizedBox(height: 2),
+                          Text(
+                            concurrency == 0
+                                ? '不设上限：一次性检测全部节点'
+                                : '最多同时检测 $concurrency 个节点（0 为不设上限）',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                Slider(
+                  value: concurrency.clamp(0, 64).toDouble(),
+                  min: 0,
+                  max: 64,
+                  divisions: 64,
+                  label: concurrency == 0 ? '不设上限' : '$concurrency',
+                  onChanged: (value) => ref
+                      .read(concurrentHealthCheckProvider.notifier)
+                      .setConcurrency(value.round()),
+                ),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text('0（不设上限）', style: theme.textTheme.labelSmall),
+                    Text('64', style: theme.textTheme.labelSmall),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Card(
           child: SwitchListTile(
-            value: ref.watch(concurrentHealthCheckProvider),
-            onChanged: (value) =>
-                ref.read(concurrentHealthCheckProvider.notifier).setEnabled(value),
-            secondary: const Icon(Icons.speed_outlined),
-            title: const Text('并发测速'),
-            subtitle: const Text('同时检测 20 个节点，测速更快；低端设备可关闭后逐个检测'),
+            value: ref.watch(releaseMemoryInBackgroundProvider),
+            onChanged: (value) => ref
+                .read(releaseMemoryInBackgroundProvider.notifier)
+                .setReleaseMemoryInBackground(value),
+            secondary: Icon(Icons.memory_outlined, color: theme.colorScheme.primary),
+            title: const Text('后台释放界面内存'),
+            subtitle: const Text('应用不在前台时释放界面与图片资源，只保留代理服务；返回后自动恢复'),
           ),
         ),
         const SizedBox(height: 10),

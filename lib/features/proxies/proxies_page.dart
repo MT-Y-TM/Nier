@@ -31,7 +31,7 @@ class _ProxiesPageState extends ConsumerState<ProxiesPage> {
   bool _initialRefreshStarted = false;
 
   int get _healthConcurrency =>
-      ref.read(concurrentHealthCheckProvider) ? 20 : 1;
+      ref.read(concurrentHealthCheckProvider);
 
   @override
   void dispose() {
@@ -325,11 +325,22 @@ class _GroupCard extends ConsumerStatefulWidget {
 class _GroupCardState extends ConsumerState<_GroupCard> {
   bool _busy = false;
   Timer? _pollTimer;
+  String? _localSelected;
+
+  String get _selectedName => _localSelected ?? widget.group.now;
 
   @override
   void dispose() {
     _pollTimer?.cancel();
     super.dispose();
+  }
+
+  @override
+  void didUpdateWidget(covariant _GroupCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.group.now != widget.group.now) {
+      _localSelected = null;
+    }
   }
 
   bool get _isGlobal => widget.group.name.toUpperCase() == 'GLOBAL';
@@ -400,7 +411,7 @@ class _GroupCardState extends ConsumerState<_GroupCard> {
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          '${group.type} · ${group.now.isEmpty ? "未选择" : group.now}',
+                          '${group.type} · ${_selectedName.isEmpty ? "未选择" : _selectedName}',
                           style: theme.textTheme.bodySmall?.copyWith(
                             color: theme.colorScheme.onSurfaceVariant,
                           ),
@@ -426,7 +437,7 @@ class _GroupCardState extends ConsumerState<_GroupCard> {
                               await ref.read(bridgeProvider).healthCheck(
                                     group: group.name,
                                     concurrency:
-                                        ref.read(concurrentHealthCheckProvider) ? 20 : 1,
+                                        ref.read(concurrentHealthCheckProvider),
                                   );
                             } finally {
                               _pollTimer?.cancel();
@@ -476,7 +487,7 @@ class _GroupCardState extends ConsumerState<_GroupCard> {
         for (final node in _sortedNodes)
           _NodeTile(
             node: node,
-            selected: node.name == widget.group.now,
+            selected: node.name == _selectedName,
             selectable: _selectable,
             onTap: () => _onNodeTap(node),
           ),
@@ -499,7 +510,7 @@ class _GroupCardState extends ConsumerState<_GroupCard> {
                 width: width,
                 child: _GridNodeTile(
                   node: node,
-                  selected: node.name == widget.group.now,
+                  selected: node.name == _selectedName,
                   selectable: _selectable,
                   onTap: () => _onNodeTap(node),
                 ),
@@ -542,7 +553,8 @@ class _GroupCardState extends ConsumerState<_GroupCard> {
         // 记忆失败不影响当前切换
       }
     }
-    ref.invalidate(proxiesProvider);
+    // 只更新本地选中状态，不重新拉取分组，避免节点列表在点击后重新排序。
+    if (mounted) setState(() => _localSelected = node.name);
     if (_isGlobal && widget.mode != ProxyMode.global) {
       _snack('已切换 GLOBAL 节点，将在全局模式下生效');
     } else if (_isGlobal && widget.mode == ProxyMode.global) {

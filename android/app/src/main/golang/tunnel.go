@@ -196,7 +196,8 @@ const (
 
 func clampHealthCheckConcurrency(concurrency int) int {
 	if concurrency <= 0 {
-		return defaultHealthCheckConcurrency
+		// 0 表示不设上限
+		return 0
 	}
 	if concurrency > 64 {
 		return 64
@@ -220,14 +221,19 @@ func testProxies(proxies []C.Proxy, concurrency int) {
 	if len(proxies) == 0 {
 		return
 	}
-	sem := make(chan struct{}, concurrency)
+	var sem chan struct{}
+	if concurrency > 0 {
+		sem = make(chan struct{}, concurrency)
+	}
 	var wg sync.WaitGroup
 	for _, px := range proxies {
 		wg.Add(1)
 		go func(proxy C.Proxy) {
 			defer wg.Done()
-			sem <- struct{}{}
-			defer func() { <-sem }()
+			if sem != nil {
+				sem <- struct{}{}
+				defer func() { <-sem }()
+			}
 			ctx, cancel := context.WithTimeout(context.Background(), healthCheckTimeout)
 			defer cancel()
 			_, _ = proxy.URLTest(ctx, defaultTestURL, nil)
