@@ -152,6 +152,13 @@ class WallpaperRegion extends StatelessWidget {
       labelSmall: readable(base.textTheme.labelSmall),
     );
     final border = BorderSide(color: foreground.withValues(alpha: 0.8));
+    final lightText = foreground.computeLuminance() > 0.45;
+    final scrim = lightText
+        ? Colors.black.withValues(alpha: 0.62)
+        : Colors.white.withValues(alpha: 0.88);
+    final softScrim = lightText
+        ? Colors.black.withValues(alpha: 0.45)
+        : Colors.white.withValues(alpha: 0.76);
     final originalInput = base.inputDecorationTheme;
     return Theme(
       data: base.copyWith(
@@ -190,6 +197,36 @@ class WallpaperRegion extends StatelessWidget {
                       originalInput.border ??
                       const OutlineInputBorder())
                   .copyWith(borderSide: border.copyWith(width: 2)),
+        ),
+        cardTheme: base.cardTheme.copyWith(color: scrim),
+        dialogTheme: base.dialogTheme.copyWith(backgroundColor: scrim),
+        bottomSheetTheme: base.bottomSheetTheme.copyWith(
+          backgroundColor: scrim,
+          modalBackgroundColor: scrim,
+        ),
+        appBarTheme: base.appBarTheme.copyWith(
+          backgroundColor: Colors.transparent,
+          foregroundColor: foreground,
+          iconTheme: IconThemeData(color: foreground),
+        ),
+        navigationBarTheme: base.navigationBarTheme.copyWith(
+          backgroundColor: softScrim,
+          iconTheme: WidgetStatePropertyAll(IconThemeData(color: foreground)),
+          labelTextStyle: WidgetStatePropertyAll(readable(base.textTheme.labelMedium)),
+        ),
+        popupMenuTheme: base.popupMenuTheme.copyWith(
+          color: scrim,
+          textStyle: readable(base.popupMenuTheme.textStyle),
+        ),
+        chipTheme: base.chipTheme.copyWith(
+          backgroundColor: softScrim,
+          selectedColor: foreground.withValues(alpha: 0.22),
+          labelStyle: readable(base.chipTheme.labelStyle),
+          secondaryLabelStyle: readable(base.chipTheme.secondaryLabelStyle),
+          side: border,
+        ),
+        dividerTheme: base.dividerTheme.copyWith(
+          color: foreground.withValues(alpha: 0.2),
         ),
         checkboxTheme: base.checkboxTheme.copyWith(side: border),
         textButtonTheme: TextButtonThemeData(

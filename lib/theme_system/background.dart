@@ -100,6 +100,75 @@ class _ImageBackground extends StatefulWidget {
   State<_ImageBackground> createState() => _ImageBackgroundState();
 }
 
+/// 背景图片渲染层：实际背景与编辑预览共用，保证「所见即所得」。
+///
+/// 图片按原始比例（BoxFit.contain）铺在屏幕内，再由缩放/旋转/偏移参数变换；
+/// 预览与最终背景使用完全相同的布局，避免出现预览正常、应用后被强行拉伸的情况。
+class ThemeImageLayer extends StatelessWidget {
+  const ThemeImageLayer({
+    required this.settings,
+    required this.imageProvider,
+    this.baseColor,
+    super.key,
+  });
+
+  final AppThemeSettings settings;
+  final ImageProvider imageProvider;
+  final Color? baseColor;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth;
+        final height = constraints.maxHeight;
+        final image = Transform.translate(
+          offset: Offset(
+            settings.imageOffsetX * width / 2,
+            settings.imageOffsetY * height / 2,
+          ),
+          child: Transform.scale(
+            scale: settings.imageScale,
+            child: Transform.rotate(
+              angle: settings.imageRotationDegrees * math.pi / 180,
+              child: Image(
+                image: imageProvider,
+                // 关键：预览与背景都用 contain，不把原图强行拉伸到屏幕尺寸。
+                fit: BoxFit.contain,
+                width: width,
+                height: height,
+                filterQuality: FilterQuality.medium,
+                gaplessPlayback: true,
+                errorBuilder: (_, _, _) => const SizedBox.expand(),
+              ),
+            ),
+          ),
+        );
+
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            ColoredBox(
+              color: baseColor ?? Color(settings.solidBackgroundColorValue),
+            ),
+            ImageFiltered(
+              imageFilter: ImageFilter.blur(
+                sigmaX: settings.imageBlurSigma,
+                sigmaY: settings.imageBlurSigma,
+              ),
+              child: ClipRect(child: image),
+            ),
+            ColoredBox(
+              color: Colors.black.withValues(
+                alpha: settings.imageOverlayOpacity,
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
 class _ImageBackgroundState extends State<_ImageBackground> {
   static final BackgroundImageProviderCache _imageCache =
       BackgroundImageProviderCache();
@@ -114,49 +183,10 @@ class _ImageBackgroundState extends State<_ImageBackground> {
     }
     final imageProvider = _imageCache.providerFor(path);
     _precacheIfNeeded(path, imageProvider);
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final child = Transform.translate(
-          offset: Offset(
-            settings.imageOffsetX * constraints.maxWidth / 2,
-            settings.imageOffsetY * constraints.maxHeight / 2,
-          ),
-          child: Transform.scale(
-            scale: settings.imageScale,
-            child: Transform.rotate(
-              angle: settings.imageRotationDegrees * math.pi / 180,
-              child: Image(
-                image: imageProvider,
-                fit: BoxFit.cover,
-                width: constraints.maxWidth,
-                height: constraints.maxHeight,
-                gaplessPlayback: true,
-                errorBuilder: (_, _, _) => ColoredBox(
-                  color: Color(settings.solidBackgroundColorValue),
-                ),
-              ),
-            ),
-          ),
-        );
-        return Stack(
-          fit: StackFit.expand,
-          children: [
-            ColoredBox(color: Color(settings.solidBackgroundColorValue)),
-            ImageFiltered(
-              imageFilter: ImageFilter.blur(
-                sigmaX: settings.imageBlurSigma,
-                sigmaY: settings.imageBlurSigma,
-              ),
-              child: ClipRect(child: child),
-            ),
-            ColoredBox(
-              color: Colors.black.withValues(
-                alpha: settings.imageOverlayOpacity,
-              ),
-            ),
-          ],
-        );
-      },
+    return ThemeImageLayer(
+      settings: settings,
+      imageProvider: imageProvider,
+      baseColor: Color(settings.solidBackgroundColorValue),
     );
   }
 

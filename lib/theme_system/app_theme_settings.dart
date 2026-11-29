@@ -157,7 +157,7 @@ class AppThemeSettings {
       backgroundImagePath: identical(backgroundImagePath, _unset)
           ? this.backgroundImagePath
           : backgroundImagePath as String?,
-      imageScale: (imageScale ?? this.imageScale).clamp(0.5, 3).toDouble(),
+      imageScale: (imageScale ?? this.imageScale).clamp(0.5, 12).toDouble(),
       imageOffsetX: (imageOffsetX ?? this.imageOffsetX).clamp(-1, 1).toDouble(),
       imageOffsetY: (imageOffsetY ?? this.imageOffsetY).clamp(-1, 1).toDouble(),
       imageRotationQuarterTurns: nextQuarterTurns,

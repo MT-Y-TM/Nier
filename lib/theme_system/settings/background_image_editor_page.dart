@@ -6,6 +6,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 import '../app_theme_settings.dart';
+import '../background.dart';
 
 /// 背景图片编辑页：手势缩放/旋转/平移，滑杆调整旋转、遮罩和模糊。
 class BackgroundImageEditorPage extends StatefulWidget {
@@ -190,43 +191,24 @@ class _ImagePreview extends StatelessWidget {
   Widget build(BuildContext context) {
     final path = settings.backgroundImagePath;
     final hasImage = path != null && path.isNotEmpty && File(path).existsSync();
-    final image = hasImage
-        ? Transform.translate(
-            offset: Offset(
-              settings.imageOffsetX * MediaQuery.sizeOf(context).width / 2,
-              settings.imageOffsetY * MediaQuery.sizeOf(context).height / 2,
-            ),
-            child: Transform.scale(
-              scale: settings.imageScale,
-              child: Transform.rotate(
-                angle: settings.imageRotationDegrees * math.pi / 180,
-                child: Image.file(
-                  File(path),
-                  // 初始显示整张原图，用户可以再缩放取景，而不是猜被裁掉了什么。
-                  fit: BoxFit.contain,
-                  width: double.infinity,
-                  height: double.infinity,
-                ),
-              ),
-            ),
-          )
-        : Center(
-            child: Text(
-              '还没有选择背景图片',
-              style: Theme.of(context).textTheme.bodyLarge,
-            ),
-          );
+    if (hasImage) {
+      // 与最终背景使用同一个渲染层，预览效果即为实际效果。
+      return ThemeImageLayer(
+        settings: settings,
+        imageProvider: FileImage(File(path)),
+        baseColor: Theme.of(context).colorScheme.surface,
+      );
+    }
 
     return Stack(
       fit: StackFit.expand,
       children: [
         ColoredBox(color: Theme.of(context).colorScheme.surface),
-        ImageFiltered(
-          imageFilter: ImageFilter.blur(
-            sigmaX: settings.imageBlurSigma,
-            sigmaY: settings.imageBlurSigma,
+        Center(
+          child: Text(
+            '还没有选择背景图片',
+            style: Theme.of(context).textTheme.bodyLarge,
           ),
-          child: ClipRect(child: image),
         ),
         ColoredBox(
           color: Colors.black.withValues(alpha: settings.imageOverlayOpacity),
@@ -272,6 +254,15 @@ class _EditorControls extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            _LabeledSlider(
+              label: '缩放倍数',
+              value: settings.imageScale,
+              min: 0.5,
+              max: 12,
+              valueLabel: (value) => '${value.toStringAsFixed(1)}×',
+              onChanged: (value) =>
+                  onChanged(settings.copyWith(imageScale: value)),
+            ),
             _LabeledSlider(
               label: '旋转角度',
               value: settings.imageRotationDegrees,

@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models.dart';
 import '../../providers.dart';
+import '../../theme_system/theme_system.dart';
 import '../../ui/app_layout.dart';
 
 /// 日志页：实时显示内核日志，支持级别过滤与关键字搜索。
@@ -63,7 +64,7 @@ class _LogsPageState extends ConsumerState<LogsPage> {
         ),
         Padding(
           padding: EdgeInsets.symmetric(horizontal: AppLayout.horizontalInset(context)),
-          child: TextField(
+          child: GlassTextField(
             controller: _searchCtrl,
             onChanged: (value) => setState(() => _query = value),
             textInputAction: TextInputAction.search,

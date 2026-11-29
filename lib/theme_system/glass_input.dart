@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/rendering.dart';
 import 'package:kyant_glass/kyant_glass.dart';
 
@@ -87,12 +88,14 @@ class _InputGlassBackdropShellState extends State<InputGlassBackdropShell>
     return BackgroundReadabilityHost(
       background: widget.background,
       onBackgroundPainted: _backdrop.painted,
-      child: NotificationListener<ScrollNotification>(
+      child: WallpaperRegion(
+        child: NotificationListener<ScrollNotification>(
         onNotification: (_) {
           _backdrop.invalidateGeometry();
           return false;
         },
-        child: KyantBackdropScope(controller: _backdrop, child: widget.child),
+          child: KyantBackdropScope(controller: _backdrop, child: widget.child),
+        ),
       ),
     );
   }
@@ -265,6 +268,67 @@ class LiquidGlassInput extends StatelessWidget {
             child: child,
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// 应用内通用的液态玻璃输入框。
+///
+/// 当主题开启「液态玻璃输入框」时，会自动套上 [LiquidGlassInput]；
+/// 关闭时与普通 TextField 完全一致。
+class GlassTextField extends StatelessWidget {
+  const GlassTextField({
+    super.key,
+    this.controller,
+    this.decoration,
+    this.style,
+    this.minLines,
+    this.maxLines,
+    this.keyboardType,
+    this.textInputAction,
+    this.onChanged,
+    this.onSubmitted,
+    this.enabled = true,
+    this.autofocus = false,
+    this.readOnly = false,
+    this.inputFormatters,
+    this.textAlignVertical,
+  });
+
+  final TextEditingController? controller;
+  final InputDecoration? decoration;
+  final TextStyle? style;
+  final int? minLines;
+  final int? maxLines;
+  final TextInputType? keyboardType;
+  final TextInputAction? textInputAction;
+  final ValueChanged<String>? onChanged;
+  final ValueChanged<String>? onSubmitted;
+  final bool enabled;
+  final bool autofocus;
+  final bool readOnly;
+  final List<TextInputFormatter>? inputFormatters;
+  final TextAlignVertical? textAlignVertical;
+
+  @override
+  Widget build(BuildContext context) {
+    return LiquidGlassInput(
+      child: TextField(
+        controller: controller,
+        decoration: decoration,
+        style: style,
+        minLines: minLines,
+        maxLines: maxLines,
+        keyboardType: keyboardType,
+        textInputAction: textInputAction,
+        onChanged: onChanged,
+        onSubmitted: onSubmitted,
+        enabled: enabled,
+        autofocus: autofocus,
+        readOnly: readOnly,
+        inputFormatters: inputFormatters,
+        textAlignVertical: textAlignVertical,
       ),
     );
   }

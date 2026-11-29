@@ -128,7 +128,7 @@ void main() {
       const settings = AppThemeSettings();
       expect(settings.copyWith(cornerRadius: 100).cornerRadius, 32);
       expect(settings.copyWith(cornerRadius: -5).cornerRadius, 0);
-      expect(settings.copyWith(imageScale: 99).imageScale, 3);
+      expect(settings.copyWith(imageScale: 99).imageScale, 12);
       expect(settings.copyWith(imageScale: 0.01).imageScale, 0.5);
       expect(settings.copyWith(imageOffsetX: 4).imageOffsetX, 1);
       expect(settings.copyWith(imageOffsetY: -4).imageOffsetY, -1);
