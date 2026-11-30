@@ -1,6 +1,8 @@
 package com.nier.client.core
 
 import android.app.Activity
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -17,6 +19,7 @@ import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import java.io.ByteArrayOutputStream
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -125,6 +128,29 @@ class NierPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChannel.
                     result.success(JSONArray(apps).toString())
                 } catch (t: Throwable) {
                     result.error("list_apps_failed", t.message ?: t.toString(), null)
+                }
+            }
+
+            "appIcon" -> {
+                val packageName = call.argument<String>("package")
+                if (packageName.isNullOrEmpty()) {
+                    result.error("bad_args", "package is required", null)
+                    return
+                }
+                try {
+                    val pm = ctx.packageManager
+                    val drawable = pm.getApplicationIcon(packageName)
+                    val size = (48 * ctx.resources.displayMetrics.density).toInt().coerceAtLeast(48)
+                    val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+                    val canvas = Canvas(bitmap)
+                    drawable.setBounds(0, 0, size, size)
+                    drawable.draw(canvas)
+                    val output = ByteArrayOutputStream()
+                    bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)
+                    bitmap.recycle()
+                    result.success(output.toByteArray())
+                } catch (t: Throwable) {
+                    result.error("app_icon_failed", t.message ?: t.toString(), null)
                 }
             }
 

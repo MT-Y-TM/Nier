@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'features/shell/main_shell.dart';
 import 'services/app_performance_settings.dart';
+import 'services/automation_scheduler.dart';
 import 'theme_system/theme_system.dart';
 
 class NierApp extends ConsumerStatefulWidget {
@@ -17,6 +18,8 @@ class _NierAppState extends ConsumerState<NierApp> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    // 即使用户停留在后台，也保持定时任务调度器存活。
+    ref.read(automationSchedulerProvider);
   }
 
   @override

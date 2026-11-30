@@ -187,7 +187,7 @@ class _ImportSheetState extends ConsumerState<_ImportSheet> {
               controller: _yamlController,
               minLines: 6,
               maxLines: 12,
-              style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+              style: const TextStyle(fontSize: 12),
               decoration: const InputDecoration(
                 labelText: 'Clash / Mihomo 配置内容',
                 alignLabelWithHint: true,

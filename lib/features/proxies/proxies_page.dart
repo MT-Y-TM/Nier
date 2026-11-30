@@ -7,6 +7,7 @@ import '../../core/effective_node.dart';
 import '../../core/models.dart';
 import '../../providers.dart';
 import '../../services/health_check_settings.dart';
+import '../../services/proxy_view_settings.dart';
 import '../../services/proxy_selection_store.dart';
 import '../../ui/app_layout.dart';
 import 'proxies_providers.dart';
@@ -74,8 +75,9 @@ class _ProxiesPageState extends ConsumerState<ProxiesPage> {
     final mode = status.mode;
     final matchTarget = ref.watch(matchTargetGroupProvider);
     final effective = ref.watch(effectiveNodeProvider);
-    final sort = ref.watch(proxyNodeSortProvider);
-    final grid = ref.watch(proxyGridProvider);
+    final viewSettings = ref.watch(proxyViewSettingsProvider);
+    final sort = viewSettings.sort;
+    final grid = viewSettings.grid;
     final theme = Theme.of(context);
 
     if (status.state != CoreState.running) {
@@ -121,14 +123,14 @@ class _ProxiesPageState extends ConsumerState<ProxiesPage> {
                   const Spacer(),
                   IconButton(
                     tooltip: grid ? '切换为单列' : '切换为双列',
-                    onPressed: () => ref.read(proxyGridProvider.notifier).state = !grid,
+                    onPressed: () => ref.read(proxyViewSettingsProvider.notifier).setGrid(!grid),
                     icon: Icon(grid ? Icons.view_list_outlined : Icons.grid_view_outlined),
                   ),
                   PopupMenuButton<ProxyNodeSort>(
                     tooltip: '节点排序',
                     icon: const Icon(Icons.sort),
                     initialValue: sort,
-                    onSelected: (value) => ref.read(proxyNodeSortProvider.notifier).state = value,
+                    onSelected: (value) => ref.read(proxyViewSettingsProvider.notifier).setSort(value),
                     itemBuilder: (context) => [
                       for (final value in ProxyNodeSort.values)
                         PopupMenuItem<ProxyNodeSort>(

@@ -9,6 +9,7 @@ import '../../core/models.dart';
 import '../../providers.dart';
 import '../../ui/app_layout.dart';
 import '../../services/profile_store.dart';
+import '../settings/advanced_features_page.dart';
 import 'import_sheet.dart';
 
 /// 配置管理页：导入、切换、刷新订阅、查看与删除配置。
@@ -95,6 +96,13 @@ class _ProfilesPageState extends ConsumerState<ProfilesPage> {
         title: const Text('配置管理'),
         actions: [
           IconButton(
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const AdvancedFeaturesPage()),
+            ),
+            icon: const Icon(Icons.schedule),
+            tooltip: '定时刷新设置',
+          ),
+          IconButton(
             onPressed: () => showImportSheet(context, ref),
             icon: const Icon(Icons.add),
             tooltip: '导入配置',
@@ -150,6 +158,7 @@ class _ProfilesPageState extends ConsumerState<ProfilesPage> {
                   onRefresh: profile.url?.isNotEmpty == true
                       ? () => _refreshProfile(profile)
                       : null,
+                  onEdit: () => _editProfile(profile),
                   onDelete: () async {
                     final confirmed = await showDialog<bool>(
                       context: context,
@@ -180,6 +189,80 @@ class _ProfilesPageState extends ConsumerState<ProfilesPage> {
     );
   }
 
+  Future<void> _editProfile(Profile profile) async {
+    final nameCtrl = TextEditingController(text: profile.name);
+    final urlCtrl = TextEditingController(text: profile.url ?? '');
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('编辑订阅配置'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: nameCtrl,
+                decoration: const InputDecoration(
+                  labelText: '配置名称',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: urlCtrl,
+                keyboardType: TextInputType.url,
+                decoration: const InputDecoration(
+                  labelText: '订阅链接（留空表示本地配置）',
+                  hintText: 'https://example.com/subscribe',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('保存'),
+          ),
+        ],
+      ),
+    );
+    if (saved != true) {
+      nameCtrl.dispose();
+      urlCtrl.dispose();
+      return;
+    }
+    final newName = nameCtrl.text.trim();
+    final newUrl = urlCtrl.text.trim();
+    nameCtrl.dispose();
+    urlCtrl.dispose();
+    if (newName.isEmpty) {
+      _snack('配置名称不能为空');
+      return;
+    }
+    try {
+      final store = await ProfileStore.instance();
+      final updated = await store.updateProfile(
+        profile,
+        name: newName,
+        url: newUrl,
+      );
+      ref.invalidate(profilesProvider);
+      if (newUrl.isNotEmpty && newUrl != (profile.url ?? '')) {
+        await _refreshProfile(updated);
+      } else {
+        _snack('配置已更新');
+      }
+    } catch (error) {
+      _snack('保存失败：$error');
+    }
+  }
+
   Future<void> _showConfigDialog(BuildContext context, Profile profile) async {
     final content = await _read(profile.originalPath);
     if (!context.mounted) return;
@@ -192,7 +275,7 @@ class _ProfilesPageState extends ConsumerState<ProfilesPage> {
           child: SingleChildScrollView(
             child: SelectableText(
               content,
-              style: const TextStyle(fontFamily: 'monospace', fontSize: 11),
+              style: const TextStyle(fontSize: 11),
             ),
           ),
         ),
@@ -221,6 +304,7 @@ class _ProfileTile extends StatelessWidget {
     required this.onDelete,
     required this.onView,
     required this.onRefresh,
+    required this.onEdit,
   });
 
   final Profile profile;
@@ -230,6 +314,7 @@ class _ProfileTile extends StatelessWidget {
   final VoidCallback onDelete;
   final VoidCallback onView;
   final Future<void> Function()? onRefresh;
+  final VoidCallback onEdit;
 
   @override
   Widget build(BuildContext context) {
@@ -274,6 +359,7 @@ class _ProfileTile extends StatelessWidget {
                       : const Icon(Icons.refresh),
                 ),
               IconButton(onPressed: onView, icon: const Icon(Icons.description_outlined), tooltip: '查看配置'),
+              IconButton(onPressed: onEdit, icon: const Icon(Icons.edit_outlined), tooltip: '编辑配置'),
               IconButton(onPressed: onDelete, icon: const Icon(Icons.delete_outline), tooltip: '删除'),
             ],
           ),

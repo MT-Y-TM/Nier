@@ -167,7 +167,7 @@ class _LogLine extends StatelessWidget {
             child: SelectableText(
               log.message,
               style: theme.textTheme.bodySmall?.copyWith(
-                fontFamily: 'monospace',
+                
                 color: log.isError || log.isWarning ? color : null,
               ),
             ),

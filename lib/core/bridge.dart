@@ -55,6 +55,11 @@ class NierBridge {
     return await _method.invokeMethod<String>('listInstalledApps') ?? '';
   }
 
+  /// 按需读取应用图标，避免一次性把全部图标读入内存。
+  Future<Uint8List?> appIcon(String packageName) async {
+    return _method.invokeMethod<Uint8List>('appIcon', {'package': packageName});
+  }
+
   Future<void> stopVpn() async {
     await _method.invokeMethod<void>('stopVpn');
   }

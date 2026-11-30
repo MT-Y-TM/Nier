@@ -43,7 +43,7 @@ class Profile {
 
   bool get hasOverride => File(overridePath).existsSync();
 
-  Profile copyWith({String? name, DateTime? updatedAt, List<String>? overrideIds}) {
+  Profile copyWith({String? name, String? url, DateTime? updatedAt, List<String>? overrideIds}) {
     return Profile(
       id: id,
       name: name ?? this.name,
@@ -136,6 +136,21 @@ class ProfileStore {
     await File(p.join(dir.path, 'config.yaml')).writeAsString(yaml);
     await File(p.join(dir.path, 'meta.json')).writeAsString(jsonEncode(profile.toMeta()));
     return profile;
+  }
+
+  /// 更新配置名称与订阅链接（不修改原始 YAML）。
+  Future<Profile> updateProfile(
+    Profile profile, {
+    required String name,
+    String? url,
+  }) async {
+    final updated = profile.copyWith(
+      name: name.trim().isEmpty ? profile.name : name.trim(),
+      url: (url ?? '').trim().isEmpty ? null : url!.trim(),
+      updatedAt: DateTime.now(),
+    );
+    await saveMeta(updated);
+    return updated;
   }
 
   Future<void> saveMeta(Profile profile) async {

@@ -9,9 +9,14 @@ import '../overrides/override_modules_page.dart';
 import '../proxies/proxies_page.dart';
 import '../settings/settings_page.dart';
 
-class MainShell extends ConsumerWidget {
+class MainShell extends ConsumerStatefulWidget {
   const MainShell({super.key});
 
+  @override
+  ConsumerState<MainShell> createState() => _MainShellState();
+}
+
+class _MainShellState extends ConsumerState<MainShell> {
   static const _pages = [
     HomePage(),
     ProxiesPage(),
@@ -21,20 +26,41 @@ class MainShell extends ConsumerWidget {
     SettingsPage(),
   ];
 
+  final PageController _pageController = PageController();
+
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  void dispose() {
+    _pageController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final index = ref.watch(shellTabProvider);
+    ref.listen<int>(shellTabProvider, (previous, next) {
+      if (!_pageController.hasClients) return;
+      final current = _pageController.page?.round();
+      if (current == next) return;
+      _pageController.animateToPage(
+        next,
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOutCubic,
+      );
+    });
+
     return Scaffold(
       body: SafeArea(
         bottom: false,
-        child: IndexedStack(
-          index: index,
+        child: PageView(
+          controller: _pageController,
+          onPageChanged: (value) => ref.read(shellTabProvider.notifier).state = value,
           children: _pages,
         ),
       ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: index,
-        onDestinationSelected: (value) => ref.read(shellTabProvider.notifier).state = value,
+        onDestinationSelected: (value) =>
+            ref.read(shellTabProvider.notifier).state = value,
         destinations: const [
           NavigationDestination(icon: Icon(Icons.power_settings_new), label: '首页'),
           NavigationDestination(icon: Icon(Icons.swap_vert), label: '代理'),

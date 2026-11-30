@@ -10,6 +10,8 @@ import '../../services/clash_rule_format.dart';
 import '../../services/config_composer.dart';
 import '../../services/override_store.dart';
 import '../../services/profile_store.dart';
+import 'app_picker.dart';
+import '../../services/routing_templates.dart';
 import '../../services/rule_search_replace.dart';
 import '../../services/rule_validator.dart';
 import '../../services/runtime_actions.dart';
@@ -385,6 +387,8 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
         const SizedBox(height: 12),
         _buildTargetCheckCard(),
         const SizedBox(height: 12),
+        _buildRoutingTemplatesCard(),
+        const SizedBox(height: 12),
         _buildQuickFill(),
         const SizedBox(height: 12),
         _buildClashInteropCard(),
@@ -486,7 +490,7 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
                       minLines: 6,
                       maxLines: 12,
                       onChanged: (_) => setLocal(() {}),
-                      style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+                      style: const TextStyle(fontSize: 12),
                       decoration: const InputDecoration(
                         border: OutlineInputBorder(),
                         hintText: "rules:\n  - 'DOMAIN-SUFFIX,example.com,DIRECT'\n或直接粘贴规则行",
@@ -600,7 +604,7 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
                       child: SelectableText(
                         output,
                         key: const Key('clash-export-output'),
-                        style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+                        style: const TextStyle(fontSize: 12),
                       ),
                     ),
                   ],
@@ -627,6 +631,338 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
             ],
           );
         },
+      ),
+    );
+  }
+
+  Widget _buildRoutingTemplatesCard() {
+    final theme = Theme.of(context);
+    final templates = ref.watch(routingTemplatesProvider);
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.alt_route, size: 20, color: theme.colorScheme.primary),
+                const SizedBox(width: 8),
+                Text(
+                  '自定义分流模板',
+                  style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+                ),
+                const Spacer(),
+                IconButton(
+                  tooltip: '新建模板',
+                  onPressed: () => _showRoutingTemplateDialog(),
+                  icon: const Icon(Icons.add),
+                ),
+              ],
+            ),
+            Text(
+              '选择应用（自动读取已安装应用）或批量填写网址，并指定一个或多个代理组/节点；'
+              '应用后自动生成 PROCESS-NAME / DOMAIN-SUFFIX 规则。',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 6),
+            if (templates.isEmpty)
+              Text(
+                '还没有自定义模板，点击右上角 + 创建。',
+                style: theme.textTheme.labelSmall,
+              )
+            else
+              for (final template in templates)
+                ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(template.name),
+                  subtitle: Text(
+                    '${template.apps.length} 个应用 · ${template.domains.length} 个网址 → '
+                    '${template.targets.join('、')}',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconButton(
+                        tooltip: '编辑模板',
+                        onPressed: () => _showRoutingTemplateDialog(template),
+                        icon: const Icon(Icons.edit_outlined, size: 20),
+                      ),
+                      IconButton(
+                        tooltip: '应用到前置规则',
+                        onPressed: () => _applyRoutingTemplate(template),
+                        icon: const Icon(Icons.playlist_add_check, size: 20),
+                      ),
+                      IconButton(
+                        tooltip: '删除模板',
+                        onPressed: () => ref
+                            .read(routingTemplatesProvider.notifier)
+                            .remove(template.id),
+                        icon: const Icon(Icons.delete_outline, size: 20),
+                      ),
+                    ],
+                  ),
+                ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _applyRoutingTemplate(RoutingTemplate template) {
+    final rules = template.buildRules();
+    if (rules.isEmpty) {
+      _snack('模板中没有可生成的应用或网址');
+      return;
+    }
+    final existing = _splitLines(_rulesPrependCtrl.text);
+    final existingSet = existing.toSet();
+    final fresh = rules.where((rule) => !existingSet.contains(rule)).toList();
+    if (fresh.isEmpty) {
+      _snack('模板规则已存在于前置规则中');
+      return;
+    }
+    _rulesPrependCtrl.text = [...existing, ...fresh].join('\n');
+    _snack('已应用「${template.name}」，添加 ${fresh.length} 条规则');
+  }
+
+  Future<void> _showRoutingTemplateDialog([RoutingTemplate? existing]) async {
+    final targetsAsync = ref.read(ruleActionTargetsProvider);
+    final targets = targetsAsync.valueOrNull ?? const ['DIRECT', 'REJECT'];
+    final nameCtrl = TextEditingController(text: existing?.name ?? '');
+    final domainsCtrl = TextEditingController(
+      text: existing?.domains.join('\n') ?? '',
+    );
+    final selectedApps = <String>{...?existing?.apps};
+    final selectedTargets = <String>[...?existing?.targets];
+
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setLocal) {
+          Future<void> pickApps() async {
+            final picked = await showInstalledAppPicker(
+              dialogContext,
+              initial: selectedApps,
+            );
+            if (picked == null) return;
+            setLocal(() {
+              selectedApps
+                ..clear()
+                ..addAll(picked);
+            });
+          }
+
+          Future<void> pickTargets() async {
+            final picked = await _showTargetMultiPicker(
+              dialogContext,
+              targets,
+              selectedTargets,
+            );
+            if (picked == null) return;
+            setLocal(() {
+              selectedTargets
+                ..clear()
+                ..addAll(picked);
+            });
+          }
+
+          return AlertDialog(
+            title: Text(existing == null ? '新建分流模板' : '编辑分流模板'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  TextField(
+                    controller: nameCtrl,
+                    decoration: const InputDecoration(
+                      labelText: '模板名称',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          '应用：已选 ${selectedApps.length} 个',
+                          style: Theme.of(context).textTheme.bodyMedium,
+                        ),
+                      ),
+                      TextButton.icon(
+                        onPressed: pickApps,
+                        icon: const Icon(Icons.apps, size: 18),
+                        label: const Text('选择应用'),
+                      ),
+                    ],
+                  ),
+                  if (selectedApps.isNotEmpty)
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      children: [
+                        for (final packageName in selectedApps)
+                          InputChip(
+                            label: Text(
+                              packageName,
+                              style: const TextStyle(fontSize: 11),
+                            ),
+                            onDeleted: () =>
+                                setLocal(() => selectedApps.remove(packageName)),
+                          ),
+                      ],
+                    ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: domainsCtrl,
+                    minLines: 3,
+                    maxLines: 8,
+                    decoration: const InputDecoration(
+                      labelText: '网址/域名（每行一个，可批量粘贴）',
+                      hintText: 'example.com\nhttps://www.example.org/path',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          '目标：${selectedTargets.isEmpty ? '未选择' : selectedTargets.join('、')}',
+                          style: Theme.of(context).textTheme.bodyMedium,
+                        ),
+                      ),
+                      TextButton.icon(
+                        onPressed: pickTargets,
+                        icon: const Icon(Icons.alt_route, size: 18),
+                        label: const Text('选择节点/代理组'),
+                      ),
+                    ],
+                  ),
+                  if (selectedTargets.isNotEmpty)
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      children: [
+                        for (final target in selectedTargets)
+                          InputChip(
+                            label: Text(target, style: const TextStyle(fontSize: 11)),
+                            onDeleted: () =>
+                                setLocal(() => selectedTargets.remove(target)),
+                          ),
+                      ],
+                    ),
+                  if (selectedTargets.length > 1)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Text(
+                        '多个目标会按顺序生成多条规则；同一应用/网址只有第一条规则会生效，通常选择一个目标即可。',
+                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                              color: Theme.of(context).colorScheme.onSurfaceVariant,
+                            ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext, false),
+                child: const Text('取消'),
+              ),
+              FilledButton(
+                onPressed: () {
+                  if (nameCtrl.text.trim().isEmpty) return;
+                  if (selectedApps.isEmpty && domainsCtrl.text.trim().isEmpty) {
+                    return;
+                  }
+                  if (selectedTargets.isEmpty) return;
+                  Navigator.pop(dialogContext, true);
+                },
+                child: Text(existing == null ? '保存模板' : '保存修改'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+
+    if (saved == true) {
+      final domains = domainsCtrl.text
+          .split('\n')
+          .map((line) => line.trim())
+          .where((line) => line.isNotEmpty)
+          .toList();
+      final template = RoutingTemplate(
+        id: existing?.id ?? DateTime.now().microsecondsSinceEpoch.toString(),
+        name: nameCtrl.text.trim(),
+        apps: selectedApps.toList(),
+        domains: domains,
+        targets: selectedTargets,
+      );
+      final controller = ref.read(routingTemplatesProvider.notifier);
+      if (existing == null) {
+        await controller.add(template);
+      } else {
+        await controller.update(template);
+      }
+    }
+    nameCtrl.dispose();
+    domainsCtrl.dispose();
+  }
+
+  Future<List<String>?> _showTargetMultiPicker(
+    BuildContext context,
+    List<String> targets,
+    List<String> initial,
+  ) {
+    final selected = <String>{...initial};
+    return showDialog<List<String>>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setLocal) => AlertDialog(
+          title: const Text('选择节点/代理组'),
+          content: SizedBox(
+            width: double.maxFinite,
+            child: ListView.builder(
+              shrinkWrap: true,
+              itemCount: targets.length,
+              itemBuilder: (context, index) {
+                final target = targets[index];
+                return CheckboxListTile(
+                  dense: true,
+                  value: selected.contains(target),
+                  onChanged: (value) => setLocal(() {
+                    if (value ?? false) {
+                      selected.add(target);
+                    } else {
+                      selected.remove(target);
+                    }
+                  }),
+                  title: Text(target),
+                );
+              },
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: selected.isEmpty
+                  ? null
+                  : () => Navigator.pop(dialogContext, selected.toList()),
+              child: const Text('确定'),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -929,7 +1265,7 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
                             child: Text(
                               result.rule,
                               style: theme.textTheme.labelSmall?.copyWith(
-                                fontFamily: 'monospace',
+                                
                               ),
                             ),
                           ),
@@ -1082,7 +1418,7 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
               ),
               child: Text(
                 preview,
-                style: theme.textTheme.bodySmall?.copyWith(fontFamily: 'monospace'),
+                style: theme.textTheme.bodySmall,
               ),
             ),
             const SizedBox(height: 10),
@@ -1167,7 +1503,7 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
           controller: _groupsCtrl,
           minLines: 12,
           maxLines: 24,
-          style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+          style: const TextStyle(fontSize: 12),
           decoration: const InputDecoration(
             labelText: 'proxy-groups',
             alignLabelWithHint: true,
@@ -1240,7 +1576,7 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
           controller: controller,
           minLines: 12,
           maxLines: 24,
-          style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+          style: const TextStyle(fontSize: 12),
           decoration: InputDecoration(
             alignLabelWithHint: true,
             border: const OutlineInputBorder(),
@@ -1276,7 +1612,7 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
           padding: const EdgeInsets.all(16),
           child: SelectableText(
             snapshot.data ?? '',
-            style: const TextStyle(fontFamily: 'monospace', fontSize: 11),
+            style: const TextStyle(fontSize: 11),
           ),
         );
       },
@@ -1360,7 +1696,7 @@ class _RuleBatchField extends StatelessWidget {
               controller: controller,
               minLines: 5,
               maxLines: 14,
-              style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+              style: const TextStyle(fontSize: 12),
               decoration: InputDecoration(
                 hintText: hint,
                 alignLabelWithHint: true,

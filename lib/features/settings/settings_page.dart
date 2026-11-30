@@ -2,13 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../providers.dart';
-import '../../services/app_performance_settings.dart';
 import '../../services/app_routing_settings.dart';
-import '../../services/auto_select.dart';
-import '../../services/health_check_settings.dart';
 import '../../ui/app_layout.dart';
 import '../update/update_page.dart';
 import 'about_page.dart';
+import 'advanced_features_page.dart';
 import 'app_routing_page.dart';
 import 'theme_settings_page.dart';
 
@@ -20,7 +18,6 @@ class SettingsPage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final status = ref.watch(coreControllerProvider.select((s) => s.status));
-    final concurrency = ref.watch(concurrentHealthCheckProvider);
     final routing = ref.watch(appRoutingSettingsProvider);
 
     return ListView(
@@ -45,84 +42,17 @@ class SettingsPage extends ConsumerWidget {
         ),
         const SizedBox(height: 10),
         _SettingsEntryCard(
+          icon: Icons.tune,
+          title: '高级功能',
+          subtitle: '并发测速、自动切换节点、定时刷新订阅与后台内存策略',
+          onTap: () => _push(context, const AdvancedFeaturesPage()),
+        ),
+        const SizedBox(height: 10),
+        _SettingsEntryCard(
           icon: Icons.system_update_alt_outlined,
           title: '应用更新',
           subtitle: '检查并下载新版本',
           onTap: () => _push(context, const UpdatePage()),
-        ),
-        const SizedBox(height: 10),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Icon(Icons.speed_outlined, color: theme.colorScheme.primary),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text('并发测速', style: theme.textTheme.titleSmall),
-                          const SizedBox(height: 2),
-                          Text(
-                            concurrency == 0
-                                ? '不设上限：一次性检测全部节点'
-                                : '最多同时检测 $concurrency 个节点（0 为不设上限）',
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: theme.colorScheme.onSurfaceVariant,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-                Slider(
-                  value: concurrency.clamp(0, 64).toDouble(),
-                  min: 0,
-                  max: 64,
-                  divisions: 64,
-                  label: concurrency == 0 ? '不设上限' : '$concurrency',
-                  onChanged: (value) => ref
-                      .read(concurrentHealthCheckProvider.notifier)
-                      .setConcurrency(value.round()),
-                ),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text('0（不设上限）', style: theme.textTheme.labelSmall),
-                    Text('64', style: theme.textTheme.labelSmall),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 10),
-        Card(
-          child: SwitchListTile(
-            value: ref.watch(autoSelectLowestDelayProvider),
-            onChanged: (value) =>
-                ref.read(autoSelectLowestDelayProvider.notifier).setEnabled(value),
-            secondary: Icon(Icons.bolt_outlined, color: theme.colorScheme.primary),
-            title: const Text('连接后自动选择最低延迟节点'),
-            subtitle: const Text('连接成功后自动测速，并为每个手动选择分组切换到延迟最低的可用节点'),
-          ),
-        ),
-        const SizedBox(height: 10),
-        Card(
-          child: SwitchListTile(
-            value: ref.watch(releaseMemoryInBackgroundProvider),
-            onChanged: (value) => ref
-                .read(releaseMemoryInBackgroundProvider.notifier)
-                .setReleaseMemoryInBackground(value),
-            secondary: Icon(Icons.memory_outlined, color: theme.colorScheme.primary),
-            title: const Text('后台释放界面内存'),
-            subtitle: const Text('应用不在前台时释放界面与图片资源，只保留代理服务；返回后自动恢复'),
-          ),
         ),
         const SizedBox(height: 10),
         _SettingsEntryCard(
@@ -131,7 +61,6 @@ class SettingsPage extends ConsumerWidget {
           subtitle: '版本 ${status.coreVersion.isEmpty ? '' : '· 内核 ${status.coreVersion}'}',
           onTap: () => _push(context, const AboutPage()),
         ),
-
       ],
     );
   }
@@ -139,7 +68,6 @@ class SettingsPage extends ConsumerWidget {
   static void _push(BuildContext context, Widget page) {
     Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
   }
-
 }
 
 class _SettingsEntryCard extends StatelessWidget {
@@ -192,4 +120,3 @@ class _SettingsEntryCard extends StatelessWidget {
     );
   }
 }
-
