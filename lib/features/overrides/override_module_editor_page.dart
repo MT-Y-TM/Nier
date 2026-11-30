@@ -10,6 +10,7 @@ import '../../services/clash_rule_format.dart';
 import '../../services/config_composer.dart';
 import '../../services/override_store.dart';
 import '../../services/profile_store.dart';
+import '../../services/rule_search_replace.dart';
 import '../../services/rule_validator.dart';
 import '../../services/runtime_actions.dart';
 import '../../ui/app_layout.dart';
@@ -56,6 +57,9 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
   final _ruleSearchCtrl = TextEditingController();
   static const _allRuleSections = ['前置规则', '追加规则', '删除规则'];
   final Set<String> _searchSections = {'前置规则', '追加规则', '删除规则'};
+  final _ruleReplaceCtrl = TextEditingController();
+  bool _ruleCaseSensitive = false;
+  Map<String, String>? _lastReplaceSnapshot;
   String _quickType = 'DOMAIN-SUFFIX';
   String? _quickTarget;
   bool _quickNoResolve = false;
@@ -84,6 +88,7 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
     _tunMtuCtrl.dispose();
     _quickAddressCtrl.dispose();
     _ruleSearchCtrl.dispose();
+    _ruleReplaceCtrl.dispose();
     super.dispose();
   }
 
@@ -670,6 +675,93 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
     );
   }
 
+  Future<void> _applyRuleReplace() async {
+    final query = _ruleSearchCtrl.text.trim();
+    if (query.isEmpty) return;
+    final controllers = {
+      '前置规则': _rulesPrependCtrl,
+      '追加规则': _rulesAppendCtrl,
+      '删除规则': _rulesRemoveCtrl,
+    };
+    var totalLines = 0;
+    var totalOccurrences = 0;
+    final results = <String, RuleReplaceResult>{};
+    for (final entry in controllers.entries) {
+      if (!_searchSections.contains(entry.key)) continue;
+      final result = replaceRuleLines(
+        entry.value.text.split('\n'),
+        query,
+        _ruleReplaceCtrl.text,
+        caseSensitive: _ruleCaseSensitive,
+      );
+      results[entry.key] = result;
+      totalLines += result.lineCount;
+      totalOccurrences += result.occurrenceCount;
+    }
+    if (totalLines == 0) {
+      _snack('没有可替换的规则');
+      return;
+    }
+
+    if (totalLines > 1 || totalOccurrences > 1) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('批量替换规则'),
+          content: Text(
+            '将修改 $totalLines 行，共替换 $totalOccurrences 处。\n'
+            '替换后可立即撤销。',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('替换'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true) return;
+    }
+
+    final snapshot = {
+      for (final entry in controllers.entries) entry.key: entry.value.text,
+    };
+    setState(() {
+      for (final entry in results.entries) {
+        if (!entry.value.changed) continue;
+        controllers[entry.key]!.text = entry.value.lines.join('\n');
+      }
+    });
+    _lastReplaceSnapshot = snapshot;
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('已替换 $totalOccurrences 处（$totalLines 行）'),
+        action: SnackBarAction(label: '撤销', onPressed: _undoRuleReplace),
+      ),
+    );
+  }
+
+  void _undoRuleReplace() {
+    final snapshot = _lastReplaceSnapshot;
+    if (snapshot == null) return;
+    final controllers = {
+      '前置规则': _rulesPrependCtrl,
+      '追加规则': _rulesAppendCtrl,
+      '删除规则': _rulesRemoveCtrl,
+    };
+    setState(() {
+      for (final entry in snapshot.entries) {
+        controllers[entry.key]?.text = entry.value;
+      }
+    });
+    _lastReplaceSnapshot = null;
+  }
+
   Widget _buildRuleSearchCard() {
     final theme = Theme.of(context);
     final controllers = {
@@ -678,9 +770,16 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
       '删除规则': _rulesRemoveCtrl,
     };
     return ListenableBuilder(
-      listenable: Listenable.merge([...controllers.values, _ruleSearchCtrl]),
+      listenable: Listenable.merge([
+        ...controllers.values,
+        _ruleSearchCtrl,
+        _ruleReplaceCtrl,
+      ]),
       builder: (context, _) {
-        final query = _ruleSearchCtrl.text.trim().toLowerCase();
+        final queryText = _ruleSearchCtrl.text.trim();
+        final query = _ruleCaseSensitive
+            ? queryText
+            : queryText.toLowerCase();
         final results = <({String section, int line, String rule})>[];
         if (query.isNotEmpty) {
           for (final entry in controllers.entries) {
@@ -689,11 +788,22 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
             for (var index = 0; index < lines.length; index++) {
               final rule = lines[index].trim();
               if (rule.isEmpty || rule.startsWith('#')) continue;
-              if (!rule.toLowerCase().contains(query)) continue;
+              final haystack = _ruleCaseSensitive ? rule : rule.toLowerCase();
+              if (!haystack.contains(query)) continue;
               results.add((section: entry.key, line: index + 1, rule: rule));
             }
           }
         }
+
+        final replaceMatches = countRuleMatches(
+          [
+            for (final entry in controllers.entries)
+              if (_searchSections.contains(entry.key))
+                ...entry.value.text.split('\n'),
+          ],
+          queryText,
+          caseSensitive: _ruleCaseSensitive,
+        );
 
         return Card(
           child: Padding(
@@ -729,6 +839,40 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
                   ),
                 ),
                 const SizedBox(height: 8),
+                GlassTextField(
+                  controller: _ruleReplaceCtrl,
+                  decoration: const InputDecoration(
+                    isDense: true,
+                    hintText: '替换为（留空表示删除匹配内容）',
+                    prefixIcon: Icon(Icons.find_replace, size: 20),
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Row(
+                  children: [
+                    FilterChip(
+                      label: const Text('区分大小写'),
+                      selected: _ruleCaseSensitive,
+                      onSelected: (value) =>
+                          setState(() => _ruleCaseSensitive = value),
+                    ),
+                    const Spacer(),
+                    TextButton.icon(
+                      key: const Key('rule-replace-all'),
+                      onPressed: queryText.isEmpty || replaceMatches == 0
+                          ? null
+                          : _applyRuleReplace,
+                      icon: const Icon(Icons.done_all, size: 18),
+                      label: Text(
+                        replaceMatches == 0
+                            ? '全部替换'
+                            : '全部替换（$replaceMatches 处）',
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
                 Wrap(
                   spacing: 8,
                   children: [
