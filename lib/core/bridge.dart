@@ -37,13 +37,22 @@ class NierBridge {
     required String configPath,
     String stack = 'mixed',
     bool ipv6 = false,
+    String routingMode = 'off',
+    List<String> routingPackages = const [],
   }) async {
     final raw = await _method.invokeMethod<Map<dynamic, dynamic>>('startVpn', {
       'configPath': configPath,
       'stack': stack,
       'ipv6': ipv6,
+      'routingMode': routingMode,
+      'routingPackages': routingPackages,
     });
     return Map<String, dynamic>.from(raw ?? const {});
+  }
+
+  /// 列出已安装应用（用于应用分流）。
+  Future<String> listInstalledApps() async {
+    return await _method.invokeMethod<String>('listInstalledApps') ?? '';
   }
 
   Future<void> stopVpn() async {

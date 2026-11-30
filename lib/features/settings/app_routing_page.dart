@@ -1,0 +1,286 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../core/models.dart';
+import '../../providers.dart';
+import '../../services/app_routing_settings.dart';
+import '../../services/profile_store.dart';
+import '../../ui/app_layout.dart';
+
+/// 应用分流：选择让哪些应用走 VPN，或让哪些应用绕过 VPN。
+class AppRoutingPage extends ConsumerStatefulWidget {
+  const AppRoutingPage({super.key});
+
+  @override
+  ConsumerState<AppRoutingPage> createState() => _AppRoutingPageState();
+}
+
+class _AppRoutingPageState extends ConsumerState<AppRoutingPage> {
+  final _searchCtrl = TextEditingController();
+  List<InstalledApp> _apps = const [];
+  late AppRoutingMode _mode;
+  late Set<String> _selected;
+  bool _showSystem = false;
+  bool _loading = true;
+  bool _saving = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    final settings = ref.read(appRoutingSettingsProvider);
+    _mode = settings.mode;
+    _selected = {...settings.packages};
+    _loadApps();
+  }
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadApps() async {
+    try {
+      final raw = await ref.read(bridgeProvider).listInstalledApps();
+      final apps = InstalledApp.parseList(raw);
+      if (!mounted) return;
+      setState(() {
+        _apps = apps;
+        _loading = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = '读取应用列表失败：$error';
+      });
+    }
+  }
+
+  List<InstalledApp> get _filtered {
+    final query = _searchCtrl.text.trim().toLowerCase();
+    return _apps.where((app) {
+      if (!_showSystem && app.isSystem) return false;
+      if (query.isEmpty) return true;
+      return app.label.toLowerCase().contains(query) ||
+          app.packageName.toLowerCase().contains(query);
+    }).toList(growable: false);
+  }
+
+  Future<void> _save() async {
+    if (_saving) return;
+    if (_mode != AppRoutingMode.off && _selected.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('请至少选择一个应用，或把分流模式改为关闭')),
+      );
+      return;
+    }
+    setState(() => _saving = true);
+    final settings = AppRoutingSettings(
+      mode: _mode,
+      packages: _selected,
+    );
+    await ref.read(appRoutingSettingsProvider.notifier).save(settings);
+
+    final wasRunning =
+        ref.read(coreControllerProvider).status.state == CoreState.running;
+    if (wasRunning) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('分流设置已保存，正在重连以生效…')),
+        );
+      }
+      final profile = await _currentProfile();
+      if (profile != null) {
+        final core = ref.read(coreControllerProvider.notifier);
+        await core.disconnect();
+        await core.connect(profile);
+      }
+    }
+    if (!mounted) return;
+    setState(() => _saving = false);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(wasRunning ? '已应用并重连' : '分流设置已保存')),
+    );
+  }
+
+  Future<Profile?> _currentProfile() async {
+    try {
+      final profiles = await ref.read(profilesProvider.future);
+      if (profiles.isEmpty) return null;
+      final currentId = ref.read(currentProfileIdProvider);
+      return profiles.firstWhere(
+        (profile) => profile.id == currentId,
+        orElse: () => profiles.first,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final apps = _filtered;
+    final allSelected = apps.isNotEmpty &&
+        apps.every((app) => _selected.contains(app.packageName));
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('应用分流'),
+        actions: [
+          TextButton(
+            onPressed: _saving ? null : _save,
+            child: _saving
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Text('保存并应用'),
+          ),
+          const SizedBox(width: 4),
+        ],
+      ),
+      body: ListView(
+        padding: AppLayout.pagePadding(context, bottom: 32),
+        children: [
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('分流模式', style: theme.textTheme.titleSmall),
+                  const SizedBox(height: 8),
+                  SegmentedButton<AppRoutingMode>(
+                    segments: const [
+                      ButtonSegment(value: AppRoutingMode.off, label: Text('关闭')),
+                      ButtonSegment(value: AppRoutingMode.allow, label: Text('仅代理所选')),
+                      ButtonSegment(value: AppRoutingMode.block, label: Text('所选直连')),
+                    ],
+                    selected: {_mode},
+                    onSelectionChanged: (value) =>
+                        setState(() => _mode = value.first),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    _mode == AppRoutingMode.allow
+                        ? '只有选中的应用走 VPN，其它应用直接联网。'
+                        : _mode == AppRoutingMode.block
+                            ? '选中的应用绕过 VPN，其它应用正常走代理。'
+                            : '所有应用统一走 VPN。',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: _searchCtrl,
+            onChanged: (_) => setState(() {}),
+            decoration: const InputDecoration(
+              isDense: true,
+              hintText: '搜索应用名称或包名',
+              prefixIcon: Icon(Icons.search, size: 20),
+              border: OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              FilterChip(
+                label: const Text('显示系统应用'),
+                selected: _showSystem,
+                onSelected: (value) => setState(() => _showSystem = value),
+              ),
+              const Spacer(),
+              Text(
+                '已选 ${_selected.length} 个',
+                style: theme.textTheme.labelMedium,
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              TextButton(
+                onPressed: apps.isEmpty
+                    ? null
+                    : () => setState(() {
+                          if (allSelected) {
+                            for (final app in apps) {
+                              _selected.remove(app.packageName);
+                            }
+                          } else {
+                            _selected.addAll(
+                              apps.map((app) => app.packageName),
+                            );
+                          }
+                        }),
+                child: Text(allSelected ? '取消全选' : '全选当前列表'),
+              ),
+              const Spacer(),
+              if (_selected.isNotEmpty)
+                TextButton(
+                  onPressed: () => setState(_selected.clear),
+                  child: const Text('清空选择'),
+                ),
+            ],
+          ),
+          if (_loading)
+            const Padding(
+              padding: EdgeInsets.all(32),
+              child: Center(child: CircularProgressIndicator()),
+            )
+          else if (_error != null)
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: Text(_error!, style: TextStyle(color: theme.colorScheme.error)),
+            )
+          else
+            Card(
+              child: Column(
+                children: [
+                  for (final app in apps)
+                    CheckboxListTile(
+                      dense: true,
+                      value: _selected.contains(app.packageName),
+                      onChanged: (value) => setState(() {
+                        if (value ?? false) {
+                          _selected.add(app.packageName);
+                        } else {
+                          _selected.remove(app.packageName);
+                        }
+                      }),
+                      title: Text(app.label, maxLines: 1, overflow: TextOverflow.ellipsis),
+                      subtitle: Text(
+                        app.packageName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      secondary: CircleAvatar(
+                        radius: 16,
+                        child: Text(
+                          app.label.isEmpty ? '?' : app.label.characters.first,
+                          style: theme.textTheme.labelMedium,
+                        ),
+                      ),
+                    ),
+                  if (apps.isEmpty)
+                    const Padding(
+                      padding: EdgeInsets.all(24),
+                      child: Text('没有匹配的应用'),
+                    ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}

@@ -31,6 +31,8 @@ class NierVpnService : VpnService() {
         const val EXTRA_CONFIG_PATH = "config_path"
         const val EXTRA_STACK = "stack"
         const val EXTRA_IPV6 = "ipv6"
+        const val EXTRA_ROUTING_MODE = "routing_mode"
+        const val EXTRA_ROUTING_PACKAGES = "routing_packages"
 
         private const val CHANNEL_ID = "nier_vpn_status"
         private const val NOTIFICATION_ID = 0x4E49
@@ -51,6 +53,8 @@ class NierVpnService : VpnService() {
 
     @Volatile
     private var tunInterface: ParcelFileDescriptor? = null
+    private var appRoutingMode: String = "off"
+    private var appRoutingPackages: List<String> = emptyList()
 
     override fun onCreate() {
         super.onCreate()
@@ -67,6 +71,9 @@ class NierVpnService : VpnService() {
 
         val configPath = intent?.getStringExtra(EXTRA_CONFIG_PATH)
         val ipv6 = intent?.getBooleanExtra(EXTRA_IPV6, false) ?: false
+        appRoutingMode = intent?.getStringExtra(EXTRA_ROUTING_MODE) ?: "off"
+        appRoutingPackages = intent?.getStringArrayListExtra(EXTRA_ROUTING_PACKAGES)
+            ?: emptyList()
 
         if (configPath.isNullOrEmpty()) {
             Log.e(TAG, "start without config path")
@@ -143,6 +150,7 @@ class NierVpnService : VpnService() {
             builder.setMetered(false)
         }
         builder.allowBypass()
+        applyAppRouting(builder)
 
         val pfd = try {
             builder.establish()
@@ -160,6 +168,28 @@ class NierVpnService : VpnService() {
         else "$TUN_IPV4_GATEWAY/$TUN_IPV4_PREFIX"
         val dns = if (ipv6) "$TUN_PORTAL,$TUN_PORTAL6" else TUN_PORTAL
         return TunParams(fd = fd, stack = stack, gateway = gateway, dns = dns)
+    }
+
+    private fun applyAppRouting(builder: Builder) {
+        val packages = appRoutingPackages.filter { it.isNotBlank() && it != packageName }
+        when (appRoutingMode) {
+            "allow" -> {
+                // 允许列表为空时等价于不启用，避免建立一条什么都不走的 VPN。
+                if (packages.isEmpty()) return
+                packages.forEach { pkg ->
+                    runCatching { builder.addAllowedApplication(pkg) }
+                        .onFailure { Log.w(TAG, "allow app failed: $pkg", it) }
+                }
+            }
+            "block" -> {
+                // 自身始终绕过 VPN，避免应用内更新/自身流量进入内核。
+                runCatching { builder.addDisallowedApplication(packageName) }
+                packages.forEach { pkg ->
+                    runCatching { builder.addDisallowedApplication(pkg) }
+                        .onFailure { Log.w(TAG, "block app failed: $pkg", it) }
+                }
+            }
+        }
     }
 
     private fun shutDown(reason: String?) {

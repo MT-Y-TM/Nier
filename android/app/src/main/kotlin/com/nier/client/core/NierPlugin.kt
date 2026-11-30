@@ -3,6 +3,7 @@ package com.nier.client.core
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.net.VpnService
 import android.os.Build
@@ -16,6 +17,7 @@ import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import org.json.JSONArray
 import org.json.JSONObject
 
 /**
@@ -102,6 +104,30 @@ class NierPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChannel.
                 }
             }
 
+            "listInstalledApps" -> {
+                try {
+                    val pm = ctx.packageManager
+                    val apps = pm.getInstalledApplications(PackageManager.GET_META_DATA)
+                        .asSequence()
+                        .filter { it.packageName != ctx.packageName }
+                        .map { info ->
+                            JSONObject().apply {
+                                put("package", info.packageName)
+                                put("label", pm.getApplicationLabel(info).toString())
+                                put(
+                                    "system",
+                                    (info.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0,
+                                )
+                            }
+                        }
+                        .sortedBy { it.optString("label") }
+                        .toList()
+                    result.success(JSONArray(apps).toString())
+                } catch (t: Throwable) {
+                    result.error("list_apps_failed", t.message ?: t.toString(), null)
+                }
+            }
+
             "startVpn" -> {
                 val configPath = call.argument<String>("configPath")
                 if (configPath.isNullOrEmpty()) {
@@ -110,6 +136,8 @@ class NierPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChannel.
                 }
                 val stack = call.argument<String>("stack") ?: "mixed"
                 val ipv6 = call.argument<Boolean>("ipv6") ?: false
+                val routingMode = call.argument<String>("routingMode") ?: "off"
+                val routingPackages = call.argument<List<String>>("routingPackages") ?: emptyList()
                 val prepared = VpnService.prepare(ctx) == null
                 if (!prepared) {
                     result.success(mapOf("ok" to false, "needPermission" to true, "error" to "需要授权 VPN"))
@@ -125,6 +153,11 @@ class NierPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChannel.
                     putExtra(NierVpnService.EXTRA_CONFIG_PATH, configPath)
                     putExtra(NierVpnService.EXTRA_STACK, stack)
                     putExtra(NierVpnService.EXTRA_IPV6, ipv6)
+                    putExtra(NierVpnService.EXTRA_ROUTING_MODE, routingMode)
+                    putStringArrayListExtra(
+                        NierVpnService.EXTRA_ROUTING_PACKAGES,
+                        ArrayList(routingPackages),
+                    )
                 }
                 try {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

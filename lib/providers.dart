@@ -9,6 +9,7 @@ import '../core/effective_node.dart';
 import '../core/models.dart';
 import 'features/proxies/proxies_providers.dart';
 import '../services/auto_select.dart';
+import '../services/app_routing_settings.dart';
 import '../services/health_check_settings.dart';
 import '../services/profile_store.dart';
 import '../services/proxy_selection_store.dart';
@@ -179,7 +180,12 @@ class CoreController extends StateNotifier<CoreRuntimeState> {
         return false;
       }
 
-      final result = await _bridge.startVpn(configPath: runtimePath);
+      final routing = await appRoutingSettingsFromPrefs();
+      final result = await _bridge.startVpn(
+        configPath: runtimePath,
+        routingMode: routing.mode.wire,
+        routingPackages: routing.packages.toList(),
+      );
       if (result['ok'] != true) {
         state = state.copyWith(
           busy: false,

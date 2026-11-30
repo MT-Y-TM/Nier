@@ -3,11 +3,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../providers.dart';
 import '../../services/app_performance_settings.dart';
+import '../../services/app_routing_settings.dart';
 import '../../services/auto_select.dart';
 import '../../services/health_check_settings.dart';
 import '../../ui/app_layout.dart';
 import '../update/update_page.dart';
 import 'about_page.dart';
+import 'app_routing_page.dart';
 import 'theme_settings_page.dart';
 
 /// 设置页：只保留入口，具体配置进入二级页面。
@@ -19,6 +21,7 @@ class SettingsPage extends ConsumerWidget {
     final theme = Theme.of(context);
     final status = ref.watch(coreControllerProvider.select((s) => s.status));
     final concurrency = ref.watch(concurrentHealthCheckProvider);
+    final routing = ref.watch(appRoutingSettingsProvider);
 
     return ListView(
       padding: AppLayout.pagePadding(context),
@@ -30,6 +33,15 @@ class SettingsPage extends ConsumerWidget {
           title: '主题与外观',
           subtitle: '颜色、明暗模式、背景、字体、圆角与液态玻璃效果',
           onTap: () => _push(context, const ThemeSettingsPage()),
+        ),
+        const SizedBox(height: 10),
+        _SettingsEntryCard(
+          icon: Icons.apps,
+          title: '应用分流',
+          subtitle: routing.mode == AppRoutingMode.off
+              ? '所有应用统一走 VPN'
+              : '${routing.mode.label} · 已选 ${routing.packages.length} 个应用',
+          onTap: () => _push(context, const AppRoutingPage()),
         ),
         const SizedBox(height: 10),
         _SettingsEntryCard(
