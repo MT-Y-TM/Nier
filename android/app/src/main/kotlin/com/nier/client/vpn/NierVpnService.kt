@@ -180,10 +180,11 @@ class NierVpnService : VpnService() {
                     runCatching { builder.addAllowedApplication(pkg) }
                         .onFailure { Log.w(TAG, "allow app failed: $pkg", it) }
                 }
+                // 自身也走 VPN，保证应用内更新检查/下载在受限网络下仍可用。
+                runCatching { builder.addAllowedApplication(packageName) }
             }
             "block" -> {
-                // 自身始终绕过 VPN，避免应用内更新/自身流量进入内核。
-                runCatching { builder.addDisallowedApplication(packageName) }
+                // 所选应用绕过 VPN，其余应用（含 Nier 自身）正常走代理。
                 packages.forEach { pkg ->
                     runCatching { builder.addDisallowedApplication(pkg) }
                         .onFailure { Log.w(TAG, "block app failed: $pkg", it) }
