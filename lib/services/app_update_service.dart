@@ -10,6 +10,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../models/update_release.dart';
+import 'atom_release_parser.dart';
 
 /// 下载进度快照。
 class UpdateDownloadProgress {
@@ -160,8 +161,6 @@ class GithubAppUpdateService implements AppUpdateService {
        _cacheDirectory = cacheDirectory;
 
   static const String _userAgent = 'Nier-Android-Client';
-  static const String _apiHost = 'api.github.com';
-  static const String _apiVersion = '2022-11-28';
 
   /// GitHub 仓库 owner，默认留空，由调用方（main/providers）注入。
   final String owner;
@@ -178,6 +177,9 @@ class GithubAppUpdateService implements AppUpdateService {
   final http.Client _client;
   final Future<Directory> Function()? _cacheDirectory;
 
+  String? _atomEtag;
+  UpdateRelease? _cachedRelease;
+
   @override
   bool get isConfigured => owner.trim().isNotEmpty && repo.trim().isNotEmpty;
 
@@ -188,53 +190,87 @@ class GithubAppUpdateService implements AppUpdateService {
     if (!isConfigured) {
       throw const AppUpdateException(AppUpdateErrorType.notConfigured);
     }
-    final uri = Uri.https(
-      _apiHost,
-      '/repos/${owner.trim()}/${repo.trim()}/releases/latest',
+
+    // 1. 优先读取 Releases Atom Feed（不经过 api.github.com，不受 60 次/小时限制）。
+    AppUpdateException? atomError;
+    try {
+      final release = await _checkAtom();
+      if (release != null) {
+        debugPrint(
+          '[AppUpdate] Atom 最新版本 ${release.version}，当前 $currentVersion',
+        );
+        return isNewerVersion(release.version, currentVersion)
+            ? release
+            : null;
+      }
+    } on AppUpdateException catch (error) {
+      atomError = error;
+      debugPrint('[AppUpdate] Atom 检查失败: ${error.message}');
+    }
+
+    // 2. 兜底：解析 releases/latest 的 302 跳转得到 tag。
+    try {
+      final release = await _checkLatestRedirect();
+      if (release != null) {
+        debugPrint(
+          '[AppUpdate] HTML 兜底最新版本 ${release.version}，当前 $currentVersion',
+        );
+        return isNewerVersion(release.version, currentVersion)
+            ? release
+            : null;
+      }
+    } on AppUpdateException catch (error) {
+      debugPrint('[AppUpdate] HTML 兜底失败: ${error.message}');
+    }
+
+    // 3. 网络失败时回退到上一次成功解析到的缓存版本。
+    final cached = _cachedRelease;
+    if (cached != null && isNewerVersion(cached.version, currentVersion)) {
+      return cached;
+    }
+    if (atomError != null) throw atomError;
+    return null;
+  }
+
+  Future<UpdateRelease?> _checkAtom() async {
+    final uri = Uri.parse(
+      'https://github.com/${owner.trim()}/${repo.trim()}/releases.atom',
     );
+    final request = http.Request('GET', uri);
+    request.headers.addAll({
+      'Accept': 'application/atom+xml, application/xml;q=0.9, */*;q=0.8',
+      'User-Agent': _userAgent,
+      'If-None-Match': ?_atomEtag,
+    });
+
     late final http.Response response;
     try {
-      response = await _client
-          .get(
-            uri,
-            headers: const {
-              'Accept': 'application/vnd.github+json',
-              'X-GitHub-Api-Version': _apiVersion,
-              'User-Agent': _userAgent,
-            },
-          )
-          .timeout(checkTimeout);
+      final streamed = await _client.send(request).timeout(checkTimeout);
+      response = await http.Response.fromStream(streamed);
     } on TimeoutException {
-      debugPrint('[AppUpdate] 检查更新超时: $uri');
       throw const AppUpdateException(
         AppUpdateErrorType.networkUnavailable,
         details: '请求超时',
       );
     } on SocketException catch (error) {
-      debugPrint('[AppUpdate] 检查更新网络错误: ${error.message}');
       throw AppUpdateException(
         AppUpdateErrorType.networkUnavailable,
         details: error.message,
       );
     } on http.ClientException catch (error) {
-      debugPrint('[AppUpdate] 检查更新请求失败: ${error.message}');
       throw AppUpdateException(
         AppUpdateErrorType.networkUnavailable,
         details: error.message,
       );
     }
 
+    if (response.statusCode == 304) {
+      return _cachedRelease;
+    }
     if (response.statusCode == 404) {
       throw const AppUpdateException(
         AppUpdateErrorType.noPublishedRelease,
         statusCode: 404,
-      );
-    }
-    if (response.statusCode == 403 || response.statusCode == 429) {
-      throw AppUpdateException(
-        AppUpdateErrorType.serviceUnavailable,
-        statusCode: response.statusCode,
-        details: 'GitHub API 访问频率受限',
       );
     }
     if (response.statusCode != 200) {
@@ -245,31 +281,65 @@ class GithubAppUpdateService implements AppUpdateService {
       );
     }
 
-    final UpdateRelease release;
-    try {
-      final decoded = jsonDecode(response.body);
-      if (decoded is! Map<String, dynamic>) {
-        throw const FormatException('响应不是 JSON 对象');
-      }
-      release = UpdateRelease.fromJson(decoded);
-    } catch (error) {
-      debugPrint('[AppUpdate] 解析 Release 失败: $error');
-      throw const AppUpdateException(
-        AppUpdateErrorType.serviceUnavailable,
-        details: '返回数据格式异常',
-      );
-    }
-
-    debugPrint(
-      '[AppUpdate] 最新版本 ${release.version}，当前版本 $currentVersion，'
-      '资产 ${release.assets.length} 个，APK=${release.androidApkAsset?.name ?? '无'}',
+    _atomEtag = response.headers['etag'];
+    final release = AtomReleaseParser.parse(
+      utf8.decode(response.bodyBytes, allowMalformed: true),
+      owner: owner.trim(),
+      repo: repo.trim(),
     );
-    if (!isNewerVersion(release.version, currentVersion)) {
-      return null;
+    if (release != null) {
+      _cachedRelease = release;
     }
     return release;
   }
 
+  Future<UpdateRelease?> _checkLatestRedirect() async {
+    final uri = Uri.parse(
+      'https://github.com/${owner.trim()}/${repo.trim()}/releases/latest',
+    );
+    final request = http.Request('GET', uri)
+      ..followRedirects = false
+      ..headers.addAll({
+        'Accept': 'text/html,application/xhtml+xml',
+        'User-Agent': _userAgent,
+      });
+
+    late final http.Response response;
+    try {
+      final streamed = await _client.send(request).timeout(checkTimeout);
+      response = await http.Response.fromStream(streamed);
+    } on TimeoutException {
+      throw const AppUpdateException(
+        AppUpdateErrorType.networkUnavailable,
+        details: '请求超时',
+      );
+    } on SocketException catch (error) {
+      throw AppUpdateException(
+        AppUpdateErrorType.networkUnavailable,
+        details: error.message,
+      );
+    } on http.ClientException catch (error) {
+      throw AppUpdateException(
+        AppUpdateErrorType.networkUnavailable,
+        details: error.message,
+      );
+    }
+
+    final location = response.headers['location'] ?? '';
+    final tag = AtomReleaseParser.tagFromHtml(location) ??
+        AtomReleaseParser.tagFromHtml(
+          utf8.decode(response.bodyBytes, allowMalformed: true),
+        );
+    if (tag == null || tag.isEmpty) return null;
+
+    final release = AtomReleaseParser.synthesizeRelease(
+      owner: owner.trim(),
+      repo: repo.trim(),
+      tag: tag,
+    );
+    _cachedRelease = release;
+    return release;
+  }
   @override
   Future<UpdateInstallResult> downloadUpdate(
     UpdateRelease release, {
