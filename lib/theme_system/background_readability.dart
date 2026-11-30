@@ -8,19 +8,31 @@ import 'package:flutter/rendering.dart';
 
 import 'contrast_theme.dart';
 
-/// 背景可读性分析结果：主色、平均亮度和建议的前景色。
+/// 背景可读性分析结果：主色、平均亮度、建议前景色，以及浅/深色模式所需的自适应遮罩强度。
 class BackgroundReadability {
   const BackgroundReadability({
     required this.dominantColor,
     required this.meanLuminance,
     required this.foreground,
     required this.readableFraction,
+    this.lightVeilOpacity = 0,
+    this.darkVeilOpacity = 0,
   });
 
   final Color dominantColor;
   final double meanLuminance;
   final Color foreground;
   final double readableFraction;
+
+  /// 浅色模式下为保证深色文字（WCAG 4.5:1）可读，需额外叠加的白色遮罩透明度。
+  final double lightVeilOpacity;
+
+  /// 深色模式下为保证浅色文字（WCAG 4.5:1）可读，需额外叠加的黑色遮罩透明度。
+  final double darkVeilOpacity;
+
+  /// 根据当前亮暗模式返回所需的自适应遮罩透明度。
+  double veilOpacityFor(Brightness brightness) =>
+      brightness == Brightness.dark ? darkVeilOpacity : lightVeilOpacity;
 
   factory BackgroundReadability.forColor(Color color) =>
       analyzeBackgroundPixels(
@@ -45,7 +57,7 @@ double backgroundContrastRatio(Color a, Color b) {
 }
 
 /// 分析最终绘制出来的像素，而不是未经裁切的原始图片。
-/// 按覆盖率判断可读性，避免少量高光被当成整张浅色壁纸。
+/// 按覆盖率判断可读性，并计算浅色/深色模式下达到 WCAG 4.5:1 所需的最小遮罩透明度。
 BackgroundReadability analyzeBackgroundPixels(
   Uint8List rgba, {
   Color fallback = const Color(0xFFF4F7F8),
@@ -58,11 +70,21 @@ BackgroundReadability analyzeBackgroundPixels(
   final fallbackR = fallback.r * 255;
   final fallbackG = fallback.g * 255;
   final fallbackB = fallback.b * 255;
+  final pixelCount = rgba.length ~/ 4;
+  final rList = Uint8List(pixelCount);
+  final gList = Uint8List(pixelCount);
+  final bList = Uint8List(pixelCount);
+
   for (var i = 0; i + 3 < rgba.length; i += 4) {
     final alpha = rgba[i + 3] / 255;
-    final r = (rgba[i] * alpha + fallbackR * (1 - alpha)).round();
-    final g = (rgba[i + 1] * alpha + fallbackG * (1 - alpha)).round();
-    final b = (rgba[i + 2] * alpha + fallbackB * (1 - alpha)).round();
+    final r = (rgba[i] * alpha + fallbackR * (1 - alpha)).round().clamp(0, 255);
+    final g =
+        (rgba[i + 1] * alpha + fallbackG * (1 - alpha)).round().clamp(0, 255);
+    final b =
+        (rgba[i + 2] * alpha + fallbackB * (1 - alpha)).round().clamp(0, 255);
+    rList[count] = r;
+    gList[count] = g;
+    bList[count] = b;
     final luminance =
         0.2126 * _linearRgb[r] +
         0.7152 * _linearRgb[g] +
@@ -84,6 +106,22 @@ BackgroundReadability analyzeBackgroundPixels(
   final white = whiteReadable == blackReadable
       ? 1.05 / (mean + 0.05) >= (mean + 0.05) / 0.05
       : whiteReadable > blackReadable;
+
+  final lightVeil = _solveVeilOpacity(
+    rList: rList,
+    gList: gList,
+    bList: bList,
+    count: count,
+    lightMode: true,
+  );
+  final darkVeil = _solveVeilOpacity(
+    rList: rList,
+    gList: gList,
+    bList: bList,
+    count: count,
+    lightMode: false,
+  );
+
   return BackgroundReadability(
     dominantColor: Color.fromARGB(
       255,
@@ -94,7 +132,56 @@ BackgroundReadability analyzeBackgroundPixels(
     meanLuminance: mean,
     foreground: white ? const Color(0xFFFFFFFF) : const Color(0xFF000000),
     readableFraction: (white ? whiteReadable : blackReadable) / count,
+    lightVeilOpacity: lightVeil,
+    darkVeilOpacity: darkVeil,
   );
+}
+
+/// 二分求解最小遮罩透明度，使至少 96% 的像素在叠加遮罩后满足主题文字对比度要求：
+/// - 浅色模式（白色遮罩）：目标背景相对亮度 >= 0.38（与深色文字满足 >= 4.5:1）
+/// - 深色模式（黑色遮罩）：目标背景相对亮度 <= 0.13（与浅色文字满足 >= 4.5:1）
+double _solveVeilOpacity({
+  required Uint8List rList,
+  required Uint8List gList,
+  required Uint8List bList,
+  required int count,
+  required bool lightMode,
+}) {
+  const targetCoverage = 0.96;
+  const maxVeil = 0.86;
+  final requiredPixels = (count * targetCoverage).ceil();
+
+  bool passes(double alpha) {
+    final keep = 1.0 - alpha;
+    final add = lightMode ? 255.0 * alpha : 0.0;
+    var ok = 0;
+    for (var i = 0; i < count; i++) {
+      final r = (rList[i] * keep + add).round().clamp(0, 255);
+      final g = (gList[i] * keep + add).round().clamp(0, 255);
+      final b = (bList[i] * keep + add).round().clamp(0, 255);
+      final lum =
+          0.2126 * _linearRgb[r] +
+          0.7152 * _linearRgb[g] +
+          0.0722 * _linearRgb[b];
+      if (lightMode ? lum >= 0.38 : lum <= 0.13) {
+        ok++;
+      }
+    }
+    return ok >= requiredPixels;
+  }
+
+  if (passes(0)) return 0;
+  var low = 0.0;
+  var high = maxVeil;
+  for (var step = 0; step < 12; step++) {
+    final mid = (low + high) / 2;
+    if (passes(mid)) {
+      high = mid;
+    } else {
+      low = mid;
+    }
+  }
+  return high;
 }
 
 final _linearRgb = List<double>.generate(256, (byte) {
@@ -104,26 +191,40 @@ final _linearRgb = List<double>.generate(256, (byte) {
       : math.pow((channel + 0.055) / 1.055, 2.4).toDouble();
 }, growable: false);
 
-/// 把背景分析结果传递给透明内容，让文字自动选择黑/白前景色。
+/// 把背景分析结果传递给子树。
 class WallpaperReadability extends InheritedWidget {
   const WallpaperReadability({
     required this.value,
+    this.followWallpaper = false,
     required super.child,
     super.key,
   });
 
   final BackgroundReadability value;
 
+  /// 是否启用「跟随壁纸」强制对比度主题；为 false 时保留用户选择的浅色/深色主题。
+  final bool followWallpaper;
+
   static BackgroundReadability? maybeOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<WallpaperReadability>()?.value;
 
+  static bool isFollowingWallpaper(BuildContext context) =>
+      context
+          .dependOnInheritedWidgetOfExactType<WallpaperReadability>()
+          ?.followWallpaper ??
+      false;
+
   @override
   bool updateShouldNotify(WallpaperReadability oldWidget) =>
+      oldWidget.followWallpaper != followWallpaper ||
       oldWidget.value.foreground != value.foreground ||
-      oldWidget.value.dominantColor != value.dominantColor;
+      oldWidget.value.dominantColor != value.dominantColor ||
+      oldWidget.value.lightVeilOpacity != value.lightVeilOpacity ||
+      oldWidget.value.darkVeilOpacity != value.darkVeilOpacity;
 }
 
-/// 只给透明内容套用可读性主题；卡片、按钮、对话框保持原有配色。
+/// 当开启「跟随壁纸」时套用动态对比度主题；
+/// 默认（跟随系统 / 浅色 / 深色）保持原有亮暗主题不变，由背景自适应遮罩保障可读性。
 class WallpaperRegion extends StatelessWidget {
   const WallpaperRegion({required this.child, super.key});
   final Widget child;
@@ -131,7 +232,8 @@ class WallpaperRegion extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final readability = WallpaperReadability.maybeOf(context);
-    if (readability == null) return child;
+    final followWallpaper = WallpaperReadability.isFollowingWallpaper(context);
+    if (readability == null || !followWallpaper) return child;
     final base = Theme.of(context);
     return Theme(
       data: readableSurfaceTheme(base, readability),
@@ -161,9 +263,10 @@ class WallpaperText extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final readability = WallpaperReadability.maybeOf(context);
+    final followWallpaper = WallpaperReadability.isFollowingWallpaper(context);
     return Text(
       data,
-      style: readability == null
+      style: readability == null || !followWallpaper
           ? style
           : (style ?? const TextStyle()).copyWith(
               color: readability.foreground,
@@ -176,16 +279,19 @@ class WallpaperText extends StatelessWidget {
   }
 }
 
-/// 背景绘制宿主：绘制背景层，采样像素得到可读性结果，再渲染内容。
+/// 背景绘制宿主：绘制背景层，采样像素得到可读性结果；
+/// 在非「跟随壁纸」模式下自动叠加浅/深色自适应遮罩，既保留亮暗模式又保证文字清晰可读。
 class BackgroundReadabilityHost extends StatefulWidget {
   const BackgroundReadabilityHost({
     required this.background,
     required this.child,
+    this.followWallpaper = false,
     this.onBackgroundPainted,
     super.key,
   });
   final Widget background;
   final Widget child;
+  final bool followWallpaper;
   final ValueChanged<RenderRepaintBoundary>? onBackgroundPainted;
 
   @override
@@ -234,8 +340,14 @@ class _BackgroundReadabilityHostState extends State<BackgroundReadabilityHost> {
       final result = analyzeBackgroundPixels(
         bytes.buffer.asUint8List(bytes.offsetInBytes, bytes.lengthInBytes),
       );
-      if (_value?.foreground != result.foreground ||
-          _value?.dominantColor != result.dominantColor) {
+      final previous = _value;
+      final veilChanged =
+          previous == null ||
+          (previous.lightVeilOpacity - result.lightVeilOpacity).abs() > 0.015 ||
+          (previous.darkVeilOpacity - result.darkVeilOpacity).abs() > 0.015;
+      if (veilChanged ||
+          previous.foreground != result.foreground ||
+          previous.dominantColor != result.dominantColor) {
         setState(() => _value = result);
       } else {
         _value = result;
@@ -253,21 +365,38 @@ class _BackgroundReadabilityHostState extends State<BackgroundReadabilityHost> {
   }
 
   @override
-  Widget build(BuildContext context) => Stack(
-    fit: StackFit.expand,
-    alignment: Alignment.topLeft,
-    children: [
-      _ReadabilityBoundary(onPaint: _painted, child: widget.background),
-      WallpaperReadability(
-        value:
-            _value ??
-            BackgroundReadability.forColor(
-              Theme.of(context).colorScheme.surface,
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final readability =
+        _value ?? BackgroundReadability.forColor(theme.colorScheme.surface);
+    final veilOpacity = widget.followWallpaper
+        ? 0.0
+        : readability.veilOpacityFor(theme.brightness);
+    final veilColor = (isDark ? Colors.black : Colors.white).withValues(
+      alpha: veilOpacity,
+    );
+
+    return Stack(
+      fit: StackFit.expand,
+      alignment: Alignment.topLeft,
+      children: [
+        _ReadabilityBoundary(onPaint: _painted, child: widget.background),
+        if (veilOpacity > 0)
+          IgnorePointer(
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 180),
+              color: veilColor,
             ),
-        child: widget.child,
-      ),
-    ],
-  );
+          ),
+        WallpaperReadability(
+          value: readability,
+          followWallpaper: widget.followWallpaper,
+          child: widget.child,
+        ),
+      ],
+    );
+  }
 }
 
 class _ReadabilityBoundary extends SingleChildRenderObjectWidget {

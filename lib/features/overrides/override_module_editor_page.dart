@@ -291,7 +291,6 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     final module = _module;
     return Scaffold(
       appBar: AppBar(
@@ -299,19 +298,7 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
         surfaceTintColor: Colors.transparent,
         scrolledUnderElevation: 0,
         elevation: 0,
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(module?.name ?? '覆写'),
-            if (module != null)
-              Text(
-                module.global
-                    ? '应用到所有配置'
-                    : '按挂载顺序应用到指定配置',
-                style: theme.textTheme.bodySmall,
-              ),
-          ],
-        ),
+        title: Text(module?.name ?? '覆写'),
         actions: [
           Padding(
             padding: const EdgeInsets.only(right: 8),
@@ -347,7 +334,6 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
                     _buildRulesTab(),
                     _buildYamlTab(
                       title: 'DNS 覆写',
-                      description: '与原始 dns 段深合并：Map 递归合并，列表整体替换。',
                       controller: _dnsCtrl,
                       template: 'nameserver:\n  - 8.8.8.8\nenhanced-mode: fake-ip\n',
                     ),
@@ -355,14 +341,11 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
                     _buildTunTab(),
                     _buildYamlTab(
                       title: '通用参数覆写',
-                      description: '覆盖原始配置的顶层字段（不能使用 rules/dns/tun 等专用键）。',
                       controller: _generalCtrl,
                       template: 'log-level: debug\nipv6: false\nunified-delay: true\n',
                     ),
                     _buildYamlTab(
                       title: '自定义字段',
-                      description: '深合并任意 mihomo 顶层字段，例如 sniffer、profile、hosts 等；'
-                          '不能替换 proxies / proxy-providers。',
                       controller: _customCtrl,
                       template: 'sniffer:\n  enable: true\n  sniff:\n    TLS:\n      ports: [443]\n',
                     ),
@@ -379,12 +362,6 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
     return ListView(
       padding: AppLayout.pagePadding(context, top: 16, bottom: 32),
       children: [
-        _SectionHeader(
-          title: '规则覆写（批量编辑）',
-          description: '每行一条规则；输入时实时检查语法，错误行会标红。'
-              '也可以使用下方「快速录入」按步骤生成规则。',
-        ),
-        const SizedBox(height: 12),
         _buildTargetCheckCard(),
         const SizedBox(height: 12),
         _buildRoutingTemplatesCard(),
@@ -398,7 +375,6 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
         _RuleBatchField(
           title: '前置规则',
           section: '前置规则',
-          subtitle: '追加到原始规则最前面，优先级最高',
           controller: _rulesPrependCtrl,
           hint: 'DOMAIN-SUFFIX,example.com,REJECT',
           knownTargets: knownTargets,
@@ -407,7 +383,6 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
         _RuleBatchField(
           title: '追加规则',
           section: '追加规则',
-          subtitle: '追加到原始规则最后面（一般不需要，MATCH 兜底应留在最后）',
           controller: _rulesAppendCtrl,
           hint: 'DOMAIN-KEYWORD,google,节点选择',
           knownTargets: knownTargets,
@@ -416,7 +391,6 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
         _RuleBatchField(
           title: '删除原始规则',
           section: '删除规则',
-          subtitle: '每行一条，内容与原始规则完全一致时删除',
           controller: _rulesRemoveCtrl,
           hint: 'MATCH,DIRECT',
           knownTargets: knownTargets,
@@ -429,18 +403,12 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
     final theme = Theme.of(context);
     return Card(
       child: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text('Clash Verge / Clash Party 互通',
                 style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600)),
-            const SizedBox(height: 4),
-            Text(
-              '导入：粘贴带 rules: 的完整块或仅规则行；导出：按 Party / Verge 标准格式输出。',
-              style: theme.textTheme.bodySmall
-                  ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-            ),
             const SizedBox(height: 10),
             Wrap(
               spacing: 8,
@@ -660,18 +628,12 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
                 ),
               ],
             ),
-            Text(
-              '选择应用（自动读取已安装应用）或批量填写网址，并指定一个或多个代理组/节点；'
-              '应用后自动生成 PROCESS-NAME / DOMAIN-SUFFIX 规则。',
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-            ),
-            const SizedBox(height: 6),
             if (templates.isEmpty)
               Text(
-                '还没有自定义模板，点击右上角 + 创建。',
-                style: theme.textTheme.labelSmall,
+                '暂无模板',
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
               )
             else
               for (final template in templates)
@@ -986,17 +948,15 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text('校验动作是否合法', style: theme.textTheme.titleSmall),
-                    const SizedBox(height: 2),
-                    Text(
-                      _checkRuleTargets
-                          ? (targets == null
-                              ? '正在读取当前配置的策略组/节点…'
-                              : '当前有 ${targets.length} 个可选策略组/节点，不在列表中的动作会被标红')
-                          : '关闭时只检查语法，适合在导入订阅前先批量录入规则',
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
+                    if (_checkRuleTargets && targets != null) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        '${targets.length} 个可选目标',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
                       ),
-                    ),
+                    ],
                   ],
                 ),
               ),
@@ -1227,14 +1187,7 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
                   ],
                 ),
                 const SizedBox(height: 8),
-                if (query.isEmpty)
-                  Text(
-                    '支持按关键字搜索，并可用上方标签限定只搜索某些分区。',
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                  )
-                else ...[
+                if (query.isNotEmpty) ...[
                   Text(
                     '找到 ${results.length} 条规则',
                     style: theme.textTheme.labelSmall,
@@ -1329,11 +1282,6 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
                   style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
                 ),
               ],
-            ),
-            const SizedBox(height: 4),
-            Text(
-              '选择匹配方式和动作，只需要填写要匹配的地址即可生成一条标准规则。',
-              style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
             ),
             const SizedBox(height: 12),
             InputDecorator(
@@ -1494,10 +1442,7 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
     return ListView(
       padding: AppLayout.pagePadding(context, top: 16, bottom: 32),
       children: [
-        _SectionHeader(
-          title: '代理组覆写',
-          description: '按 name 合并：同名代理组深合并字段，新组追加。内容为 YAML 列表。',
-        ),
+        const _SectionHeader(title: '代理组覆写'),
         const SizedBox(height: 10),
         GlassTextField(
           controller: _groupsCtrl,
@@ -1516,15 +1461,10 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
   }
 
   Widget _buildTunTab() {
-    final theme = Theme.of(context);
     return ListView(
       padding: AppLayout.pagePadding(context, top: 16, bottom: 32),
       children: [
-        _SectionHeader(
-          title: 'TUN 覆写',
-          description: 'TUN 设备由 Android VpnService 创建，这里的 stack 与 MTU 会应用到实际接口；'
-              '其余 TUN 参数由应用统一接管。',
-        ),
+        const _SectionHeader(title: 'TUN 覆写'),
         const SizedBox(height: 16),
         InputDecorator(
           decoration: const InputDecoration(labelText: '网络栈 (stack)', border: OutlineInputBorder()),
@@ -1552,18 +1492,13 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
             border: OutlineInputBorder(),
           ),
         ),
-        const SizedBox(height: 12),
-        Text(
-          'MTU 会同时作用于 VpnService.Builder 与内核 TUN 监听器，建议保持默认或使用 1500。',
-          style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-        ),
       ],
     );
   }
 
   Widget _buildYamlTab({
     required String title,
-    required String description,
+    String? description,
     required TextEditingController controller,
     required String template,
   }) {
@@ -1637,10 +1572,10 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
 }
 
 class _SectionHeader extends StatelessWidget {
-  const _SectionHeader({required this.title, required this.description});
+  const _SectionHeader({required this.title, this.description});
 
   final String title;
-  final String description;
+  final String? description;
 
   @override
   Widget build(BuildContext context) {
@@ -1649,11 +1584,13 @@ class _SectionHeader extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(title, style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
-        const SizedBox(height: 4),
-        Text(
-          description,
-          style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-        ),
+        if (description != null) ...[
+          const SizedBox(height: 4),
+          Text(
+            description!,
+            style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+          ),
+        ],
       ],
     );
   }
@@ -1663,7 +1600,6 @@ class _RuleBatchField extends StatelessWidget {
   const _RuleBatchField({
     required this.title,
     required this.section,
-    required this.subtitle,
     required this.controller,
     required this.hint,
     this.knownTargets,
@@ -1671,7 +1607,6 @@ class _RuleBatchField extends StatelessWidget {
 
   final String title;
   final String section;
-  final String subtitle;
   final RuleEditingController controller;
   final String hint;
   final Set<String>? knownTargets;
@@ -1686,11 +1621,6 @@ class _RuleBatchField extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(title, style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
-            const SizedBox(height: 2),
-            Text(
-              subtitle,
-              style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-            ),
             const SizedBox(height: 10),
             GlassTextField(
               controller: controller,
@@ -1714,7 +1644,7 @@ class _RuleBatchField extends StatelessWidget {
                     .toList();
                 if (lines.isEmpty) {
                   return Text(
-                    '还没有规则，可在上方快速录入',
+                    '暂无规则',
                     style: theme.textTheme.labelSmall?.copyWith(
                       color: theme.colorScheme.onSurfaceVariant,
                     ),

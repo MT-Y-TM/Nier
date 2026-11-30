@@ -249,53 +249,38 @@ class _ModeHint extends StatelessWidget {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
 
-    String title;
-    String body;
+    String label;
     IconData icon;
     switch (mode) {
       case ProxyMode.global:
         icon = Icons.public;
-        title = '全局模式';
-        body = '所有流量都使用 GLOBAL 分组的当前节点。'
-            '${effective != null ? "当前出口：${effective!.leaf}" : ""}';
+        label = effective != null ? '全局 · ${effective!.leaf}' : '全局模式';
         break;
       case ProxyMode.rule:
         icon = Icons.rule;
-        title = '规则模式';
-        body = matchTarget == null
-            ? '流量按规则分流，请在规则指向的分组内选择节点；GLOBAL 分组仅在全局模式生效。'
-            : '流量按规则分流，默认（最终 MATCH）分组为「$matchTarget」，'
-                '请在该分组内选择节点；切换 GLOBAL 不会影响规则模式。';
+        label = matchTarget == null ? '规则模式' : '规则 · 默认 $matchTarget';
         break;
       case ProxyMode.direct:
         icon = Icons.arrow_forward;
-        title = '直连模式';
-        body = '所有流量直接连接目标地址，不经过代理节点。';
+        label = '直连模式';
         break;
     }
 
     return Container(
-      padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: BoxDecoration(
         color: scheme.primary.withValues(alpha: 0.10),
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(12),
       ),
       child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(icon, size: 20, color: scheme.primary),
-          const SizedBox(width: 10),
+          Icon(icon, size: 18, color: scheme.primary),
+          const SizedBox(width: 8),
           Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(title, style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
-                const SizedBox(height: 3),
-                Text(
-                  body,
-                  style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
-                ),
-              ],
+            child: Text(
+              label,
+              style: theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w600),
+              overflow: TextOverflow.ellipsis,
             ),
           ),
         ],

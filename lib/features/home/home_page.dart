@@ -88,12 +88,13 @@ class _HomePageState extends ConsumerState<HomePage> {
             }
           },
         ),
-        const SizedBox(height: 16),
-        if (state.message != null)
+        if (state.message != null) ...[
+          const SizedBox(height: 16),
           _MessageBanner(
             message: state.message!,
             onDismiss: () => ref.read(coreControllerProvider.notifier).clearMessage(),
           ),
+        ],
         const SizedBox(height: 16),
         _ModeSelector(
           mode: status.mode,
@@ -302,25 +303,12 @@ class _ModeSelector extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        SegmentedButton<ProxyMode>(
-          segments: ProxyMode.values
-              .map((m) => ButtonSegment<ProxyMode>(value: m, label: Text(m.label)))
-              .toList(),
-          selected: {mode},
-          onSelectionChanged: enabled ? (values) => onChanged(values.first) : null,
-        ),
-        const SizedBox(height: 8),
-        Text(
-          enabled ? mode.description : '连接后可切换工作模式',
-          textAlign: TextAlign.center,
-          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
-              ),
-        ),
-      ],
+    return SegmentedButton<ProxyMode>(
+      segments: ProxyMode.values
+          .map((m) => ButtonSegment<ProxyMode>(value: m, label: Text(m.label)))
+          .toList(),
+      selected: {mode},
+      onSelectionChanged: enabled ? (values) => onChanged(values.first) : null,
     );
   }
 }

@@ -51,7 +51,13 @@ ThemeData buildNierTheme(Brightness brightness, AppThemeSettings settings) {
       shape: RoundedRectangleBorder(borderRadius: radius),
     ),
     inputDecorationTheme: InputDecorationTheme(
+      filled: true,
+      fillColor: scheme.surface.withValues(alpha: isDark ? 0.72 : 0.80),
       border: OutlineInputBorder(borderRadius: radius),
+    ),
+    chipTheme: ChipThemeData(
+      backgroundColor: scheme.surface.withValues(alpha: isDark ? 0.72 : 0.80),
+      selectedColor: scheme.secondaryContainer.withValues(alpha: isDark ? 0.88 : 0.92),
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
@@ -84,6 +90,15 @@ ThemeData buildNierTheme(Brightness brightness, AppThemeSettings settings) {
     ),
     segmentedButtonTheme: SegmentedButtonThemeData(
       style: ButtonStyle(
+        backgroundColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.selected)) {
+            return scheme.secondaryContainer.withValues(alpha: isDark ? 0.90 : 0.94);
+          }
+          if (states.contains(WidgetState.disabled)) {
+            return scheme.surface.withValues(alpha: isDark ? 0.55 : 0.65);
+          }
+          return scheme.surface.withValues(alpha: isDark ? 0.75 : 0.84);
+        }),
         shape: WidgetStatePropertyAll(
           RoundedRectangleBorder(borderRadius: radius),
         ),

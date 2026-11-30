@@ -58,16 +58,6 @@ class OverrideModulesPage extends ConsumerWidget {
                 return ListView(
                   padding: AppLayout.pagePadding(context, top: 4),
                   children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(4, 4, 4, 10),
-                      child: Text(
-                        '覆写模块按顺序叠加到配置上：先应用「全局」模块，再应用当前配置挂载的模块。'
-                        '模块只在启用且被挂载（或全局）时生效。',
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ),
                     for (var index = 0; index < modules.length; index++) ...[
                       _ModuleCard(
                         module: modules[index],
@@ -113,13 +103,6 @@ class _EmptyState extends StatelessWidget {
             Icon(Icons.tune, size: 56, color: theme.colorScheme.onSurfaceVariant),
             const SizedBox(height: 16),
             Text('还没有覆写模块', style: theme.textTheme.titleMedium),
-            const SizedBox(height: 8),
-            Text(
-              '覆写可以在不修改原始订阅的前提下调整 DNS、规则、代理组、TUN 与通用参数。'
-              '模块可以挂载到指定配置，也可以全局应用到所有配置。',
-              textAlign: TextAlign.center,
-              style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-            ),
             const SizedBox(height: 20),
             FilledButton.icon(
               onPressed: onCreate,
@@ -323,12 +306,11 @@ class _ModuleCard extends ConsumerWidget {
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   title: const Text('应用到所有配置'),
-                  subtitle: const Text('开启后无需单独挂载，对所有配置生效'),
                   value: global,
                   onChanged: (value) => setState(() => global = value),
                 ),
-                const Divider(),
-                if (!global)
+                if (!global) ...[
+                  const Divider(),
                   ...profiles.map(
                     (profile) => CheckboxListTile(
                       contentPadding: EdgeInsets.zero,
@@ -342,15 +324,8 @@ class _ModuleCard extends ConsumerWidget {
                         }
                       }),
                     ),
-                  )
-                else
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 8),
-                    child: Text(
-                      '全局模式下不需要单独选择配置。',
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
                   ),
+                ],
               ],
             ),
           ),

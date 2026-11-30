@@ -130,33 +130,19 @@ class _AppRoutingPageState extends ConsumerState<AppRoutingPage> {
     return [
       Card(
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('分流模式', style: theme.textTheme.titleSmall),
-              const SizedBox(height: 8),
-              SegmentedButton<AppRoutingMode>(
-                segments: const [
-                  ButtonSegment(value: AppRoutingMode.off, label: Text('关闭')),
-                  ButtonSegment(value: AppRoutingMode.allow, label: Text('仅代理所选')),
-                  ButtonSegment(value: AppRoutingMode.block, label: Text('所选直连')),
-                ],
-                selected: {_mode},
-                onSelectionChanged: (value) => setState(() => _mode = value.first),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                _mode == AppRoutingMode.allow
-                    ? '只有选中的应用走 VPN，其它应用直接联网。'
-                    : _mode == AppRoutingMode.block
-                        ? '选中的应用绕过 VPN，其它应用正常走代理。'
-                        : '所有应用统一走 VPN。',
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ],
+          padding: const EdgeInsets.all(12),
+          child: SizedBox(
+            width: double.infinity,
+            child: SegmentedButton<AppRoutingMode>(
+              segments: const [
+                ButtonSegment(value: AppRoutingMode.off, label: Text('关闭', maxLines: 1)),
+                ButtonSegment(value: AppRoutingMode.allow, label: Text('仅代理所选', maxLines: 1)),
+                ButtonSegment(value: AppRoutingMode.block, label: Text('所选直连', maxLines: 1)),
+              ],
+              showSelectedIcon: false,
+              selected: {_mode},
+              onSelectionChanged: (value) => setState(() => _mode = value.first),
+            ),
           ),
         ),
       ),

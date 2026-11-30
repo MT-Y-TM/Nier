@@ -47,10 +47,12 @@ class InputGlassBackdropShell extends StatefulWidget {
   const InputGlassBackdropShell({
     required this.background,
     required this.child,
+    this.followWallpaper = false,
     super.key,
   });
   final Widget background;
   final Widget child;
+  final bool followWallpaper;
 
   @override
   State<InputGlassBackdropShell> createState() =>
@@ -87,6 +89,7 @@ class _InputGlassBackdropShellState extends State<InputGlassBackdropShell>
         Theme.of(context).extension<InputGlassTheme>()?.enabled ?? false;
     return BackgroundReadabilityHost(
       background: widget.background,
+      followWallpaper: widget.followWallpaper,
       onBackgroundPainted: _backdrop.painted,
       child: WallpaperRegion(
         child: NotificationListener<ScrollNotification>(
@@ -197,18 +200,23 @@ class LiquidGlassInput extends StatelessWidget {
     if (settings?.enabled != true) return child;
     final dark = theme.brightness == Brightness.dark;
     final parameters = settings!.parameters.copyWith();
-    final opacity = parameters.opacity(dark: dark);
+    final readability = WallpaperReadability.maybeOf(context);
+    final followWallpaper = WallpaperReadability.isFollowingWallpaper(context);
+    final baseOpacity = parameters.opacity(dark: dark);
+    final minVeil = followWallpaper
+        ? 0.0
+        : (readability?.veilOpacityFor(theme.brightness) ?? 0.0);
+    final opacity = math.max(baseOpacity, minVeil);
     final tint = (dark ? const Color(0xFF172028) : Colors.white).withValues(
       alpha: opacity,
     );
-    final background =
-        WallpaperReadability.maybeOf(context)?.dominantColor ??
-        theme.colorScheme.surface;
-    final lightText =
-        BackgroundReadability.forColor(
-          Color.alphaBlend(tint, background),
-        ).foreground ==
-        Colors.white;
+    final background = readability?.dominantColor ?? theme.colorScheme.surface;
+    final lightText = followWallpaper
+        ? BackgroundReadability.forColor(
+                Color.alphaBlend(tint, background),
+              ).foreground ==
+              Colors.white
+        : dark;
     final foreground = lightText
         ? const Color(0xFFF4F7F8)
         : const Color(0xFF172028);

@@ -17,7 +17,7 @@ import 'theme_controller.dart';
 ///   builder: (context, child) => NierThemeAppShell(child: child!),
 /// )
 /// ```
-class NierThemeAppShell extends StatelessWidget {
+class NierThemeAppShell extends ConsumerWidget {
   const NierThemeAppShell({
     required this.child,
     this.background = const NierThemeBackground(),
@@ -28,8 +28,13 @@ class NierThemeAppShell extends StatelessWidget {
   final Widget child;
 
   @override
-  Widget build(BuildContext context) {
-    return InputGlassBackdropShell(background: background, child: child);
+  Widget build(BuildContext context, WidgetRef ref) {
+    final followWallpaper = ref.watch(followWallpaperBrightnessProvider);
+    return InputGlassBackdropShell(
+      background: background,
+      followWallpaper: followWallpaper,
+      child: child,
+    );
   }
 }
 
@@ -40,16 +45,26 @@ class NierThemeBackground extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final settings = ref.watch(themeSettingsProvider);
+    final followWallpaper = ref.watch(followWallpaperBrightnessProvider);
     final brightness = Theme.of(context).brightness;
-    return _ThemeBackground(settings: settings, brightness: brightness);
+    return _ThemeBackground(
+      settings: settings,
+      brightness: brightness,
+      followWallpaper: followWallpaper,
+    );
   }
 }
 
 class _ThemeBackground extends StatelessWidget {
-  const _ThemeBackground({required this.settings, required this.brightness});
+  const _ThemeBackground({
+    required this.settings,
+    required this.brightness,
+    required this.followWallpaper,
+  });
 
   final AppThemeSettings settings;
   final Brightness brightness;
+  final bool followWallpaper;
 
   @override
   Widget build(BuildContext context) {
@@ -66,10 +81,14 @@ class _ThemeBackground extends StatelessWidget {
           ),
         ),
       ),
-      ThemeBackgroundMode.image => _ImageBackground(settings: settings),
+      ThemeBackgroundMode.image => _ImageBackground(
+        settings: settings,
+        brightness: brightness,
+        followWallpaper: followWallpaper,
+      ),
       ThemeBackgroundMode.solid => ColoredBox(
         // 深色模式统一使用深色底，避免浅色纯色背景刺眼。
-        color: brightness == Brightness.dark
+        color: !followWallpaper && brightness == Brightness.dark
             ? const Color(0xFF0F172A)
             : Color(settings.solidBackgroundColorValue),
       ),
@@ -92,9 +111,15 @@ class BackgroundImageProviderCache {
 }
 
 class _ImageBackground extends StatefulWidget {
-  const _ImageBackground({required this.settings});
+  const _ImageBackground({
+    required this.settings,
+    required this.brightness,
+    required this.followWallpaper,
+  });
 
   final AppThemeSettings settings;
+  final Brightness brightness;
+  final bool followWallpaper;
 
   @override
   State<_ImageBackground> createState() => _ImageBackgroundState();
@@ -109,15 +134,22 @@ class ThemeImageLayer extends StatelessWidget {
     required this.settings,
     required this.imageProvider,
     this.baseColor,
+    this.overlayColor,
     super.key,
   });
 
   final AppThemeSettings settings;
   final ImageProvider imageProvider;
   final Color? baseColor;
+  final Color? overlayColor;
 
   @override
   Widget build(BuildContext context) {
+    final effectiveOverlay =
+        overlayColor ??
+        (Theme.of(context).brightness == Brightness.light
+            ? Colors.white
+            : Colors.black);
     return LayoutBuilder(
       builder: (context, constraints) {
         final width = constraints.maxWidth;
@@ -159,7 +191,7 @@ class ThemeImageLayer extends StatelessWidget {
               child: ClipRect(child: image),
             ),
             ColoredBox(
-              color: Colors.black.withValues(
+              color: effectiveOverlay.withValues(
                 alpha: settings.imageOverlayOpacity,
               ),
             ),
@@ -177,16 +209,25 @@ class _ImageBackgroundState extends State<_ImageBackground> {
   @override
   Widget build(BuildContext context) {
     final settings = widget.settings;
+    final isDark = !widget.followWallpaper && widget.brightness == Brightness.dark;
+    final fallbackBase = isDark
+        ? const Color(0xFF0F172A)
+        : Color(settings.solidBackgroundColorValue);
+    final overlayColor =
+        widget.followWallpaper || widget.brightness == Brightness.dark
+        ? Colors.black
+        : Colors.white;
     final path = settings.backgroundImagePath;
     if (path == null || path.isEmpty || !File(path).existsSync()) {
-      return ColoredBox(color: Color(settings.solidBackgroundColorValue));
+      return ColoredBox(color: fallbackBase);
     }
     final imageProvider = _imageCache.providerFor(path);
     _precacheIfNeeded(path, imageProvider);
     return ThemeImageLayer(
       settings: settings,
       imageProvider: imageProvider,
-      baseColor: Color(settings.solidBackgroundColorValue),
+      baseColor: fallbackBase,
+      overlayColor: overlayColor,
     );
   }
 

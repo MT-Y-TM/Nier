@@ -13,7 +13,14 @@ const themeSettingsStorageKey = 'nier.theme.settings';
 /// 亮暗模式持久化键。
 const themeModeStorageKey = 'nier.theme.mode';
 
-/// 从存储值解析 [ThemeMode]，未知值回退为跟随系统。
+/// 「跟随壁纸」在亮暗模式存储键中的取值。
+const themeModeWallpaperValue = 'wallpaper';
+
+/// 存储值是否表示「跟随壁纸自动选择亮暗」。
+bool followWallpaperFromStorage(String? value) =>
+    value == themeModeWallpaperValue;
+
+/// 从存储值解析 [ThemeMode]，未知值（含「跟随壁纸」）回退为跟随系统。
 ThemeMode themeModeFromStorage(String? value) {
   return switch (value) {
     'light' => ThemeMode.light,
@@ -40,12 +47,16 @@ class ThemeSettingsController extends StateNotifier<AppThemeSettings> {
   Future<void>? _loadFuture;
   Future<void> _writeChain = Future<void>.value();
   ThemeMode _themeMode = ThemeMode.system;
+  bool _followWallpaper = false;
   bool _settingsTouched = false;
   bool _themeModeTouched = false;
   bool _disposed = false;
 
   /// 当前亮暗模式（跟随系统 / 浅色 / 深色）。
   ThemeMode get themeMode => _themeMode;
+
+  /// 是否由壁纸自动决定亮暗（此时 [themeMode] 为跟随系统，仅作兜底）。
+  bool get followWallpaper => _followWallpaper;
 
   /// 首次读取存储完成后的 Future，便于测试和启动流程等待。
   Future<void> get ready => load();
@@ -74,9 +85,9 @@ class ThemeSettingsController extends StateNotifier<AppThemeSettings> {
       }
 
       if (!_themeModeTouched) {
-        _themeMode = themeModeFromStorage(
-          preferences.getString(themeModeStorageKey),
-        );
+        final storedMode = preferences.getString(themeModeStorageKey);
+        _themeMode = themeModeFromStorage(storedMode);
+        _followWallpaper = followWallpaperFromStorage(storedMode);
         _notifyThemeModeChanged();
       }
     } catch (_) {
@@ -105,13 +116,28 @@ class ThemeSettingsController extends StateNotifier<AppThemeSettings> {
   /// 切换亮暗模式；模式单独存放在 [themeModeStorageKey]。
   Future<void> setBrightnessMode(ThemeMode mode) async {
     _themeModeTouched = true;
-    if (_themeMode != mode) {
+    if (_themeMode != mode || _followWallpaper) {
       _themeMode = mode;
+      _followWallpaper = false;
       _notifyThemeModeChanged();
     }
     await _enqueue(() async {
       final preferences = await _prefs();
       await preferences.setString(themeModeStorageKey, mode.name);
+    });
+  }
+
+  /// 切换为「跟随壁纸」：由背景像素分析自动选择遮罩更轻的亮暗模式。
+  Future<void> setFollowWallpaper() async {
+    _themeModeTouched = true;
+    if (!_followWallpaper || _themeMode != ThemeMode.system) {
+      _followWallpaper = true;
+      _themeMode = ThemeMode.system;
+      _notifyThemeModeChanged();
+    }
+    await _enqueue(() async {
+      final preferences = await _prefs();
+      await preferences.setString(themeModeStorageKey, themeModeWallpaperValue);
     });
   }
 
@@ -172,4 +198,10 @@ final themeSettingsProvider =
 final themeModeProvider = Provider<ThemeMode>((ref) {
   ref.watch(themeSettingsProvider);
   return ref.read(themeSettingsProvider.notifier).themeMode;
+});
+
+/// 是否「跟随壁纸」自动选择亮暗。
+final followWallpaperBrightnessProvider = Provider<bool>((ref) {
+  ref.watch(themeSettingsProvider);
+  return ref.read(themeSettingsProvider.notifier).followWallpaper;
 });

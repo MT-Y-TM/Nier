@@ -98,28 +98,6 @@ class AboutPage extends ConsumerWidget {
               ),
             ),
           ),
-          const SizedBox(height: 14),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('说明', style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
-                  const SizedBox(height: 8),
-                  Text(
-                    'VPN 服务通过 Android VpnService 建立 TUN 设备，流量由内嵌 mihomo 内核接管并转发。\n'
-                    '配置文件与覆写均保存在应用私有目录，不会上传到任何服务器。\n'
-                    '本项目内嵌的 mihomo 以 GPL-3.0 发布。',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      height: 1.6,
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
         ],
       ),
     );

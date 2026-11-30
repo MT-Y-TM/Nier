@@ -49,6 +49,8 @@ class _ThemeSettingsCardBodyState
   Widget build(BuildContext context) {
     final settings = ref.watch(themeSettingsProvider);
     final mode = ref.watch(themeModeProvider);
+    final followWallpaper = ref.watch(followWallpaperBrightnessProvider);
+    final selectedMode = followWallpaper ? themeModeWallpaperValue : mode.name;
     final theme = Theme.of(context);
     return Card(
       child: Padding(
@@ -68,35 +70,47 @@ class _ThemeSettingsCardBodyState
             const SizedBox(height: 12),
             Text('亮暗模式', style: theme.textTheme.titleSmall),
             const SizedBox(height: 8),
-            // 窄屏下允许横向滚动，避免三选项分段按钮溢出。
+            // 窄屏下允许横向滚动，避免分段按钮溢出。
             SingleChildScrollView(
               scrollDirection: Axis.horizontal,
-              child: SegmentedButton<ThemeMode>(
+              child: SegmentedButton<String>(
                 key: const ValueKey('theme-brightness-mode'),
                 segments: const [
                   ButtonSegment(
-                    value: ThemeMode.system,
+                    value: 'system',
                     label: Text('跟随系统'),
                     icon: Icon(Icons.brightness_auto_outlined),
                   ),
                   ButtonSegment(
-                    value: ThemeMode.light,
+                    value: 'light',
                     label: Text('浅色'),
                     icon: Icon(Icons.light_mode_outlined),
                   ),
                   ButtonSegment(
-                    value: ThemeMode.dark,
+                    value: 'dark',
                     label: Text('深色'),
                     icon: Icon(Icons.dark_mode_outlined),
                   ),
+                  ButtonSegment(
+                    value: themeModeWallpaperValue,
+                    label: Text('跟随壁纸'),
+                    icon: Icon(Icons.wallpaper_outlined),
+                  ),
                 ],
-                selected: {mode},
+                selected: {selectedMode},
                 onSelectionChanged: enabled
-                    ? (values) => _run(
-                        () => ref
-                            .read(themeSettingsProvider.notifier)
-                            .setBrightnessMode(values.single),
-                      )
+                    ? (values) => _run(() {
+                        final notifier = ref.read(
+                          themeSettingsProvider.notifier,
+                        );
+                        final chosen = values.single;
+                        if (chosen == themeModeWallpaperValue) {
+                          return notifier.setFollowWallpaper();
+                        }
+                        return notifier.setBrightnessMode(
+                          themeModeFromStorage(chosen),
+                        );
+                      })
                     : null,
               ),
             ),

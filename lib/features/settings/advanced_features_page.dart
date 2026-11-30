@@ -29,74 +29,62 @@ class AdvancedFeaturesPage extends ConsumerWidget {
         padding: AppLayout.pagePadding(context, bottom: 32),
         children: [
           Card(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Icon(Icons.speed_outlined, color: theme.colorScheme.primary),
-                      const SizedBox(width: 10),
-                      Text('并发测速', style: theme.textTheme.titleSmall),
-                    ],
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    concurrency == 0
-                        ? '不设上限：一次性检测全部节点'
-                        : '最多同时检测 $concurrency 个节点（0 为不设上限）',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                  Slider(
-                    value: concurrency.clamp(0, 64).toDouble(),
-                    min: 0,
-                    max: 64,
-                    divisions: 64,
-                    label: concurrency == 0 ? '不设上限' : '$concurrency',
-                    onChanged: (value) => ref
-                        .read(concurrentHealthCheckProvider.notifier)
-                        .setConcurrency(value.round()),
-                  ),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text('0（不设上限）', style: theme.textTheme.labelSmall),
-                      Text('64', style: theme.textTheme.labelSmall),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: 8),
-          Card(
-            child: SwitchListTile(
-              value: autoSelect,
-              onChanged: (value) =>
-                  ref.read(autoSelectLowestDelayProvider.notifier).setEnabled(value),
-              secondary: Icon(Icons.bolt_outlined, color: theme.colorScheme.primary),
-              title: const Text('连接后自动选择最低延迟节点'),
-              subtitle: const Text('连接成功并完成测速后，为每个手动选择分组切换到延迟最低的可用节点'),
-            ),
-          ),
-          const SizedBox(height: 8),
-          Card(
             child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(Icons.speed_outlined, color: theme.colorScheme.primary),
+                          const SizedBox(width: 12),
+                          Text('并发测速', style: theme.textTheme.titleSmall),
+                          const Spacer(),
+                          Text(
+                            concurrency == 0 ? '不设上限' : '$concurrency',
+                            style: theme.textTheme.labelMedium?.copyWith(
+                              color: theme.colorScheme.primary,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      ),
+                      Slider(
+                        value: concurrency.clamp(0, 64).toDouble(),
+                        min: 0,
+                        max: 64,
+                        divisions: 64,
+                        label: concurrency == 0 ? '不设上限' : '$concurrency',
+                        onChanged: (value) => ref
+                            .read(concurrentHealthCheckProvider.notifier)
+                            .setConcurrency(value.round()),
+                      ),
+                    ],
+                  ),
+                ),
+                const Divider(height: 1),
+                SwitchListTile(
+                  value: autoSelect,
+                  onChanged: (value) =>
+                      ref.read(autoSelectLowestDelayProvider.notifier).setEnabled(value),
+                  secondary: Icon(Icons.bolt_outlined, color: theme.colorScheme.primary),
+                  title: const Text('连接后自动选择最低延迟节点'),
+                ),
+                const Divider(height: 1),
                 SwitchListTile(
                   value: automation.autoSwitchEnabled,
                   onChanged: (value) =>
                       controller.save(automation.copyWith(autoSwitchEnabled: value)),
                   secondary: Icon(Icons.autorenew, color: theme.colorScheme.primary),
-                  title: const Text('自动刷新并切换最低延迟节点'),
-                  subtitle: const Text('连接期间按设定周期重新测速，并自动切换到延迟最低的节点'),
+                  title: const Text('定时切换最低延迟节点'),
                 ),
                 if (automation.autoSwitchEnabled)
                   ListTile(
                     dense: true,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 16),
                     title: const Text('刷新周期'),
                     trailing: DropdownButton<int>(
                       value: _switchIntervals.contains(automation.autoSwitchIntervalMinutes)
@@ -120,22 +108,19 @@ class AdvancedFeaturesPage extends ConsumerWidget {
               ],
             ),
           ),
-          const SizedBox(height: 8),
-          Card(
-            child: SwitchListTile(
-              value: releaseMemory,
-              onChanged: (value) => ref
-                  .read(releaseMemoryInBackgroundProvider.notifier)
-                  .setReleaseMemoryInBackground(value),
-              secondary: Icon(Icons.memory_outlined, color: theme.colorScheme.primary),
-              title: const Text('后台释放界面内存'),
-              subtitle: const Text('应用不在前台时释放界面与图片资源，只保留代理服务；返回后自动恢复'),
-            ),
-          ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 12),
           Card(
             child: Column(
               children: [
+                SwitchListTile(
+                  value: releaseMemory,
+                  onChanged: (value) => ref
+                      .read(releaseMemoryInBackgroundProvider.notifier)
+                      .setReleaseMemoryInBackground(value),
+                  secondary: Icon(Icons.memory_outlined, color: theme.colorScheme.primary),
+                  title: const Text('后台释放界面内存'),
+                ),
+                const Divider(height: 1),
                 SwitchListTile(
                   value: automation.subscriptionRefreshEnabled,
                   onChanged: (value) => controller.save(
@@ -143,11 +128,11 @@ class AdvancedFeaturesPage extends ConsumerWidget {
                   ),
                   secondary: Icon(Icons.update, color: theme.colorScheme.primary),
                   title: const Text('定时刷新订阅'),
-                  subtitle: const Text('按设定周期自动刷新所有订阅链接，并热加载当前配置'),
                 ),
                 if (automation.subscriptionRefreshEnabled) ...[
                   ListTile(
                     dense: true,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 16),
                     title: const Text('刷新周期'),
                     trailing: DropdownButton<int>(
                       value: _refreshIntervals.contains(automation.subscriptionRefreshIntervalHours)
@@ -175,17 +160,9 @@ class AdvancedFeaturesPage extends ConsumerWidget {
                       automation.copyWith(subscriptionRefreshUseProxy: value),
                     ),
                     title: const Text('使用代理更新订阅'),
-                    subtitle: const Text('开启后优先通过本地代理端口下载订阅，代理不可用时回退直连'),
                   ),
                 ],
               ],
-            ),
-          ),
-          const SizedBox(height: 14),
-          Text(
-            '定时任务由应用内后台计时器执行；若系统清理了应用进程，下次启动后会重新开始计时。',
-            style: theme.textTheme.labelSmall?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
             ),
           ),
         ],

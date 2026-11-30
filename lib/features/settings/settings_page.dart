@@ -28,7 +28,6 @@ class SettingsPage extends ConsumerWidget {
         _SettingsEntryCard(
           icon: Icons.palette_outlined,
           title: '主题与外观',
-          subtitle: '颜色、明暗模式、背景、字体、圆角与液态玻璃效果',
           onTap: () => _push(context, const ThemeSettingsPage()),
         ),
         const SizedBox(height: 10),
@@ -36,29 +35,27 @@ class SettingsPage extends ConsumerWidget {
           icon: Icons.apps,
           title: '应用分流',
           subtitle: routing.mode == AppRoutingMode.off
-              ? '所有应用统一走 VPN'
-              : '${routing.mode.label} · 已选 ${routing.packages.length} 个应用',
+              ? null
+              : '${routing.mode.label} · ${routing.packages.length} 个',
           onTap: () => _push(context, const AppRoutingPage()),
         ),
         const SizedBox(height: 10),
         _SettingsEntryCard(
           icon: Icons.tune,
           title: '高级功能',
-          subtitle: '并发测速、自动切换节点、定时刷新订阅与后台内存策略',
           onTap: () => _push(context, const AdvancedFeaturesPage()),
         ),
         const SizedBox(height: 10),
         _SettingsEntryCard(
           icon: Icons.system_update_alt_outlined,
           title: '应用更新',
-          subtitle: '检查并下载新版本',
           onTap: () => _push(context, const UpdatePage()),
         ),
         const SizedBox(height: 10),
         _SettingsEntryCard(
           icon: Icons.info_outline,
           title: '关于',
-          subtitle: '版本 ${status.coreVersion.isEmpty ? '' : '· 内核 ${status.coreVersion}'}',
+          subtitle: status.coreVersion.isEmpty ? null : '内核 ${status.coreVersion}',
           onTap: () => _push(context, const AboutPage()),
         ),
       ],
@@ -74,13 +71,13 @@ class _SettingsEntryCard extends StatelessWidget {
   const _SettingsEntryCard({
     required this.icon,
     required this.title,
-    required this.subtitle,
+    this.subtitle,
     required this.onTap,
   });
 
   final IconData icon;
   final String title;
-  final String subtitle;
+  final String? subtitle;
   final VoidCallback onTap;
 
   @override
@@ -91,7 +88,7 @@ class _SettingsEntryCard extends StatelessWidget {
         onTap: onTap,
         borderRadius: BorderRadius.circular(20),
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 14, 12, 14),
+          padding: const EdgeInsets.fromLTRB(16, 16, 12, 16),
           child: Row(
             children: [
               Icon(icon, color: theme.colorScheme.primary),
@@ -101,14 +98,16 @@ class _SettingsEntryCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(title, style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600)),
-                    const SizedBox(height: 2),
-                    Text(
-                      subtitle,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
+                    if (subtitle != null) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        subtitle!,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                        overflow: TextOverflow.ellipsis,
                       ),
-                      overflow: TextOverflow.ellipsis,
-                    ),
+                    ],
                   ],
                 ),
               ),

@@ -211,7 +211,11 @@ class _ImagePreview extends StatelessWidget {
           ),
         ),
         ColoredBox(
-          color: Colors.black.withValues(alpha: settings.imageOverlayOpacity),
+          color:
+              (Theme.of(context).brightness == Brightness.light
+                      ? Colors.white
+                      : Colors.black)
+                  .withValues(alpha: settings.imageOverlayOpacity),
         ),
       ],
     );

@@ -235,12 +235,110 @@ void main() {
   });
 
   group('ThemeMode 持久化', () {
-    test('纯逻辑解析未知值回退跟随系统', () {
+    test('纯逻辑解析未知值回退跟随系统，并识别跟随壁纸标记', () {
       expect(themeModeFromStorage('light'), ThemeMode.light);
       expect(themeModeFromStorage('dark'), ThemeMode.dark);
       expect(themeModeFromStorage('system'), ThemeMode.system);
+      expect(themeModeFromStorage('wallpaper'), ThemeMode.system);
       expect(themeModeFromStorage(null), ThemeMode.system);
       expect(themeModeFromStorage('oops'), ThemeMode.system);
+      expect(followWallpaperFromStorage('wallpaper'), isTrue);
+      expect(followWallpaperFromStorage('dark'), isFalse);
+      expect(followWallpaperFromStorage(null), isFalse);
+    });
+
+    test('跟随壁纸模式与亮暗模式可互相切换并持久化', () async {
+      SharedPreferences.setMockInitialValues({
+        themeModeStorageKey: 'wallpaper',
+      });
+      final controller = ThemeSettingsController(autoLoad: false);
+      addTearDown(controller.dispose);
+
+      await controller.load();
+      expect(controller.followWallpaper, isTrue);
+      expect(controller.themeMode, ThemeMode.system);
+
+      await controller.setBrightnessMode(ThemeMode.light);
+      expect(controller.followWallpaper, isFalse);
+      expect(controller.themeMode, ThemeMode.light);
+
+      final preferences = await SharedPreferences.getInstance();
+      expect(preferences.getString(themeModeStorageKey), 'light');
+
+      await controller.setFollowWallpaper();
+      expect(controller.followWallpaper, isTrue);
+      expect(
+        preferences.getString(themeModeStorageKey),
+        themeModeWallpaperValue,
+      );
+    });
+
+    test('自适应遮罩：深色壁纸在浅色模式需白遮罩，浅色壁纸在深色模式需黑遮罩', () {
+      final darkWallpaper = BackgroundReadability.forColor(
+        const Color(0xFF101418),
+      );
+      expect(darkWallpaper.lightVeilOpacity, greaterThan(0.5));
+      expect(darkWallpaper.darkVeilOpacity, 0);
+
+      final lightWallpaper = BackgroundReadability.forColor(
+        const Color(0xFFF5F7FA),
+      );
+      expect(lightWallpaper.lightVeilOpacity, 0);
+      expect(lightWallpaper.darkVeilOpacity, greaterThan(0.5));
+    });
+
+    testWidgets('WallpaperRegion 默认保留亮暗模式，仅在跟随壁纸时覆盖对比度主题', (tester) async {
+      final darkWallpaper = BackgroundReadability.forColor(
+        const Color(0xFF0A0A0A),
+      );
+      late ThemeData capturedTheme;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildNierTheme(Brightness.light, AppThemeSettings.defaults()),
+          home: WallpaperReadability(
+            value: darkWallpaper,
+            followWallpaper: false,
+            child: WallpaperRegion(
+              child: Builder(
+                builder: (context) {
+                  capturedTheme = Theme.of(context);
+                  return const Text('probe');
+                },
+              ),
+            ),
+          ),
+        ),
+      );
+      // 非跟随壁纸模式下，即便壁纸是纯黑，浅色模式的卡片与文字依然保持浅色主题。
+      expect(capturedTheme.brightness, Brightness.light);
+      expect(
+        capturedTheme.colorScheme.onSurface.computeLuminance(),
+        lessThan(0.2),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildNierTheme(Brightness.light, AppThemeSettings.defaults()),
+          home: WallpaperReadability(
+            value: darkWallpaper,
+            followWallpaper: true,
+            child: WallpaperRegion(
+              child: Builder(
+                builder: (context) {
+                  capturedTheme = Theme.of(context);
+                  return const Text('probe');
+                },
+              ),
+            ),
+          ),
+        ),
+      );
+      // 开启跟随壁纸后，纯黑壁纸会将文字切换为白色，卡片切换为深色 scrim。
+      expect(
+        capturedTheme.textTheme.bodyMedium?.color,
+        const Color(0xFFFFFFFF),
+      );
     });
 
     test('控制器从 SharedPreferences 加载并写回主题模式与设置', () async {
