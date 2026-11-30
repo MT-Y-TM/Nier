@@ -295,7 +295,6 @@ abstract final class RuleValidator {
   static String? _domainError(String payload, {required bool suffix}) {
     if (payload.isEmpty) return '域名不能为空';
     if (payload.contains(RegExp(r'\s'))) return '域名不能包含空格';
-    if (payload.contains('/')) return '域名不能包含斜杠';
     if (payload.contains(':')) return '域名不能包含端口';
     if (payload.contains('*')) {
       return suffix ? '域名后缀不支持通配符，请用 DOMAIN-WILDCARD' : 'DOMAIN 不支持通配符，请用 DOMAIN-WILDCARD';

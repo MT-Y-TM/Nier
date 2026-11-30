@@ -7,6 +7,7 @@ import '../../providers.dart';
 final proxiesProvider = FutureProvider.autoDispose<List<ProxyGroup>>((ref) async {
   final state = ref.watch(coreControllerProvider.select((s) => s.status.state));
   if (state != CoreState.running) return const [];
+  ref.watch(proxiesRefreshTickProvider);
   return ref.watch(bridgeProvider).queryProxies();
 });
 

@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../providers.dart';
 import '../../services/app_performance_settings.dart';
+import '../../services/auto_select.dart';
 import '../../services/health_check_settings.dart';
 import '../../ui/app_layout.dart';
 import '../update/update_page.dart';
@@ -86,6 +87,17 @@ class SettingsPage extends ConsumerWidget {
                 ),
               ],
             ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Card(
+          child: SwitchListTile(
+            value: ref.watch(autoSelectLowestDelayProvider),
+            onChanged: (value) =>
+                ref.read(autoSelectLowestDelayProvider.notifier).setEnabled(value),
+            secondary: Icon(Icons.bolt_outlined, color: theme.colorScheme.primary),
+            title: const Text('连接后自动选择最低延迟节点'),
+            subtitle: const Text('连接成功后自动测速，并为每个手动选择分组切换到延迟最低的可用节点'),
           ),
         ),
         const SizedBox(height: 10),

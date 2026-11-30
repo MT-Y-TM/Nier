@@ -8,6 +8,7 @@ import '../core/bridge.dart';
 import '../core/effective_node.dart';
 import '../core/models.dart';
 import 'features/proxies/proxies_providers.dart';
+import '../services/auto_select.dart';
 import '../services/health_check_settings.dart';
 import '../services/profile_store.dart';
 import '../services/proxy_selection_store.dart';
@@ -101,16 +102,25 @@ class CoreRuntimeState {
 
 final coreControllerProvider =
     StateNotifierProvider<CoreController, CoreRuntimeState>(
-  (ref) => CoreController(ref.watch(bridgeProvider)),
+  (ref) => CoreController(
+    ref.watch(bridgeProvider),
+    onProxiesChanged: () => ref.read(proxiesRefreshTickProvider.notifier).state++,
+  ),
 );
 
+/// 后台自动切换节点后递增，让代理列表重新查询。
+final StateProvider<int> proxiesRefreshTickProvider = StateProvider<int>((ref) => 0);
+
 class CoreController extends StateNotifier<CoreRuntimeState> {
-  CoreController(this._bridge) : super(const CoreRuntimeState()) {
+  CoreController(this._bridge, {this.onProxiesChanged}) : super(const CoreRuntimeState()) {
     _subscription = _bridge.events().listen(_onEvent);
     refresh();
   }
 
   final NierBridge _bridge;
+
+  /// 后台自动切换节点后通知界面刷新代理列表。
+  final void Function()? onProxiesChanged;
   StreamSubscription<Map<String, dynamic>>? _subscription;
 
   Future<void> refresh() async {
@@ -180,7 +190,7 @@ class CoreController extends StateNotifier<CoreRuntimeState> {
       state = state.copyWith(busy: false);
       await refresh();
       await _restoreProxySelections(profile);
-      unawaited(_quickLatencyCheck());
+      unawaited(_quickLatencyCheck(profile));
       return true;
     } catch (e) {
       state = state.copyWith(busy: false, message: '启动异常: $e');
@@ -239,12 +249,24 @@ class CoreController extends StateNotifier<CoreRuntimeState> {
     }
   }
   /// 连接成功后后台主动做一次并发延迟检测，尽快得到可用节点延迟。
-  Future<void> _quickLatencyCheck() async {
+  ///
+  /// 开启「自动选择最低延迟节点」时，测速完成后为每个 select 分组切换到延迟最低的节点。
+  Future<void> _quickLatencyCheck(Profile profile) async {
     try {
       final concurrency = await healthCheckConcurrencyFromPrefs();
-      await _bridge.healthCheck(concurrency: concurrency);
+      final groups = await _bridge.healthCheck(concurrency: concurrency);
+      if (!await autoSelectEnabledFromPrefs()) return;
+
+      final plan = planLowestDelaySelections(groups);
+      if (plan.isEmpty) return;
+      final store = await ProxySelectionStore.instance();
+      for (final entry in plan.entries) {
+        final ok = await _bridge.selectProxy(entry.key, entry.value);
+        if (ok) await store.save(profile.id, entry.key, entry.value);
+      }
+      onProxiesChanged?.call();
     } catch (_) {
-      // 自动测速失败不影响连接
+      // 自动测速/选择失败不影响连接
     }
   }
 

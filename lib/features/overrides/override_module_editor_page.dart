@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:yaml/yaml.dart';
 
 import '../../models/override_module.dart';
 import '../../providers.dart';
 import '../../theme_system/theme_system.dart';
+import '../../services/clash_rule_format.dart';
 import '../../services/config_composer.dart';
 import '../../services/override_store.dart';
 import '../../services/profile_store.dart';
@@ -380,6 +382,8 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
         const SizedBox(height: 12),
         _buildQuickFill(),
         const SizedBox(height: 12),
+        _buildClashInteropCard(),
+        const SizedBox(height: 12),
         _buildRuleSearchCard(),
         const SizedBox(height: 16),
         _RuleBatchField(
@@ -409,6 +413,216 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
           knownTargets: knownTargets,
         ),
       ],
+    );
+  }
+
+  Widget _buildClashInteropCard() {
+    final theme = Theme.of(context);
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Clash Verge / Clash Party 互通',
+                style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600)),
+            const SizedBox(height: 4),
+            Text(
+              '导入：粘贴带 rules: 的完整块或仅规则行；导出：按 Party / Verge 标准格式输出。',
+              style: theme.textTheme.bodySmall
+                  ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+            ),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                FilledButton.tonalIcon(
+                  key: const Key('clash-import-button'),
+                  onPressed: _showClashImportDialog,
+                  icon: const Icon(Icons.file_download_outlined),
+                  label: const Text('导入规则'),
+                ),
+                OutlinedButton.icon(
+                  key: const Key('clash-export-button'),
+                  onPressed: _showClashExportDialog,
+                  icon: const Icon(Icons.file_upload_outlined),
+                  label: const Text('导出规则'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showClashImportDialog() async {
+    final inputCtrl = TextEditingController();
+    var prepend = true;
+    final applied = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setLocal) {
+          final parsed = ClashRuleFormatter.parse(inputCtrl.text);
+          final count = parsed.where((r) => !r.startsWith('#')).length;
+          return AlertDialog(
+            title: const Text('导入 Clash 规则'),
+            content: SizedBox(
+              width: double.maxFinite,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    TextField(
+                      key: const Key('clash-import-input'),
+                      controller: inputCtrl,
+                      minLines: 6,
+                      maxLines: 12,
+                      onChanged: (_) => setLocal(() {}),
+                      style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+                      decoration: const InputDecoration(
+                        border: OutlineInputBorder(),
+                        hintText: "rules:\n  - 'DOMAIN-SUFFIX,example.com,DIRECT'\n或直接粘贴规则行",
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    SegmentedButton<bool>(
+                      segments: const [
+                        ButtonSegment(value: true, label: Text('前置规则')),
+                        ButtonSegment(value: false, label: Text('追加规则')),
+                      ],
+                      selected: {prepend},
+                      onSelectionChanged: (v) => setLocal(() => prepend = v.first),
+                    ),
+                    const SizedBox(height: 8),
+                    Text('识别到 $count 条规则'),
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext, false),
+                child: const Text('取消'),
+              ),
+              FilledButton(
+                key: const Key('clash-import-confirm'),
+                onPressed: count == 0 ? null : () => Navigator.pop(dialogContext, true),
+                child: const Text('导入'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    final rules = ClashRuleFormatter.parse(inputCtrl.text);
+    inputCtrl.dispose();
+    if (applied != true || !mounted) return;
+
+    final controller = prepend ? _rulesPrependCtrl : _rulesAppendCtrl;
+    final existing = _splitLines(controller.text);
+    final existingSet = existing.toSet();
+    final fresh = <String>[];
+    var duplicates = 0;
+    for (final rule in rules) {
+      if (!rule.startsWith('#') && (existingSet.contains(rule) || fresh.contains(rule))) {
+        duplicates++;
+        continue;
+      }
+      fresh.add(rule);
+    }
+    final invalid = fresh
+        .where((r) => !r.startsWith('#') && RuleValidator.errorFor(r) != null)
+        .length;
+    setState(() {
+      controller.text = [...existing, ...fresh].join('\n');
+    });
+    final added = fresh.where((r) => !r.startsWith('#')).length;
+    _snack('已导入 $added 条规则到${prepend ? '前置' : '追加'}规则'
+        '${duplicates > 0 ? '，跳过重复 $duplicates 条' : ''}'
+        '${invalid > 0 ? '，$invalid 条语法有误已标红' : ''}');
+  }
+
+  Future<void> _showClashExportDialog() async {
+    var format = ClashRuleFormat.party;
+    var scope = 'all';
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setLocal) {
+          final rules = <String>[
+            if (scope == 'all' || scope == 'prepend') ..._splitLines(_rulesPrependCtrl.text),
+            if (scope == 'all' || scope == 'append') ..._splitLines(_rulesAppendCtrl.text),
+          ];
+          final output = ClashRuleFormatter.format(rules, format);
+          return AlertDialog(
+            title: const Text('导出为 Clash 规则'),
+            content: SizedBox(
+              width: double.maxFinite,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SegmentedButton<ClashRuleFormat>(
+                      segments: [
+                        for (final f in ClashRuleFormat.values)
+                          ButtonSegment(value: f, label: Text(f.label)),
+                      ],
+                      selected: {format},
+                      onSelectionChanged: (v) => setLocal(() => format = v.first),
+                    ),
+                    const SizedBox(height: 8),
+                    SegmentedButton<String>(
+                      segments: const [
+                        ButtonSegment(value: 'all', label: Text('全部')),
+                        ButtonSegment(value: 'prepend', label: Text('前置')),
+                        ButtonSegment(value: 'append', label: Text('追加')),
+                      ],
+                      selected: {scope},
+                      onSelectionChanged: (v) => setLocal(() => scope = v.first),
+                    ),
+                    const SizedBox(height: 10),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        border: Border.all(color: Theme.of(context).dividerColor),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: SelectableText(
+                        output,
+                        key: const Key('clash-export-output'),
+                        style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: const Text('关闭'),
+              ),
+              FilledButton.icon(
+                key: const Key('clash-export-copy'),
+                onPressed: rules.isEmpty
+                    ? null
+                    : () async {
+                        await Clipboard.setData(ClipboardData(text: output));
+                        if (dialogContext.mounted) Navigator.pop(dialogContext);
+                        _snack('已复制 ${format.label} 格式规则（${rules.where((r) => !r.startsWith('#')).length} 条）');
+                      },
+                icon: const Icon(Icons.copy),
+                label: const Text('复制'),
+              ),
+            ],
+          );
+        },
+      ),
     );
   }
 
