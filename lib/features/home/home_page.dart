@@ -9,6 +9,7 @@ import '../../services/runtime_actions.dart';
 import '../../ui/app_layout.dart';
 import '../profiles/import_sheet.dart';
 import '../profiles/profiles_page.dart';
+import '../profiles/subscription_quota_bar.dart';
 
 /// 首页：连接开关、模式切换、实时流量与当前配置。
 class HomePage extends ConsumerStatefulWidget {
@@ -470,6 +471,13 @@ class _ProfileCard extends StatelessWidget {
               ),
             ),
             if (profile != null) ...[
+              if (profile!.userInfo?.hasQuota == true) ...[
+                const SizedBox(height: 12),
+                Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: SubscriptionQuotaBar(userInfo: profile!.userInfo!),
+                ),
+              ],
               const SizedBox(height: 12),
               const Divider(height: 1),
               const SizedBox(height: 12),

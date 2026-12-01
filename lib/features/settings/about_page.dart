@@ -4,6 +4,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../providers.dart';
 import '../../ui/app_layout.dart';
+import '../easter_egg/easter_egg.dart';
 import '../update/app_update_controller.dart';
 import '../update/update_settings_card.dart';
 
@@ -30,13 +31,16 @@ class AboutPage extends ConsumerWidget {
                 children: [
                   Row(
                     children: [
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(18),
-                        child: Image.asset(
-                          'assests/app_logo.png',
-                          width: 68,
-                          height: 68,
-                          fit: BoxFit.cover,
+                      EasterEggSlot(
+                        slot: EasterEggRegistry.slotAboutLogo,
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(18),
+                          child: Image.asset(
+                            'assests/app_logo.png',
+                            width: 68,
+                            height: 68,
+                            fit: BoxFit.cover,
+                          ),
                         ),
                       ),
                       const SizedBox(width: 14),

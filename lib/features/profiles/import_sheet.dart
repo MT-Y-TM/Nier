@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 
+import '../../models/subscription_userinfo.dart';
 import '../../providers.dart';
 import '../../theme_system/theme_system.dart';
 import '../../services/profile_store.dart';
@@ -76,7 +77,15 @@ class _ImportSheetState extends ConsumerState<_ImportSheet> {
       final name = _nameController.text.trim().isNotEmpty
           ? _nameController.text.trim()
           : _nameFromResponse(response.headers, url);
-      final profile = await store.addFromYaml(content, name: name, url: url, type: 'url');
+      final userInfo =
+          SubscriptionUserInfo.parse(response.headers['subscription-userinfo']);
+      final profile = await store.addFromYaml(
+        content,
+        name: name,
+        url: url,
+        type: 'url',
+        userInfo: userInfo,
+      );
       await _finish(profile);
     } catch (e) {
       _toast('导入失败: $e');

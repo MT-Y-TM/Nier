@@ -6,10 +6,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models.dart';
+import '../../models/subscription_userinfo.dart';
 import '../../providers.dart';
 import '../../ui/app_layout.dart';
 import '../../services/profile_store.dart';
 import 'import_sheet.dart';
+import 'subscription_quota_bar.dart';
 
 /// 配置管理页：导入、切换、刷新订阅、查看与删除配置。
 class ProfilesPage extends ConsumerStatefulWidget {
@@ -43,13 +45,17 @@ class _ProfilesPageState extends ConsumerState<ProfilesPage> {
     try {
       final running =
           ref.read(coreControllerProvider).status.state == CoreState.running;
-      final content = await _fetchSubscription(
+      final fetched = await _fetchSubscription(
         url,
         useProxy: profile.refreshUseProxy && running,
       );
 
       final store = await ProfileStore.instance();
-      await store.saveOriginal(profile, content);
+      await store.saveOriginal(
+        profile,
+        fetched.content,
+        userInfo: fetched.userInfo,
+      );
       if (!mounted) return;
       ref.invalidate(profilesProvider);
 
@@ -65,7 +71,10 @@ class _ProfilesPageState extends ConsumerState<ProfilesPage> {
     }
   }
 
-  Future<String> _fetchSubscription(String url, {required bool useProxy}) async {
+  Future<({String content, SubscriptionUserInfo? userInfo})> _fetchSubscription(
+    String url, {
+    required bool useProxy,
+  }) async {
     if (!useProxy) return _fetchSubscriptionOnce(url, proxy: false);
     try {
       return await _fetchSubscriptionOnce(url, proxy: true);
@@ -74,7 +83,10 @@ class _ProfilesPageState extends ConsumerState<ProfilesPage> {
     }
   }
 
-  Future<String> _fetchSubscriptionOnce(String url, {required bool proxy}) async {
+  Future<({String content, SubscriptionUserInfo? userInfo})> _fetchSubscriptionOnce(
+    String url, {
+    required bool proxy,
+  }) async {
     final client = io.HttpClient();
     if (proxy) {
       client.findProxy = (_) => 'PROXY 127.0.0.1:7890';
@@ -88,6 +100,9 @@ class _ProfilesPageState extends ConsumerState<ProfilesPage> {
       if (response.statusCode < 200 || response.statusCode >= 300) {
         throw Exception('HTTP ${response.statusCode}');
       }
+      final userInfo = SubscriptionUserInfo.parse(
+        response.headers.value('subscription-userinfo'),
+      );
       var content = utf8.decode(bytes, allowMalformed: true);
       final trimmed = content.trim();
       if (trimmed.isEmpty) {
@@ -106,7 +121,7 @@ class _ProfilesPageState extends ConsumerState<ProfilesPage> {
           // 不是 Base64，按原文处理
         }
       }
-      return content;
+      return (content: content, userInfo: userInfo);
     } finally {
       client.close(force: true);
     }
@@ -430,6 +445,10 @@ class _ProfileTile extends StatelessWidget {
                   ),
                 ],
               ),
+              if (profile.userInfo?.hasQuota == true) ...[
+                const SizedBox(height: 10),
+                SubscriptionQuotaBar(userInfo: profile.userInfo!),
+              ],
               Row(
                 mainAxisAlignment: MainAxisAlignment.end,
                 children: [

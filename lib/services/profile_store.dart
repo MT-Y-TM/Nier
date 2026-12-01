@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'package:yaml/yaml.dart';
 
+import '../models/subscription_userinfo.dart';
 import 'config_composer.dart';
 import 'override_store.dart';
 import 'package:path_provider/path_provider.dart';
@@ -31,6 +32,9 @@ class Profile {
   final int refreshIntervalMinutes;
   final bool refreshUseProxy;
 
+  /// 订阅流量配额信息（来自 `subscription-userinfo` 响应头）。
+  final SubscriptionUserInfo? userInfo;
+
   const Profile({
     required this.id,
     required this.name,
@@ -42,6 +46,7 @@ class Profile {
     this.autoRefresh = false,
     this.refreshIntervalMinutes = 30,
     this.refreshUseProxy = true,
+    this.userInfo,
   });
 
   String get originalPath => p.join(dirPath, 'config.yaml');
@@ -59,6 +64,7 @@ class Profile {
     bool? autoRefresh,
     int? refreshIntervalMinutes,
     bool? refreshUseProxy,
+    SubscriptionUserInfo? userInfo,
   }) {
     return Profile(
       id: id,
@@ -71,6 +77,7 @@ class Profile {
       autoRefresh: autoRefresh ?? this.autoRefresh,
       refreshIntervalMinutes: refreshIntervalMinutes ?? this.refreshIntervalMinutes,
       refreshUseProxy: refreshUseProxy ?? this.refreshUseProxy,
+      userInfo: userInfo ?? this.userInfo,
     );
   }
 
@@ -84,6 +91,7 @@ class Profile {
         'autoRefresh': autoRefresh,
         'refreshIntervalMinutes': refreshIntervalMinutes,
         'refreshUseProxy': refreshUseProxy,
+        if (userInfo != null) 'userInfo': userInfo!.toJson(),
       };
 
   static Profile fromMeta(String dirPath, Map<String, dynamic> meta) {
@@ -103,6 +111,7 @@ class Profile {
       autoRefresh: meta['autoRefresh'] as bool? ?? false,
       refreshIntervalMinutes: intervalMinutes.clamp(1, 10080),
       refreshUseProxy: meta['refreshUseProxy'] as bool? ?? true,
+      userInfo: SubscriptionUserInfo.fromJson(meta['userInfo']),
     );
   }
 }
@@ -151,6 +160,7 @@ class ProfileStore {
     String? name,
     String? url,
     String type = 'manual',
+    SubscriptionUserInfo? userInfo,
   }) async {
     final id = DateTime.now().millisecondsSinceEpoch.toString();
     final dir = Directory(p.join(root.path, id));
@@ -162,6 +172,7 @@ class ProfileStore {
       url: url,
       updatedAt: DateTime.now(),
       dirPath: dir.path,
+      userInfo: userInfo,
     );
     await File(p.join(dir.path, 'config.yaml')).writeAsString(yaml);
     await File(p.join(dir.path, 'meta.json')).writeAsString(jsonEncode(profile.toMeta()));
@@ -189,6 +200,7 @@ class ProfileStore {
       autoRefresh: trimmedUrl.isEmpty ? false : (autoRefresh ?? profile.autoRefresh),
       refreshIntervalMinutes: (refreshIntervalMinutes ?? profile.refreshIntervalMinutes).clamp(1, 10080),
       refreshUseProxy: refreshUseProxy ?? profile.refreshUseProxy,
+      userInfo: profile.userInfo,
     );
     await saveMeta(updated);
     return updated;
@@ -198,9 +210,18 @@ class ProfileStore {
     await File(profile.metaPath).writeAsString(jsonEncode(profile.toMeta()));
   }
 
-  Future<void> saveOriginal(Profile profile, String yaml) async {
+  Future<void> saveOriginal(
+    Profile profile,
+    String yaml, {
+    SubscriptionUserInfo? userInfo,
+  }) async {
     await File(profile.originalPath).writeAsString(yaml);
-    await saveMeta(profile.copyWith(updatedAt: DateTime.now()));
+    await saveMeta(
+      profile.copyWith(
+        updatedAt: DateTime.now(),
+        userInfo: userInfo ?? profile.userInfo,
+      ),
+    );
   }
 
   Future<void> saveOverride(Profile profile, String? yaml) async {

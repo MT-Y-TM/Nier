@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/models.dart';
+import '../models/subscription_userinfo.dart';
 import '../providers.dart';
 import 'auto_select.dart';
 import 'automation_settings.dart';
@@ -85,11 +86,15 @@ class AutomationScheduler {
         }
         _lastProfileRefresh[profile.id] = now;
         try {
-          final content = await _fetchSubscription(
+          final fetched = await _fetchSubscription(
             url,
             useProxy: profile.refreshUseProxy && running,
           );
-          await store.saveOriginal(profile, content);
+          await store.saveOriginal(
+            profile,
+            fetched.content,
+            userInfo: fetched.userInfo,
+          );
           anyRefreshed = true;
           if (profile.id == currentId) refreshedCurrent = profile;
         } catch (error) {
@@ -107,7 +112,10 @@ class AutomationScheduler {
     }
   }
 
-  Future<String> _fetchSubscription(String url, {required bool useProxy}) async {
+  Future<({String content, SubscriptionUserInfo? userInfo})> _fetchSubscription(
+    String url, {
+    required bool useProxy,
+  }) async {
     if (!useProxy) return _fetchSubscriptionOnce(url, proxy: false);
     try {
       return await _fetchSubscriptionOnce(url, proxy: true);
@@ -117,7 +125,10 @@ class AutomationScheduler {
     }
   }
 
-  Future<String> _fetchSubscriptionOnce(String url, {required bool proxy}) async {
+  Future<({String content, SubscriptionUserInfo? userInfo})> _fetchSubscriptionOnce(
+    String url, {
+    required bool proxy,
+  }) async {
     final client = HttpClient();
     if (proxy) {
       client.findProxy = (_) => 'PROXY 127.0.0.1:7890';
@@ -131,6 +142,9 @@ class AutomationScheduler {
       if (response.statusCode < 200 || response.statusCode >= 300) {
         throw Exception('HTTP ${response.statusCode}');
       }
+      final userInfo = SubscriptionUserInfo.parse(
+        response.headers.value('subscription-userinfo'),
+      );
       var content = utf8.decode(bytes, allowMalformed: true).trim();
       if (content.isEmpty) throw Exception('订阅内容为空');
       if (!content.contains('proxies:') && !content.contains('proxy-groups:')) {
@@ -146,7 +160,7 @@ class AutomationScheduler {
           // 不是 Base64，按原文处理
         }
       }
-      return content;
+      return (content: content, userInfo: userInfo);
     } finally {
       client.close(force: true);
     }
