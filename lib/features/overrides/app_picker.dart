@@ -1,3 +1,4 @@
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -38,6 +39,7 @@ class _InstalledAppPickerSheetState
   final Map<String, Future<Uint8List?>> _iconCache = {};
   List<InstalledApp> _apps = const [];
   late final Set<String> _selected = {...widget.initial};
+  late final Set<String> _pinnedOnEnter = {...widget.initial};
   bool _loading = true;
   bool _showSystem = false;
   String? _error;
@@ -45,7 +47,7 @@ class _InstalledAppPickerSheetState
   @override
   void initState() {
     super.initState();
-    _load();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _load());
   }
 
   @override
@@ -57,9 +59,11 @@ class _InstalledAppPickerSheetState
   Future<void> _load() async {
     try {
       final raw = await ref.read(bridgeProvider).listInstalledApps();
+      final pinned = _pinnedOnEnter;
+      final apps = await Isolate.run(() => InstalledApp.parseAndSort(raw, pinned));
       if (!mounted) return;
       setState(() {
-        _apps = InstalledApp.parseList(raw);
+        _apps = apps;
         _loading = false;
       });
     } catch (error) {
@@ -134,9 +138,23 @@ class _InstalledAppPickerSheetState
         ),
       ),
       if (_loading)
-        const Padding(
-          padding: EdgeInsets.all(32),
-          child: Center(child: CircularProgressIndicator()),
+        Padding(
+          padding: const EdgeInsets.all(32),
+          child: Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const CircularProgressIndicator(),
+                const SizedBox(height: 12),
+                Text(
+                  '正在加载应用列表…',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
         )
       else if (_error != null)
         Padding(

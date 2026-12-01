@@ -4,7 +4,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../providers.dart';
 import '../../services/app_routing_settings.dart';
 import '../../ui/app_layout.dart';
-import '../update/update_page.dart';
 import 'about_page.dart';
 import 'advanced_features_page.dart';
 import 'app_routing_page.dart';
@@ -44,12 +43,6 @@ class SettingsPage extends ConsumerWidget {
           icon: Icons.tune,
           title: '高级功能',
           onTap: () => _push(context, const AdvancedFeaturesPage()),
-        ),
-        const SizedBox(height: 10),
-        _SettingsEntryCard(
-          icon: Icons.system_update_alt_outlined,
-          title: '应用更新',
-          onTap: () => _push(context, const UpdatePage()),
         ),
         const SizedBox(height: 10),
         _SettingsEntryCard(

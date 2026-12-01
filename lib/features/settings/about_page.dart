@@ -5,6 +5,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../providers.dart';
 import '../../ui/app_layout.dart';
 import '../update/app_update_controller.dart';
+import '../update/update_settings_card.dart';
 
 /// 关于页面：应用版本、内核信息与说明。
 class AboutPage extends ConsumerWidget {
@@ -98,6 +99,8 @@ class AboutPage extends ConsumerWidget {
               ),
             ),
           ),
+          const SizedBox(height: 14),
+          const UpdateSettingsCard(),
         ],
       ),
     );

@@ -9,7 +9,6 @@ import '../../core/models.dart';
 import '../../providers.dart';
 import '../../ui/app_layout.dart';
 import '../../services/profile_store.dart';
-import '../settings/advanced_features_page.dart';
 import 'import_sheet.dart';
 
 /// 配置管理页：导入、切换、刷新订阅、查看与删除配置。
@@ -95,13 +94,6 @@ class _ProfilesPageState extends ConsumerState<ProfilesPage> {
       appBar: AppBar(
         title: const Text('配置管理'),
         actions: [
-          IconButton(
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => const AdvancedFeaturesPage()),
-            ),
-            icon: const Icon(Icons.schedule),
-            tooltip: '定时刷新设置',
-          ),
           IconButton(
             onPressed: () => showImportSheet(context, ref),
             icon: const Icon(Icons.add),
@@ -189,47 +181,98 @@ class _ProfilesPageState extends ConsumerState<ProfilesPage> {
     );
   }
 
+  static const _refreshIntervals = [1, 3, 6, 12, 24];
+
   Future<void> _editProfile(Profile profile) async {
     final nameCtrl = TextEditingController(text: profile.name);
     final urlCtrl = TextEditingController(text: profile.url ?? '');
+    var autoRefresh = profile.autoRefresh;
+    var intervalHours = _refreshIntervals.contains(profile.refreshIntervalHours)
+        ? profile.refreshIntervalHours
+        : 6;
+    var useProxy = profile.refreshUseProxy;
+
     final saved = await showDialog<bool>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('编辑订阅配置'),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: nameCtrl,
-                decoration: const InputDecoration(
-                  labelText: '配置名称',
-                  border: OutlineInputBorder(),
-                ),
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setLocal) {
+          final hasUrl = urlCtrl.text.trim().isNotEmpty;
+          return AlertDialog(
+            title: const Text('编辑订阅配置'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextField(
+                    controller: nameCtrl,
+                    decoration: const InputDecoration(
+                      labelText: '配置名称',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: urlCtrl,
+                    keyboardType: TextInputType.url,
+                    onChanged: (_) => setLocal(() {}),
+                    decoration: const InputDecoration(
+                      labelText: '订阅链接（留空表示本地配置）',
+                      hintText: 'https://example.com/subscribe',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  if (hasUrl) ...[
+                    const SizedBox(height: 8),
+                    SwitchListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      value: autoRefresh,
+                      onChanged: (value) => setLocal(() => autoRefresh = value),
+                      title: const Text('定时自动刷新'),
+                    ),
+                    if (autoRefresh) ...[
+                      ListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('刷新周期'),
+                        trailing: DropdownButton<int>(
+                          value: intervalHours,
+                          items: [
+                            for (final hours in _refreshIntervals)
+                              DropdownMenuItem(
+                                value: hours,
+                                child: Text('$hours 小时'),
+                              ),
+                          ],
+                          onChanged: (value) {
+                            if (value != null) setLocal(() => intervalHours = value);
+                          },
+                        ),
+                      ),
+                      SwitchListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        value: useProxy,
+                        onChanged: (value) => setLocal(() => useProxy = value),
+                        title: const Text('使用代理更新'),
+                      ),
+                    ],
+                  ],
+                ],
               ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: urlCtrl,
-                keyboardType: TextInputType.url,
-                decoration: const InputDecoration(
-                  labelText: '订阅链接（留空表示本地配置）',
-                  hintText: 'https://example.com/subscribe',
-                  border: OutlineInputBorder(),
-                ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext, false),
+                child: const Text('取消'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(dialogContext, true),
+                child: const Text('保存'),
               ),
             ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('保存'),
-          ),
-        ],
+          );
+        },
       ),
     );
     if (saved != true) {
@@ -251,6 +294,9 @@ class _ProfilesPageState extends ConsumerState<ProfilesPage> {
         profile,
         name: newName,
         url: newUrl,
+        autoRefresh: autoRefresh,
+        refreshIntervalHours: intervalHours,
+        refreshUseProxy: useProxy,
       );
       ref.invalidate(profilesProvider);
       if (newUrl.isNotEmpty && newUrl != (profile.url ?? '')) {
@@ -344,8 +390,10 @@ class _ProfileTile extends StatelessWidget {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      '${_typeLabel(profile.type)} · ${_formatTime(profile.updatedAt)}',
+                      '${_typeLabel(profile.type)} · ${_formatTime(profile.updatedAt)}'
+                      '${profile.autoRefresh ? ' · 每${profile.refreshIntervalHours}h自动刷新' : ''}',
                       style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+                      overflow: TextOverflow.ellipsis,
                     ),
                   ],
                 ),

@@ -1,3 +1,4 @@
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -23,6 +24,7 @@ class _AppRoutingPageState extends ConsumerState<AppRoutingPage> {
   List<InstalledApp> _apps = const [];
   late AppRoutingMode _mode;
   late Set<String> _selected;
+  late final Set<String> _pinnedOnEnter;
   bool _showSystem = false;
   bool _loading = true;
   bool _saving = false;
@@ -34,7 +36,9 @@ class _AppRoutingPageState extends ConsumerState<AppRoutingPage> {
     final settings = ref.read(appRoutingSettingsProvider);
     _mode = settings.mode;
     _selected = {...settings.packages};
-    _loadApps();
+    _pinnedOnEnter = {...settings.packages};
+    // 优先完成页面转场后再在后台与独立 Isolate 中加载应用列表，避免卡顿。
+    WidgetsBinding.instance.addPostFrameCallback((_) => _loadApps());
   }
 
   @override
@@ -46,7 +50,8 @@ class _AppRoutingPageState extends ConsumerState<AppRoutingPage> {
   Future<void> _loadApps() async {
     try {
       final raw = await ref.read(bridgeProvider).listInstalledApps();
-      final apps = InstalledApp.parseList(raw);
+      final pinned = _pinnedOnEnter;
+      final apps = await Isolate.run(() => InstalledApp.parseAndSort(raw, pinned));
       if (!mounted) return;
       setState(() {
         _apps = apps;
@@ -128,25 +133,20 @@ class _AppRoutingPageState extends ConsumerState<AppRoutingPage> {
 
   List<Widget> _headerWidgets(List<InstalledApp> apps, bool allSelected, ThemeData theme) {
     return [
-      Card(
-        child: Padding(
-          padding: const EdgeInsets.all(12),
-          child: SizedBox(
-            width: double.infinity,
-            child: SegmentedButton<AppRoutingMode>(
-              segments: const [
-                ButtonSegment(value: AppRoutingMode.off, label: Text('关闭', maxLines: 1)),
-                ButtonSegment(value: AppRoutingMode.allow, label: Text('仅代理所选', maxLines: 1)),
-                ButtonSegment(value: AppRoutingMode.block, label: Text('所选直连', maxLines: 1)),
-              ],
-              showSelectedIcon: false,
-              selected: {_mode},
-              onSelectionChanged: (value) => setState(() => _mode = value.first),
-            ),
-          ),
+      SizedBox(
+        width: double.infinity,
+        child: SegmentedButton<AppRoutingMode>(
+          segments: const [
+            ButtonSegment(value: AppRoutingMode.off, label: Text('关闭', maxLines: 1)),
+            ButtonSegment(value: AppRoutingMode.allow, label: Text('仅代理所选', maxLines: 1)),
+            ButtonSegment(value: AppRoutingMode.block, label: Text('所选直连', maxLines: 1)),
+          ],
+          showSelectedIcon: false,
+          selected: {_mode},
+          onSelectionChanged: (value) => setState(() => _mode = value.first),
         ),
       ),
-      const SizedBox(height: 10),
+      const SizedBox(height: 12),
       TextField(
         controller: _searchCtrl,
         onChanged: (_) => setState(() {}),
@@ -195,9 +195,23 @@ class _AppRoutingPageState extends ConsumerState<AppRoutingPage> {
         ],
       ),
       if (_loading)
-        const Padding(
-          padding: EdgeInsets.all(32),
-          child: Center(child: CircularProgressIndicator()),
+        Padding(
+          padding: const EdgeInsets.all(32),
+          child: Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const CircularProgressIndicator(),
+                const SizedBox(height: 12),
+                Text(
+                  '正在加载应用列表…',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
         )
       else if (_error != null)
         Padding(

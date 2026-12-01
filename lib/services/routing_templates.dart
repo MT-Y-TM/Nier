@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'config_composer.dart';
+
 /// 自定义分流模板：把若干应用/网址指向指定代理组或节点。
 class RoutingTemplate {
   const RoutingTemplate({
@@ -133,3 +135,68 @@ final routingTemplatesProvider =
     StateNotifierProvider<RoutingTemplatesController, List<RoutingTemplate>>(
   (ref) => RoutingTemplatesController(),
 );
+
+/// 从本地读取所有自定义分流模板，供配置合成时自动生效。
+Future<List<RoutingTemplate>> routingTemplatesFromPrefs() async {
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(RoutingTemplatesController.prefsKey);
+    if (raw == null || raw.isEmpty) return const [];
+    final decoded = jsonDecode(raw);
+    if (decoded is! List) return const [];
+    return decoded
+        .whereType<Map<String, dynamic>>()
+        .map(RoutingTemplate.fromJson)
+        .where((template) => template.id.isNotEmpty)
+        .toList();
+  } catch (_) {
+    return const [];
+  }
+}
+
+/// 将自定义分流模板合成为 [OverrideConfig]：
+/// - 单目标：直接生成 `PROCESS-NAME` / `DOMAIN-SUFFIX` 前置规则；
+/// - 多目标：自动生成 `url-test` 分组在这些节点间自动切换可用节点，并将规则指向该分组。
+OverrideConfig composeTemplatesOverride(List<RoutingTemplate> templates) {
+  final rules = <String>[];
+  final groups = <Map<String, dynamic>>[];
+  final usedGroupNames = <String>{};
+
+  for (final template in templates) {
+    if (template.targets.isEmpty) continue;
+    if (template.apps.isEmpty && template.domains.isEmpty) continue;
+
+    final String target;
+    if (template.targets.length == 1) {
+      target = template.targets.first;
+    } else {
+      var groupName = '分流-${template.name}';
+      var suffix = 2;
+      while (usedGroupNames.contains(groupName)) {
+        groupName = '分流-${template.name}-$suffix';
+        suffix++;
+      }
+      usedGroupNames.add(groupName);
+      groups.add({
+        'name': groupName,
+        'type': 'url-test',
+        'proxies': template.targets,
+        'url': 'https://www.gstatic.com/generate_204',
+        'interval': 300,
+        'tolerance': 50,
+      });
+      target = groupName;
+    }
+
+    final singleTarget = RoutingTemplate(
+      id: template.id,
+      name: template.name,
+      apps: template.apps,
+      domains: template.domains,
+      targets: [target],
+    );
+    rules.addAll(singleTarget.buildRules());
+  }
+
+  return OverrideConfig(rulesPrepend: rules, proxyGroups: groups);
+}

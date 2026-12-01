@@ -89,6 +89,18 @@ class InstalledApp {
       return const [];
     }
   }
+
+  /// 解析并按「初始已选置顶，其余按名称升序」排序，适合在独立 Isolate 中执行。
+  static List<InstalledApp> parseAndSort(String raw, Set<String> pinned) {
+    final list = parseList(raw).toList();
+    list.sort((a, b) {
+      final ap = pinned.contains(a.packageName);
+      final bp = pinned.contains(b.packageName);
+      if (ap != bp) return ap ? -1 : 1;
+      return a.label.toLowerCase().compareTo(b.label.toLowerCase());
+    });
+    return List.unmodifiable(list);
+  }
 }
 
 class AppRoutingSettingsController extends StateNotifier<AppRoutingSettings> {

@@ -7,18 +7,14 @@ import '../../core/models.dart';
 import '../../providers.dart';
 import '../../ui/app_layout.dart';
 
-/// 连接排序方式。
-enum ConnectionSort {
-  upSpeedAsc('当前上传 ↑'),
-  upSpeedDesc('当前上传 ↓'),
-  downSpeedAsc('当前下载 ↑'),
-  downSpeedDesc('当前下载 ↓'),
-  uploadTotalAsc('累计上传 ↑'),
-  uploadTotalDesc('累计上传 ↓'),
-  downloadTotalAsc('累计下载 ↑'),
-  downloadTotalDesc('累计下载 ↓');
+/// 连接排序字段。
+enum ConnectionSortField {
+  upSpeed('当前上传'),
+  downSpeed('当前下载'),
+  uploadTotal('累计上传'),
+  downloadTotal('累计下载');
 
-  const ConnectionSort(this.label);
+  const ConnectionSortField(this.label);
   final String label;
 }
 
@@ -34,7 +30,8 @@ class _ConnectionsPageState extends ConsumerState<ConnectionsPage> {
   Timer? _timer;
   ConnectionsSnapshot _snapshot = const ConnectionsSnapshot();
   bool _loading = false;
-  ConnectionSort _sort = ConnectionSort.downloadTotalDesc;
+  ConnectionSortField _sortField = ConnectionSortField.downloadTotal;
+  bool _sortAscending = false;
 
   /// 上一次采样，用于估算每条连接的实时速度（字节/秒）。
   Map<String, ConnectionInfo> _previous = const {};
@@ -111,17 +108,14 @@ class _ConnectionsPageState extends ConsumerState<ConnectionsPage> {
   List<ConnectionInfo> _sorted(List<ConnectionInfo> connections) {
     final list = [...connections];
     int compare(ConnectionInfo a, ConnectionInfo b) {
-      final result = switch (_sort) {
-        ConnectionSort.upSpeedAsc => _speedUp(a).compareTo(_speedUp(b)),
-        ConnectionSort.upSpeedDesc => _speedUp(b).compareTo(_speedUp(a)),
-        ConnectionSort.downSpeedAsc => _speedDown(a).compareTo(_speedDown(b)),
-        ConnectionSort.downSpeedDesc => _speedDown(b).compareTo(_speedDown(a)),
-        ConnectionSort.uploadTotalAsc => a.upload.compareTo(b.upload),
-        ConnectionSort.uploadTotalDesc => b.upload.compareTo(a.upload),
-        ConnectionSort.downloadTotalAsc => a.download.compareTo(b.download),
-        ConnectionSort.downloadTotalDesc => b.download.compareTo(a.download),
+      final asc = switch (_sortField) {
+        ConnectionSortField.upSpeed => _speedUp(a).compareTo(_speedUp(b)),
+        ConnectionSortField.downSpeed => _speedDown(a).compareTo(_speedDown(b)),
+        ConnectionSortField.uploadTotal => a.upload.compareTo(b.upload),
+        ConnectionSortField.downloadTotal => a.download.compareTo(b.download),
       };
-      return result != 0 ? result : a.title.compareTo(b.title);
+      final directed = _sortAscending ? asc : -asc;
+      return directed != 0 ? directed : a.title.compareTo(b.title);
     }
 
     list.sort(compare);
@@ -166,41 +160,68 @@ class _ConnectionsPageState extends ConsumerState<ConnectionsPage> {
             style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
           ),
           const SizedBox(height: 8),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: PopupMenuButton<ConnectionSort>(
-              tooltip: '连接排序',
-              initialValue: _sort,
-              onSelected: (value) => setState(() => _sort = value),
-              itemBuilder: (context) => [
-                for (final value in ConnectionSort.values)
-                  PopupMenuItem<ConnectionSort>(
-                    value: value,
-                    child: Row(
-                      children: [
-                        Expanded(child: Text(value.label)),
-                        if (value == _sort) const Icon(Icons.check, size: 18),
-                      ],
+          Row(
+            children: [
+              PopupMenuButton<ConnectionSortField>(
+                tooltip: '排序条件',
+                initialValue: _sortField,
+                onSelected: (value) => setState(() => _sortField = value),
+                itemBuilder: (context) => [
+                  for (final value in ConnectionSortField.values)
+                    PopupMenuItem<ConnectionSortField>(
+                      value: value,
+                      child: Row(
+                        children: [
+                          Expanded(child: Text(value.label)),
+                          if (value == _sortField) const Icon(Icons.check, size: 18),
+                        ],
+                      ),
                     ),
+                ],
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.6),
+                    borderRadius: BorderRadius.circular(10),
                   ),
-              ],
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                decoration: BoxDecoration(
-                  color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.6),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(Icons.sort, size: 18),
-                    const SizedBox(width: 6),
-                    Text('排序：${_sort.label}', style: theme.textTheme.bodySmall),
-                    const Icon(Icons.arrow_drop_down, size: 18),
-                  ],
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.sort, size: 18),
+                      const SizedBox(width: 6),
+                      Text('按 ${_sortField.label}', style: theme.textTheme.bodySmall),
+                      const Icon(Icons.arrow_drop_down, size: 18),
+                    ],
+                  ),
                 ),
               ),
-            ),
+              const SizedBox(width: 8),
+              InkWell(
+                borderRadius: BorderRadius.circular(10),
+                onTap: () => setState(() => _sortAscending = !_sortAscending),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.6),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        _sortAscending ? Icons.arrow_upward : Icons.arrow_downward,
+                        size: 16,
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        _sortAscending ? '升序' : '降序',
+                        style: theme.textTheme.bodySmall,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
           ),
           const SizedBox(height: 12),
           if (connections.isEmpty)

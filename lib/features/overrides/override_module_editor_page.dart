@@ -656,7 +656,7 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
                         icon: const Icon(Icons.edit_outlined, size: 20),
                       ),
                       IconButton(
-                        tooltip: '应用到前置规则',
+                        tooltip: '转为前置规则',
                         onPressed: () => _applyRoutingTemplate(template),
                         icon: const Icon(Icons.playlist_add_check, size: 20),
                       ),
@@ -1556,6 +1556,8 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
 
   Future<String> _preview() async {
     final override = _buildOverride();
+    final templateOverride =
+        composeTemplatesOverride(ref.read(routingTemplatesProvider));
     final profileStore = await ProfileStore.instance();
     final profiles = await profileStore.list();
     final currentId = ref.read(currentProfileIdProvider);
@@ -1563,11 +1565,14 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
     for (final profile in profiles) {
       if (profile.id == currentId) current = profile;
     }
-    if (current == null) {
-      return ConfigComposer.composeToYaml(const {}, override);
+    var base = current == null
+        ? const <String, dynamic>{}
+        : await profileStore.readOriginalMap(current);
+    base = ConfigComposer.compose(base, override);
+    if (!templateOverride.isEmpty) {
+      base = ConfigComposer.compose(base, templateOverride);
     }
-    final base = await profileStore.readOriginalMap(current);
-    return ConfigComposer.composeToYaml(base, override);
+    return YamlWriter.write(base);
   }
 }
 

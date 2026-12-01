@@ -20,6 +20,7 @@ import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.ByteArrayOutputStream
+import java.util.concurrent.Executors
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -43,6 +44,7 @@ class NierPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChannel.
     private var context: Context? = null
     private var activity: Activity? = null
     private var pendingConsent: MethodChannel.Result? = null
+    private val appExecutor = Executors.newCachedThreadPool()
     private val mainHandler = Handler(Looper.getMainLooper())
 
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
@@ -108,26 +110,31 @@ class NierPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChannel.
             }
 
             "listInstalledApps" -> {
-                try {
-                    val pm = ctx.packageManager
-                    val apps = pm.getInstalledApplications(PackageManager.GET_META_DATA)
-                        .asSequence()
-                        .filter { it.packageName != ctx.packageName }
-                        .map { info ->
-                            JSONObject().apply {
-                                put("package", info.packageName)
-                                put("label", pm.getApplicationLabel(info).toString())
-                                put(
-                                    "system",
-                                    (info.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0,
-                                )
+                appExecutor.execute {
+                    try {
+                        val pm = ctx.packageManager
+                        val apps = pm.getInstalledApplications(PackageManager.GET_META_DATA)
+                            .asSequence()
+                            .filter { it.packageName != ctx.packageName }
+                            .map { info ->
+                                JSONObject().apply {
+                                    put("package", info.packageName)
+                                    put("label", pm.getApplicationLabel(info).toString())
+                                    put(
+                                        "system",
+                                        (info.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0,
+                                    )
+                                }
                             }
+                            .sortedBy { it.optString("label") }
+                            .toList()
+                        val payload = JSONArray(apps).toString()
+                        mainHandler.post { result.success(payload) }
+                    } catch (t: Throwable) {
+                        mainHandler.post {
+                            result.error("list_apps_failed", t.message ?: t.toString(), null)
                         }
-                        .sortedBy { it.optString("label") }
-                        .toList()
-                    result.success(JSONArray(apps).toString())
-                } catch (t: Throwable) {
-                    result.error("list_apps_failed", t.message ?: t.toString(), null)
+                    }
                 }
             }
 
@@ -137,20 +144,25 @@ class NierPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChannel.
                     result.error("bad_args", "package is required", null)
                     return
                 }
-                try {
-                    val pm = ctx.packageManager
-                    val drawable = pm.getApplicationIcon(packageName)
-                    val size = (48 * ctx.resources.displayMetrics.density).toInt().coerceAtLeast(48)
-                    val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-                    val canvas = Canvas(bitmap)
-                    drawable.setBounds(0, 0, size, size)
-                    drawable.draw(canvas)
-                    val output = ByteArrayOutputStream()
-                    bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)
-                    bitmap.recycle()
-                    result.success(output.toByteArray())
-                } catch (t: Throwable) {
-                    result.error("app_icon_failed", t.message ?: t.toString(), null)
+                appExecutor.execute {
+                    try {
+                        val pm = ctx.packageManager
+                        val drawable = pm.getApplicationIcon(packageName)
+                        val size = (48 * ctx.resources.displayMetrics.density).toInt().coerceAtLeast(48)
+                        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+                        val canvas = Canvas(bitmap)
+                        drawable.setBounds(0, 0, size, size)
+                        drawable.draw(canvas)
+                        val output = ByteArrayOutputStream()
+                        bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)
+                        bitmap.recycle()
+                        val bytes = output.toByteArray()
+                        mainHandler.post { result.success(bytes) }
+                    } catch (t: Throwable) {
+                        mainHandler.post {
+                            result.error("app_icon_failed", t.message ?: t.toString(), null)
+                        }
+                    }
                 }
             }
 

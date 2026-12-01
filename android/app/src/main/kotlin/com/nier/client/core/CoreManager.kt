@@ -9,6 +9,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Process
 import android.util.Log
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.Executors
@@ -352,12 +353,72 @@ object CoreManager : LogListener, SocketProtector {
 
     // ===== 流量轮询 =====
 
-    /** 通知栏更新回调：由 NierVpnService 注册，用于展示实时速度/累计流量/内存占用。 */
+    /** 通知栏更新回调：由 NierVpnService 注册，用于展示实时速度/累计流量/内存占用/当前节点。 */
     @Volatile
-    var notificationUpdater: ((up: Long, down: Long, upTotal: Long, downTotal: Long, memoryBytes: Long) -> Unit)? = null
+    var notificationUpdater: ((up: Long, down: Long, upTotal: Long, downTotal: Long, memoryBytes: Long, nodeSummary: String?) -> Unit)? = null
 
-    fun registerNotificationUpdater(updater: ((Long, Long, Long, Long, Long) -> Unit)?) {
+    fun registerNotificationUpdater(updater: ((Long, Long, Long, Long, Long, String?) -> Unit)?) {
         notificationUpdater = updater
+    }
+
+    private fun resolveNodeSummary(): String? {
+        if (!NierCore.available) return null
+        if (mode == MODE_DIRECT) return "直连"
+        val proxiesJson = runCatching { NierCore.nativeQueryProxies() }.getOrNull() ?: return null
+        val groupsArray = runCatching { JSONArray(proxiesJson) }.getOrNull() ?: return null
+        if (groupsArray.length() == 0) return null
+
+        val groupNow = HashMap<String, String>()
+        val nodeDelays = HashMap<String, Int>()
+        var firstGroup: String? = null
+        for (i in 0 until groupsArray.length()) {
+            val g = groupsArray.optJSONObject(i) ?: continue
+            val name = g.optString("name", "")
+            if (name.isEmpty()) continue
+            if (firstGroup == null) firstGroup = name
+            groupNow[name] = g.optString("now", "")
+            val proxies = g.optJSONArray("proxies") ?: continue
+            for (j in 0 until proxies.length()) {
+                val p = proxies.optJSONObject(j) ?: continue
+                val pName = p.optString("name", "")
+                if (pName.isNotEmpty() && !nodeDelays.containsKey(pName)) {
+                    nodeDelays[pName] = p.optInt("delay", 0)
+                }
+            }
+        }
+
+        var target: String? = if (mode == MODE_GLOBAL) "GLOBAL" else null
+        if (target == null) {
+            val rulesJson = runCatching { NierCore.nativeQueryRules() }.getOrNull()
+            val rulesArray = rulesJson?.let { runCatching { JSONArray(it) }.getOrNull() }
+            if (rulesArray != null) {
+                for (i in rulesArray.length() - 1 downTo 0) {
+                    val r = rulesArray.optJSONObject(i) ?: continue
+                    if (r.optString("type", "").equals("match", ignoreCase = true)) {
+                        val adapter = r.optString("adapter", "")
+                        if (adapter.isNotEmpty()) {
+                            target = adapter
+                            break
+                        }
+                    }
+                }
+            }
+            if (target == null) target = firstGroup
+        }
+        val start = target ?: return null
+
+        var current = start
+        for (depth in 0 until 12) {
+            val next = groupNow[current]?.trim().orEmpty()
+            if (next.isEmpty() || next == current) break
+            current = next
+        }
+        val delay = nodeDelays[current] ?: 0
+        return when {
+            delay in 1 until 65535 -> "$current · ${delay}ms"
+            delay >= 65535 -> "$current · 超时"
+            else -> current
+        }
     }
 
     private fun processMemoryBytes(): Long {
@@ -396,7 +457,14 @@ object CoreManager : LogListener, SocketProtector {
                         // 通知栏每 5 秒刷新一次，避免系统因更新过快而限流/折叠
                         tick++
                         if (tick % 5 == 1) {
-                            notificationUpdater?.invoke(up, down, upTotal, downTotal, processMemoryBytes())
+                            val updater = notificationUpdater
+                            if (updater != null) {
+                                ioExecutor.execute {
+                                    val mem = processMemoryBytes()
+                                    val node = resolveNodeSummary()
+                                    updater.invoke(up, down, upTotal, downTotal, mem, node)
+                                }
+                            }
                         }
                     }
                 }

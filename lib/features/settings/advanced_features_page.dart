@@ -12,7 +12,6 @@ class AdvancedFeaturesPage extends ConsumerWidget {
   const AdvancedFeaturesPage({super.key});
 
   static const _switchIntervals = [5, 10, 15, 30, 60, 120];
-  static const _refreshIntervals = [1, 3, 6, 12, 24];
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -110,59 +109,13 @@ class AdvancedFeaturesPage extends ConsumerWidget {
           ),
           const SizedBox(height: 12),
           Card(
-            child: Column(
-              children: [
-                SwitchListTile(
-                  value: releaseMemory,
-                  onChanged: (value) => ref
-                      .read(releaseMemoryInBackgroundProvider.notifier)
-                      .setReleaseMemoryInBackground(value),
-                  secondary: Icon(Icons.memory_outlined, color: theme.colorScheme.primary),
-                  title: const Text('后台释放界面内存'),
-                ),
-                const Divider(height: 1),
-                SwitchListTile(
-                  value: automation.subscriptionRefreshEnabled,
-                  onChanged: (value) => controller.save(
-                    automation.copyWith(subscriptionRefreshEnabled: value),
-                  ),
-                  secondary: Icon(Icons.update, color: theme.colorScheme.primary),
-                  title: const Text('定时刷新订阅'),
-                ),
-                if (automation.subscriptionRefreshEnabled) ...[
-                  ListTile(
-                    dense: true,
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 16),
-                    title: const Text('刷新周期'),
-                    trailing: DropdownButton<int>(
-                      value: _refreshIntervals.contains(automation.subscriptionRefreshIntervalHours)
-                          ? automation.subscriptionRefreshIntervalHours
-                          : 6,
-                      items: [
-                        for (final hours in _refreshIntervals)
-                          DropdownMenuItem(
-                            value: hours,
-                            child: Text('$hours 小时'),
-                          ),
-                      ],
-                      onChanged: (value) {
-                        if (value == null) return;
-                        controller.save(
-                          automation.copyWith(subscriptionRefreshIntervalHours: value),
-                        );
-                      },
-                    ),
-                  ),
-                  SwitchListTile(
-                    dense: true,
-                    value: automation.subscriptionRefreshUseProxy,
-                    onChanged: (value) => controller.save(
-                      automation.copyWith(subscriptionRefreshUseProxy: value),
-                    ),
-                    title: const Text('使用代理更新订阅'),
-                  ),
-                ],
-              ],
+            child: SwitchListTile(
+              value: releaseMemory,
+              onChanged: (value) => ref
+                  .read(releaseMemoryInBackgroundProvider.notifier)
+                  .setReleaseMemoryInBackground(value),
+              secondary: Icon(Icons.memory_outlined, color: theme.colorScheme.primary),
+              title: const Text('后台释放界面内存'),
             ),
           ),
         ],

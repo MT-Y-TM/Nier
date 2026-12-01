@@ -93,8 +93,8 @@ class NierVpnService : VpnService() {
         CoreManager.markStarting()
         CoreManager.onServiceCreate(this)
         CoreManager.ensureInitialized(this)
-        CoreManager.registerNotificationUpdater { up, down, upTotal, downTotal, memoryBytes ->
-            updateTrafficNotification(up, down, upTotal, downTotal, memoryBytes)
+        CoreManager.registerNotificationUpdater { up, down, upTotal, downTotal, memoryBytes, nodeSummary ->
+            updateTrafficNotification(up, down, upTotal, downTotal, memoryBytes, nodeSummary)
         }
 
         worker = Thread({
@@ -238,7 +238,12 @@ class NierVpnService : VpnService() {
         manager.createNotificationChannel(channel)
     }
 
-    private fun buildNotification(title: String?, text: String, bigText: String = text): Notification {
+    private fun buildNotification(
+        title: String?,
+        text: String,
+        bigText: String = text,
+        subText: String? = null,
+    ): Notification {
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Notification.Builder(this, CHANNEL_ID)
         } else {
@@ -253,6 +258,9 @@ class NierVpnService : VpnService() {
         )
         if (!title.isNullOrBlank()) {
             builder.setContentTitle(title)
+        }
+        if (!subText.isNullOrBlank()) {
+            builder.setSubText(subText)
         }
         return builder
             .setContentText(text)
@@ -271,13 +279,14 @@ class NierVpnService : VpnService() {
         }
     }
 
-    /** 把实时速度、本次连接累计流量与进程内存占用更新到通知栏。 */
+    /** 把实时速度、本次连接累计流量、内存占用与当前节点更新到通知栏。 */
     private fun updateTrafficNotification(
         up: Long,
         down: Long,
         upTotal: Long,
         downTotal: Long,
         memoryBytes: Long,
+        nodeSummary: String?,
     ) {
         val modeLabel = when (CoreManager.mode) {
             CoreManager.MODE_DIRECT -> "直连"
@@ -297,7 +306,7 @@ class NierVpnService : VpnService() {
         }
         runCatching {
             val manager = getSystemService(NotificationManager::class.java)
-            manager.notify(NOTIFICATION_ID, buildNotification(null, text, bigText))
+            manager.notify(NOTIFICATION_ID, buildNotification(null, text, bigText, nodeSummary))
         }
     }
 

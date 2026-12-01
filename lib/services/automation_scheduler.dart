@@ -21,7 +21,7 @@ class AutomationScheduler {
   final Ref _ref;
   Timer? _timer;
   DateTime? _lastAutoSwitch;
-  DateTime? _lastSubscriptionRefresh;
+  final Map<String, DateTime> _lastProfileRefresh = {};
 
   void start() {
     _timer?.cancel();
@@ -41,15 +41,7 @@ class AutomationScheduler {
       _lastAutoSwitch = now;
       await _autoSwitchLowestLatency();
     }
-    if (settings.subscriptionRefreshEnabled &&
-        _isDue(
-          _lastSubscriptionRefresh,
-          now,
-          Duration(hours: settings.subscriptionRefreshIntervalHours),
-        )) {
-      _lastSubscriptionRefresh = now;
-      await _refreshSubscriptions(settings.subscriptionRefreshUseProxy);
-    }
+    await _refreshDueProfiles(now);
   }
 
   bool _isDue(DateTime? last, DateTime now, Duration interval) {
@@ -75,30 +67,40 @@ class AutomationScheduler {
     }
   }
 
-  Future<void> _refreshSubscriptions(bool useProxy) async {
+  Future<void> _refreshDueProfiles(DateTime now) async {
     try {
       final store = await ProfileStore.instance();
       final profiles = await store.list();
       final running = _ref.read(coreControllerProvider).status.state == CoreState.running;
-      Profile? current;
       final currentId = _ref.read(currentProfileIdProvider);
+      Profile? refreshedCurrent;
+      var anyRefreshed = false;
+
       for (final profile in profiles) {
-        if (profile.id == currentId) current = profile;
         final url = profile.url;
-        if (url == null || url.isEmpty) continue;
+        if (!profile.autoRefresh || url == null || url.isEmpty) continue;
+        final last = _lastProfileRefresh[profile.id] ?? profile.updatedAt;
+        if (now.difference(last) < Duration(hours: profile.refreshIntervalHours)) {
+          continue;
+        }
+        _lastProfileRefresh[profile.id] = now;
         try {
           final content = await _fetchSubscription(
             url,
-            useProxy: useProxy && running,
+            useProxy: profile.refreshUseProxy && running,
           );
           await store.saveOriginal(profile, content);
+          anyRefreshed = true;
+          if (profile.id == currentId) refreshedCurrent = profile;
         } catch (error) {
           debugPrint('[Automation] 刷新 ${profile.name} 失败: $error');
         }
       }
-      _ref.invalidate(profilesProvider);
-      if (current != null && running) {
-        await _ref.read(coreControllerProvider.notifier).reloadConfig(current);
+      if (anyRefreshed) {
+        _ref.invalidate(profilesProvider);
+      }
+      if (refreshedCurrent != null && running) {
+        await _ref.read(coreControllerProvider.notifier).reloadConfig(refreshedCurrent);
       }
     } catch (error) {
       debugPrint('[Automation] 定时刷新订阅失败: $error');
