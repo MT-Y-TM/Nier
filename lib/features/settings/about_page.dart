@@ -70,7 +70,10 @@ class AboutPage extends ConsumerWidget {
                       );
                       if (!ok && context.mounted) {
                         ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('无法打开链接，请稍后重试')),
+                          const SnackBar(
+                            duration: Duration(seconds: 3),
+                            content: Text('无法打开链接，请稍后重试'),
+                          ),
                         );
                       }
                     },

@@ -28,6 +28,7 @@ class _ProfilesPageState extends ConsumerState<ProfilesPage> {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
+          duration: const Duration(seconds: 3),
           content: const Text('该配置未设置订阅链接，请先补充订阅链接'),
           action: SnackBarAction(
             label: '去编辑',
@@ -113,7 +114,9 @@ class _ProfilesPageState extends ConsumerState<ProfilesPage> {
 
   void _snack(String message) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(duration: const Duration(seconds: 3), content: Text(message)),
+    );
   }
 
   @override
@@ -212,11 +215,8 @@ class _ProfilesPageState extends ConsumerState<ProfilesPage> {
   }
 
   Future<void> _editProfile(Profile profile) async {
-    final initialContent = await _read(profile.originalPath);
-    if (!mounted) return;
     final nameCtrl = TextEditingController(text: profile.name);
     final urlCtrl = TextEditingController(text: profile.url ?? '');
-    final contentCtrl = TextEditingController(text: initialContent);
     final intervalCtrl = TextEditingController(
       text: profile.refreshIntervalMinutes.toString(),
     );
@@ -281,18 +281,6 @@ class _ProfilesPageState extends ConsumerState<ProfilesPage> {
                       onChanged: (value) => setLocal(() => useProxy = value ?? true),
                       title: const Text('使用代理更新'),
                     ),
-                    const SizedBox(height: 8),
-                    TextField(
-                      controller: contentCtrl,
-                      minLines: 4,
-                      maxLines: 8,
-                      style: const TextStyle(fontSize: 11),
-                      decoration: const InputDecoration(
-                        labelText: '当前配置内容 (YAML)',
-                        alignLabelWithHint: true,
-                        border: OutlineInputBorder(),
-                      ),
-                    ),
                   ],
                 ),
               ),
@@ -314,17 +302,14 @@ class _ProfilesPageState extends ConsumerState<ProfilesPage> {
     if (saved != true) {
       nameCtrl.dispose();
       urlCtrl.dispose();
-      contentCtrl.dispose();
       intervalCtrl.dispose();
       return;
     }
     final newName = nameCtrl.text.trim();
     final newUrl = urlCtrl.text.trim();
-    final newContent = contentCtrl.text;
     final parsedInterval = int.tryParse(intervalCtrl.text.trim()) ?? 30;
     nameCtrl.dispose();
     urlCtrl.dispose();
-    contentCtrl.dispose();
     intervalCtrl.dispose();
     if (newName.isEmpty) {
       _snack('配置名称不能为空');
@@ -340,21 +325,10 @@ class _ProfilesPageState extends ConsumerState<ProfilesPage> {
         refreshIntervalMinutes: parsedInterval.clamp(1, 10080),
         refreshUseProxy: useProxy,
       );
-      final urlChanged = newUrl.isNotEmpty && newUrl != (profile.url ?? '');
-      if (urlChanged) {
-        ref.invalidate(profilesProvider);
+      ref.invalidate(profilesProvider);
+      if (newUrl.isNotEmpty && newUrl != (profile.url ?? '')) {
         await _refreshProfile(updated);
       } else {
-        if (newContent.trim().isNotEmpty && newContent != initialContent) {
-          await store.saveOriginal(updated, newContent);
-          final currentId = ref.read(currentProfileIdProvider);
-          final running =
-              ref.read(coreControllerProvider).status.state == CoreState.running;
-          if (currentId == updated.id && running) {
-            await ref.read(coreControllerProvider.notifier).reloadConfig(updated);
-          }
-        }
-        ref.invalidate(profilesProvider);
         _snack('配置已更新');
       }
     } catch (error) {

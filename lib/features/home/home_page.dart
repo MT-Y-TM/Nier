@@ -125,7 +125,9 @@ class _HomePageState extends ConsumerState<HomePage> {
   }
 
   void _showMessage(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(duration: const Duration(seconds: 3), content: Text(message)),
+    );
   }
 }
 

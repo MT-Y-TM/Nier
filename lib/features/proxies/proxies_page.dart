@@ -40,14 +40,6 @@ class _ProxiesPageState extends ConsumerState<ProxiesPage> {
     super.dispose();
   }
 
-  void _startHealthPolling() {
-    _healthPollTimer?.cancel();
-    _healthPollTimer = Timer.periodic(const Duration(milliseconds: 400), (_) {
-      if (!mounted) return;
-      ref.invalidate(proxiesProvider);
-    });
-  }
-
   void _stopHealthPolling() {
     _healthPollTimer?.cancel();
     _healthPollTimer = null;
@@ -147,19 +139,7 @@ class _ProxiesPageState extends ConsumerState<ProxiesPage> {
                   TextButton.icon(
                     onPressed: _testingAll
                         ? null
-                        : () async {
-                            setState(() => _testingAll = true);
-                            _startHealthPolling();
-                            try {
-                              await ref.read(bridgeProvider).healthCheck(
-                                    concurrency: _healthConcurrency,
-                                  );
-                            } finally {
-                              _stopHealthPolling();
-                              if (mounted) setState(() => _testingAll = false);
-                              ref.invalidate(proxiesProvider);
-                            }
-                          },
+                        : () => _runHealthCheckAll(groups),
                     icon: _testingAll
                         ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
                         : const Icon(Icons.speed, size: 18),
@@ -186,6 +166,53 @@ class _ProxiesPageState extends ConsumerState<ProxiesPage> {
         },
       ),
     );
+  }
+
+  Future<void> _runHealthCheckAll(List<ProxyGroup> initialGroups) async {
+    setState(() => _testingAll = true);
+    final baseline = _collectTestableDelays(initialGroups);
+    final total = baseline.length;
+    final completed = <String>{};
+    final progress = ValueNotifier<({int done, int total})>((done: 0, total: total));
+    final messenger = ScaffoldMessenger.of(context);
+    if (total > 0) {
+      _showHealthProgressBubble(messenger, progress);
+    }
+
+    _healthPollTimer?.cancel();
+    _healthPollTimer = Timer.periodic(const Duration(milliseconds: 350), (_) async {
+      if (!mounted) return;
+      try {
+        final latest = await ref.read(bridgeProvider).queryProxies();
+        if (!mounted) return;
+        _updateCompletedNodes(latest, baseline, completed);
+        progress.value = (done: completed.length, total: total);
+      } catch (_) {
+        // 忽略单次轮询异常
+      }
+      if (mounted) ref.invalidate(proxiesProvider);
+    });
+
+    try {
+      await ref.read(bridgeProvider).healthCheck(concurrency: _healthConcurrency);
+    } finally {
+      _stopHealthPolling();
+      progress.dispose();
+      if (mounted) {
+        setState(() => _testingAll = false);
+        ref.invalidate(proxiesProvider);
+        if (total > 0) {
+          messenger
+            ..hideCurrentSnackBar()
+            ..showSnackBar(
+              SnackBar(
+                duration: const Duration(seconds: 3),
+                content: Text('节点测速完成（$total / $total）'),
+              ),
+            );
+        }
+      }
+    }
   }
 
   /// 首次展示代理页时，把记住的分组选择再应用一次，并刷新列表，
@@ -413,10 +440,30 @@ class _GroupCardState extends ConsumerState<_GroupCard> {
                         ? null
                         : () async {
                             setState(() => _busy = true);
+                            final baseline = _collectTestableDelays([group]);
+                            final total = baseline.length;
+                            final completed = <String>{};
+                            final progress = ValueNotifier<({int done, int total})>(
+                              (done: 0, total: total),
+                            );
+                            final messenger = ScaffoldMessenger.of(context);
+                            if (total > 0) {
+                              _showHealthProgressBubble(messenger, progress);
+                            }
                             _pollTimer?.cancel();
                             _pollTimer = Timer.periodic(
-                              const Duration(milliseconds: 400),
-                              (_) {
+                              const Duration(milliseconds: 350),
+                              (_) async {
+                                if (!mounted) return;
+                                try {
+                                  final latest = await ref.read(bridgeProvider).queryProxies();
+                                  if (!mounted) return;
+                                  final matched = latest.where((g) => g.name == group.name);
+                                  _updateCompletedNodes(matched, baseline, completed);
+                                  progress.value = (done: completed.length, total: total);
+                                } catch (_) {
+                                  // 忽略单次轮询异常
+                                }
                                 if (mounted) ref.invalidate(proxiesProvider);
                               },
                             );
@@ -429,8 +476,21 @@ class _GroupCardState extends ConsumerState<_GroupCard> {
                             } finally {
                               _pollTimer?.cancel();
                               _pollTimer = null;
-                              if (mounted) setState(() => _busy = false);
-                              ref.invalidate(proxiesProvider);
+                              progress.dispose();
+                              if (mounted) {
+                                setState(() => _busy = false);
+                                ref.invalidate(proxiesProvider);
+                                if (total > 0) {
+                                  messenger
+                                    ..hideCurrentSnackBar()
+                                    ..showSnackBar(
+                                      SnackBar(
+                                        duration: const Duration(seconds: 3),
+                                        content: Text('「${group.name}」测速完成（$total / $total）'),
+                                      ),
+                                    );
+                                }
+                              }
                             }
                           },
                     icon: _busy
@@ -550,7 +610,9 @@ class _GroupCardState extends ConsumerState<_GroupCard> {
   }
 
   void _snack(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(duration: const Duration(seconds: 3), content: Text(message)),
+    );
   }
 }
 
@@ -574,6 +636,73 @@ class _Tag extends StatelessWidget {
       ),
     );
   }
+}
+
+const _nonTestableNodes = {
+  '',
+  'DIRECT',
+  'REJECT',
+  'REJECT-DROP',
+  'PASS',
+  'COMPATIBLE',
+};
+
+/// 收集可测速的唯一真实节点及其测速前的基线延迟。
+Map<String, int> _collectTestableDelays(Iterable<ProxyGroup> groups) {
+  final delays = <String, int>{};
+  for (final group in groups) {
+    for (final node in group.proxies) {
+      if (node.isGroup) continue;
+      if (_nonTestableNodes.contains(node.name.toUpperCase())) continue;
+      delays.putIfAbsent(node.name, () => node.delay);
+    }
+  }
+  return delays;
+}
+
+/// 比对最新代理组快照，标记本轮已产生新测速结果的节点。
+void _updateCompletedNodes(
+  Iterable<ProxyGroup> groups,
+  Map<String, int> baseline,
+  Set<String> completed,
+) {
+  for (final group in groups) {
+    for (final node in group.proxies) {
+      final before = baseline[node.name];
+      if (before == null || completed.contains(node.name)) continue;
+      if ((before == 0 && node.delay > 0) || (before > 0 && node.delay != before)) {
+        completed.add(node.name);
+      }
+    }
+  }
+}
+
+/// 展示实时更新的「已检测 / 总数量」测速进度气泡。
+void _showHealthProgressBubble(
+  ScaffoldMessengerState messenger,
+  ValueNotifier<({int done, int total})> progress,
+) {
+  messenger
+    ..hideCurrentSnackBar()
+    ..showSnackBar(
+      SnackBar(
+        duration: const Duration(minutes: 5),
+        content: ValueListenableBuilder<({int done, int total})>(
+          valueListenable: progress,
+          builder: (_, value, _) => Row(
+            children: [
+              const SizedBox(
+                width: 16,
+                height: 16,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+              const SizedBox(width: 12),
+              Text('正在检测节点：${value.done} / ${value.total}'),
+            ],
+          ),
+        ),
+      ),
+    );
 }
 
 String _delayLabel(ProxyNode node) {

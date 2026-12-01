@@ -212,6 +212,7 @@ class UpdateSettingsCard extends ConsumerWidget {
                           }
                           ScaffoldMessenger.of(context).showSnackBar(
                             SnackBar(
+                              duration: const Duration(seconds: 3),
                               content: Text(
                                 removed == 0
                                     ? '没有可清理的安装包缓存'
@@ -287,7 +288,9 @@ class UpdateSettingsCard extends ConsumerWidget {
   }
 
   void _snack(BuildContext context, String message) {
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(duration: const Duration(seconds: 3), content: Text(message)),
+    );
   }
 
   String _statusText(AppUpdateState state) {

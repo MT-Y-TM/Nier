@@ -300,7 +300,9 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
 
   void _snack(String message) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(duration: const Duration(seconds: 3), content: Text(message)),
+    );
   }
 
   @override
@@ -1046,6 +1048,7 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
+        duration: const Duration(seconds: 3),
         content: Text('已替换 $totalOccurrences 处（$totalLines 行）'),
         action: SnackBarAction(label: '撤销', onPressed: _undoRuleReplace),
       ),

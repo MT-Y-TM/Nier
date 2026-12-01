@@ -85,7 +85,10 @@ class _AppRoutingPageState extends ConsumerState<AppRoutingPage> {
     if (_saving) return;
     if (_mode != AppRoutingMode.off && _selected.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('请至少选择一个应用，或把分流模式改为关闭')),
+        const SnackBar(
+          duration: Duration(seconds: 3),
+          content: Text('请至少选择一个应用，或把分流模式改为关闭'),
+        ),
       );
       return;
     }
@@ -98,7 +101,10 @@ class _AppRoutingPageState extends ConsumerState<AppRoutingPage> {
     if (wasRunning) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('分流设置已保存，正在重连以生效…')),
+          const SnackBar(
+            duration: Duration(seconds: 3),
+            content: Text('分流设置已保存，正在重连以生效…'),
+          ),
         );
       }
       final profile = await _currentProfile();
@@ -111,7 +117,10 @@ class _AppRoutingPageState extends ConsumerState<AppRoutingPage> {
     if (!mounted) return;
     setState(() => _saving = false);
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(wasRunning ? '已应用并重连' : '分流设置已保存')),
+      SnackBar(
+        duration: const Duration(seconds: 3),
+        content: Text(wasRunning ? '已应用并重连' : '分流设置已保存'),
+      ),
     );
   }
 
