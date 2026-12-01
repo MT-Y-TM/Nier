@@ -1,9 +1,9 @@
 import 'dart:convert';
 import 'dart:io' as io;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:http/http.dart' as http;
 
 import '../../core/models.dart';
 import '../../providers.dart';
@@ -23,30 +23,75 @@ class _ProfilesPageState extends ConsumerState<ProfilesPage> {
   final Set<String> _refreshing = {};
 
   Future<void> _refreshProfile(Profile profile) async {
-    final url = profile.url;
+    final url = profile.url?.trim();
     if (url == null || url.isEmpty) {
-      _snack('该配置不是订阅链接，无法刷新');
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text('该配置未设置订阅链接，请先补充订阅链接'),
+          action: SnackBarAction(
+            label: '去编辑',
+            onPressed: () => _editProfile(profile),
+          ),
+        ),
+      );
       return;
     }
     if (_refreshing.contains(profile.id)) return;
     setState(() => _refreshing.add(profile.id));
     try {
-      final response = await http.get(
-        Uri.parse(url),
-        headers: const {
-          'User-Agent': 'clash.meta/1.19.34',
-          'Accept': 'text/plain, application/yaml, */*',
-        },
-      ).timeout(const Duration(seconds: 30));
+      final running =
+          ref.read(coreControllerProvider).status.state == CoreState.running;
+      final content = await _fetchSubscription(
+        url,
+        useProxy: profile.refreshUseProxy && running,
+      );
+
+      final store = await ProfileStore.instance();
+      await store.saveOriginal(profile, content);
+      if (!mounted) return;
+      ref.invalidate(profilesProvider);
+
+      final currentId = ref.read(currentProfileIdProvider);
+      if (currentId == profile.id && running) {
+        await ref.read(coreControllerProvider.notifier).reloadConfig(profile);
+      }
+      _snack('订阅已刷新：${profile.name}');
+    } catch (e) {
+      _snack('刷新失败：$e');
+    } finally {
+      if (mounted) setState(() => _refreshing.remove(profile.id));
+    }
+  }
+
+  Future<String> _fetchSubscription(String url, {required bool useProxy}) async {
+    if (!useProxy) return _fetchSubscriptionOnce(url, proxy: false);
+    try {
+      return await _fetchSubscriptionOnce(url, proxy: true);
+    } catch (_) {
+      return _fetchSubscriptionOnce(url, proxy: false);
+    }
+  }
+
+  Future<String> _fetchSubscriptionOnce(String url, {required bool proxy}) async {
+    final client = io.HttpClient();
+    if (proxy) {
+      client.findProxy = (_) => 'PROXY 127.0.0.1:7890';
+    }
+    try {
+      final request = await client.getUrl(Uri.parse(url));
+      request.headers.set('User-Agent', 'clash.meta/1.19.34');
+      request.headers.set('Accept', 'text/plain, application/yaml, */*');
+      final response = await request.close().timeout(const Duration(seconds: 30));
+      final bytes = await consolidateHttpClientResponseBytes(response);
       if (response.statusCode < 200 || response.statusCode >= 300) {
         throw Exception('HTTP ${response.statusCode}');
       }
-      var content = utf8.decode(response.bodyBytes, allowMalformed: true);
+      var content = utf8.decode(bytes, allowMalformed: true);
       final trimmed = content.trim();
       if (trimmed.isEmpty) {
         throw Exception('订阅内容为空');
       }
-      // 订阅可能是 Base64 编码的 Clash 配置
       if (!trimmed.contains('proxies:') && !trimmed.contains('proxy-groups:')) {
         try {
           final decoded = utf8.decode(
@@ -60,22 +105,9 @@ class _ProfilesPageState extends ConsumerState<ProfilesPage> {
           // 不是 Base64，按原文处理
         }
       }
-
-      final store = await ProfileStore.instance();
-      await store.saveOriginal(profile, content);
-      if (!mounted) return;
-      ref.invalidate(profilesProvider);
-
-      final currentId = ref.read(currentProfileIdProvider);
-      final running = ref.read(coreControllerProvider).status.state == CoreState.running;
-      if (currentId == profile.id && running) {
-        await ref.read(coreControllerProvider.notifier).reloadConfig(profile);
-      }
-      _snack('订阅已刷新：${profile.name}');
-    } catch (e) {
-      _snack('刷新失败：$e');
+      return content;
     } finally {
-      if (mounted) setState(() => _refreshing.remove(profile.id));
+      client.close(force: true);
     }
   }
 
@@ -147,9 +179,7 @@ class _ProfilesPageState extends ConsumerState<ProfilesPage> {
                       await ref.read(coreControllerProvider.notifier).reloadConfig(profile);
                     }
                   },
-                  onRefresh: profile.url?.isNotEmpty == true
-                      ? () => _refreshProfile(profile)
-                      : null,
+                  onRefresh: () => _refreshProfile(profile),
                   onEdit: () => _editProfile(profile),
                   onDelete: () async {
                     final confirmed = await showDialog<bool>(
@@ -431,8 +461,8 @@ class _ProfileTile extends StatelessWidget {
                 children: [
                   IconButton(onPressed: onView, icon: const Icon(Icons.description_outlined), tooltip: '查看配置'),
                   IconButton(
-                    onPressed: (refreshing || onRefresh == null) ? null : onRefresh,
-                    tooltip: onRefresh != null ? '立即刷新订阅' : '本地配置无法刷新',
+                    onPressed: refreshing ? null : onRefresh,
+                    tooltip: '立即刷新订阅',
                     icon: refreshing
                         ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
                         : const Icon(Icons.refresh),
