@@ -3,9 +3,12 @@ import 'dart:convert';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'config_composer.dart';
+import 'rule_validator.dart';
 
 /// 自定义分流模板：把若干应用/网址指向指定代理组或节点。
+///
+/// 模板归属于各自的覆写模块（持久化在覆写 YAML 的 `routing-templates` 段中），
+/// 不会在不同覆写模块之间串用。
 class RoutingTemplate {
   const RoutingTemplate({
     required this.id,
@@ -75,6 +78,121 @@ class RoutingTemplate {
   }
 }
 
+/// 分流模板容错合成结果：有效规则、自动切换分组与被忽略的错误提示。
+class TemplateComposeResult {
+  const TemplateComposeResult({
+    required this.rulesPrepend,
+    required this.proxyGroups,
+    this.warnings = const [],
+  });
+
+  final List<String> rulesPrepend;
+  final List<Map<String, dynamic>> proxyGroups;
+  final List<String> warnings;
+
+  bool get isEmpty => rulesPrepend.isEmpty && proxyGroups.isEmpty;
+}
+
+const _builtinTargets = {'DIRECT', 'REJECT', 'REJECT-DROP', 'PASS', 'COMPATIBLE'};
+
+/// 将自定义分流模板安全合成为规则与 `url-test` 自动切换分组：
+/// - 单目标：直接生成 `PROCESS-NAME` / `DOMAIN-SUFFIX` 前置规则；
+/// - 多目标：自动生成 `url-test` 分组在目标节点间自动切换可用节点；
+/// - 若存在无效目标或非法规则：记录警告并自动忽略，保证不阻断核心代理运行。
+TemplateComposeResult composeTemplatesSafe(
+  List<RoutingTemplate> templates, {
+  Set<String>? availableTargets,
+}) {
+  final rules = <String>[];
+  final groups = <Map<String, dynamic>>[];
+  final warnings = <String>[];
+  final usedGroupNames = <String>{};
+
+  for (final template in templates) {
+    if (template.apps.isEmpty && template.domains.isEmpty) {
+      warnings.add('模板「${template.name}」未配置应用或网址，已忽略');
+      continue;
+    }
+
+    final validTargets = <String>[];
+    for (final rawTarget in template.targets) {
+      final target = rawTarget.trim();
+      if (target.isEmpty) continue;
+      final isBuiltin = _builtinTargets.contains(target.toUpperCase());
+      if (availableTargets != null && !isBuiltin && !availableTargets.contains(target)) {
+        warnings.add('模板「${template.name}」目标「$target」不存在，已忽略');
+        continue;
+      }
+      if (!validTargets.contains(target)) {
+        validTargets.add(target);
+      }
+    }
+
+    if (validTargets.isEmpty) {
+      warnings.add('模板「${template.name}」没有可用目标节点，已跳过');
+      continue;
+    }
+
+    final String ruleTarget;
+    Map<String, dynamic>? generatedGroup;
+    if (validTargets.length == 1) {
+      ruleTarget = validTargets.first;
+    } else {
+      var groupName = '分流-${template.name}';
+      var suffix = 2;
+      while (usedGroupNames.contains(groupName) ||
+          (availableTargets?.contains(groupName) ?? false)) {
+        groupName = '分流-${template.name}-$suffix';
+        suffix++;
+      }
+      usedGroupNames.add(groupName);
+      generatedGroup = {
+        'name': groupName,
+        'type': 'url-test',
+        'proxies': validTargets,
+        'url': 'https://www.gstatic.com/generate_204',
+        'interval': 300,
+        'tolerance': 50,
+      };
+      ruleTarget = groupName;
+    }
+
+    final singleTarget = RoutingTemplate(
+      id: template.id,
+      name: template.name,
+      apps: template.apps,
+      domains: template.domains,
+      targets: [ruleTarget],
+    );
+    final candidateRules = singleTarget.buildRules();
+    final validRules = <String>[];
+    for (final rule in candidateRules) {
+      final error = RuleValidator.errorFor(rule);
+      if (error != null) {
+        warnings.add('模板「${template.name}」规则「$rule」无效（$error），已忽略');
+        continue;
+      }
+      validRules.add(rule);
+    }
+
+    if (validRules.isEmpty) {
+      warnings.add('模板「${template.name}」未生成有效规则，已跳过');
+      continue;
+    }
+
+    if (generatedGroup != null) {
+      groups.add(generatedGroup);
+    }
+    rules.addAll(validRules);
+  }
+
+  return TemplateComposeResult(
+    rulesPrepend: rules,
+    proxyGroups: groups,
+    warnings: warnings,
+  );
+}
+
 class RoutingTemplatesController extends StateNotifier<List<RoutingTemplate>> {
   RoutingTemplatesController() : super(const []) {
     _load();
@@ -99,104 +217,9 @@ class RoutingTemplatesController extends StateNotifier<List<RoutingTemplate>> {
       // 保持空列表
     }
   }
-
-  Future<void> _save() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(
-        prefsKey,
-        jsonEncode(state.map((template) => template.toJson()).toList()),
-      );
-    } catch (_) {
-      // 忽略持久化失败
-    }
-  }
-
-  Future<void> add(RoutingTemplate template) async {
-    state = [...state, template];
-    await _save();
-  }
-
-  Future<void> update(RoutingTemplate template) async {
-    state = [
-      for (final item in state)
-        if (item.id == template.id) template else item,
-    ];
-    await _save();
-  }
-
-  Future<void> remove(String id) async {
-    state = state.where((template) => template.id != id).toList();
-    await _save();
-  }
 }
 
 final routingTemplatesProvider =
     StateNotifierProvider<RoutingTemplatesController, List<RoutingTemplate>>(
   (ref) => RoutingTemplatesController(),
 );
-
-/// 从本地读取所有自定义分流模板，供配置合成时自动生效。
-Future<List<RoutingTemplate>> routingTemplatesFromPrefs() async {
-  try {
-    final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString(RoutingTemplatesController.prefsKey);
-    if (raw == null || raw.isEmpty) return const [];
-    final decoded = jsonDecode(raw);
-    if (decoded is! List) return const [];
-    return decoded
-        .whereType<Map<String, dynamic>>()
-        .map(RoutingTemplate.fromJson)
-        .where((template) => template.id.isNotEmpty)
-        .toList();
-  } catch (_) {
-    return const [];
-  }
-}
-
-/// 将自定义分流模板合成为 [OverrideConfig]：
-/// - 单目标：直接生成 `PROCESS-NAME` / `DOMAIN-SUFFIX` 前置规则；
-/// - 多目标：自动生成 `url-test` 分组在这些节点间自动切换可用节点，并将规则指向该分组。
-OverrideConfig composeTemplatesOverride(List<RoutingTemplate> templates) {
-  final rules = <String>[];
-  final groups = <Map<String, dynamic>>[];
-  final usedGroupNames = <String>{};
-
-  for (final template in templates) {
-    if (template.targets.isEmpty) continue;
-    if (template.apps.isEmpty && template.domains.isEmpty) continue;
-
-    final String target;
-    if (template.targets.length == 1) {
-      target = template.targets.first;
-    } else {
-      var groupName = '分流-${template.name}';
-      var suffix = 2;
-      while (usedGroupNames.contains(groupName)) {
-        groupName = '分流-${template.name}-$suffix';
-        suffix++;
-      }
-      usedGroupNames.add(groupName);
-      groups.add({
-        'name': groupName,
-        'type': 'url-test',
-        'proxies': template.targets,
-        'url': 'https://www.gstatic.com/generate_204',
-        'interval': 300,
-        'tolerance': 50,
-      });
-      target = groupName;
-    }
-
-    final singleTarget = RoutingTemplate(
-      id: template.id,
-      name: template.name,
-      apps: template.apps,
-      domains: template.domains,
-      targets: [target],
-    );
-    rules.addAll(singleTarget.buildRules());
-  }
-
-  return OverrideConfig(rulesPrepend: rules, proxyGroups: groups);
-}

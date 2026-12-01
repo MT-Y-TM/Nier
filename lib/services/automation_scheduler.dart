@@ -80,7 +80,7 @@ class AutomationScheduler {
         final url = profile.url;
         if (!profile.autoRefresh || url == null || url.isEmpty) continue;
         final last = _lastProfileRefresh[profile.id] ?? profile.updatedAt;
-        if (now.difference(last) < Duration(hours: profile.refreshIntervalHours)) {
+        if (now.difference(last) < Duration(minutes: profile.refreshIntervalMinutes)) {
           continue;
         }
         _lastProfileRefresh[profile.id] = now;

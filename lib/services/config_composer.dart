@@ -1,5 +1,7 @@
 import 'package:yaml/yaml.dart';
 
+import 'routing_templates.dart';
+
 /// 用户配置覆写。
 ///
 /// 设计目标：
@@ -39,6 +41,7 @@ class OverrideConfig {
   final List<Map<String, dynamic>> proxyGroups;
   final List<String> proxyGroupsRemove;
   final Map<String, dynamic> custom;
+  final List<RoutingTemplate> routingTemplates;
 
   const OverrideConfig({
     this.dns = const {},
@@ -50,6 +53,7 @@ class OverrideConfig {
     this.proxyGroups = const [],
     this.proxyGroupsRemove = const [],
     this.custom = const {},
+    this.routingTemplates = const [],
   });
 
   static const empty = OverrideConfig();
@@ -73,7 +77,8 @@ class OverrideConfig {
       rulesRemove.isEmpty &&
       proxyGroups.isEmpty &&
       proxyGroupsRemove.isEmpty &&
-      custom.isEmpty;
+      custom.isEmpty &&
+      routingTemplates.isEmpty;
 
   /// 从 YAML 文本解析覆写配置。格式错误时抛出 [FormatException]。
   factory OverrideConfig.fromYaml(String? yaml) {
@@ -151,6 +156,19 @@ class OverrideConfig {
       }
     }
 
+    final templatesRaw = map['routing-templates'];
+    final templates = <RoutingTemplate>[];
+    if (templatesRaw is List) {
+      for (final entry in templatesRaw) {
+        if (entry is Map) {
+          final parsed = RoutingTemplate.fromJson(toPlainMap(entry));
+          if (parsed.id.isNotEmpty || parsed.name.isNotEmpty) {
+            templates.add(parsed);
+          }
+        }
+      }
+    }
+
     return OverrideConfig(
       dns: dns,
       tun: tun,
@@ -161,6 +179,7 @@ class OverrideConfig {
       proxyGroups: groups,
       proxyGroupsRemove: _stringList(map['proxy-groups-remove'], 'proxy-groups-remove'),
       custom: custom,
+      routingTemplates: templates,
     );
   }
 
@@ -172,6 +191,7 @@ class OverrideConfig {
     'proxy-groups',
     'proxy-groups-remove',
     'custom',
+    'routing-templates',
   };
 
   /// 生成规范化的覆写 YAML（只写入非空段）。
@@ -190,6 +210,9 @@ class OverrideConfig {
     if (proxyGroups.isNotEmpty) map['proxy-groups'] = proxyGroups;
     if (proxyGroupsRemove.isNotEmpty) map['proxy-groups-remove'] = proxyGroupsRemove;
     if (custom.isNotEmpty) map['custom'] = custom;
+    if (routingTemplates.isNotEmpty) {
+      map['routing-templates'] = routingTemplates.map((t) => t.toJson()).toList();
+    }
     return map;
   }
 
@@ -206,6 +229,7 @@ class OverrideConfig {
     List<Map<String, dynamic>>? proxyGroups,
     List<String>? proxyGroupsRemove,
     Map<String, dynamic>? custom,
+    List<RoutingTemplate>? routingTemplates,
   }) {
     return OverrideConfig(
       dns: dns ?? this.dns,
@@ -217,6 +241,7 @@ class OverrideConfig {
       proxyGroups: proxyGroups ?? this.proxyGroups,
       proxyGroupsRemove: proxyGroupsRemove ?? this.proxyGroupsRemove,
       custom: custom ?? this.custom,
+      routingTemplates: routingTemplates ?? this.routingTemplates,
     );
   }
 
@@ -328,6 +353,48 @@ class ConfigComposer {
         ...kept,
         ...override.rulesAppend.where((rule) => !_isRuleComment(rule)),
       ];
+    }
+
+    // 6. routing-templates：按当前覆写模块内的分流模板自动合成，无效项容错忽略
+    if (override.routingTemplates.isNotEmpty) {
+      final available = <String>{};
+      final rawProxies = result['proxies'];
+      if (rawProxies is List) {
+        for (final item in rawProxies) {
+          if (item is Map && item['name'] is String) {
+            available.add(item['name'] as String);
+          }
+        }
+      }
+      final existingGroups = _asGroupList(result['proxy-groups']);
+      for (final group in existingGroups) {
+        final name = group['name'];
+        if (name is String && name.isNotEmpty) available.add(name);
+      }
+
+      final composed = composeTemplatesSafe(
+        override.routingTemplates,
+        availableTargets: available.isEmpty ? null : available,
+      );
+      if (composed.proxyGroups.isNotEmpty) {
+        for (final generated in composed.proxyGroups) {
+          final name = generated['name'];
+          final index = existingGroups.indexWhere((g) => g['name'] == name);
+          if (index >= 0) {
+            existingGroups[index] = _deepCopy(generated);
+          } else {
+            existingGroups.add(_deepCopy(generated));
+          }
+        }
+        result['proxy-groups'] = existingGroups;
+      }
+      if (composed.rulesPrepend.isNotEmpty) {
+        final currentRules = _asStringList(result['rules']);
+        result['rules'] = [
+          ...composed.rulesPrepend,
+          ...currentRules,
+        ];
+      }
     }
 
     return result;

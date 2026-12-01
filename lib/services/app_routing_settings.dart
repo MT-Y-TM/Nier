@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:isolate';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -101,6 +102,15 @@ class InstalledApp {
     });
     return List.unmodifiable(list);
   }
+}
+
+/// 在独立 Isolate 中解析并排序应用列表（顶层函数避免闭包捕获 Flutter State/BuildContext）。
+Future<List<InstalledApp>> parseAndSortAppsInIsolate(
+  String raw,
+  Set<String> pinned,
+) {
+  final pinnedCopy = Set<String>.from(pinned);
+  return Isolate.run(() => InstalledApp.parseAndSort(raw, pinnedCopy));
 }
 
 class AppRoutingSettingsController extends StateNotifier<AppRoutingSettings> {

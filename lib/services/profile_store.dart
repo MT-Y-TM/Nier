@@ -6,7 +6,6 @@ import 'package:yaml/yaml.dart';
 
 import 'config_composer.dart';
 import 'override_store.dart';
-import 'routing_templates.dart';
 import 'package:path_provider/path_provider.dart';
 
 /// 一个代理配置（订阅或本地文件）。
@@ -27,9 +26,9 @@ class Profile {
   /// 挂载的覆写模块 id（按顺序生效）。
   final List<String> overrideIds;
 
-  /// 该订阅是否开启定时自动刷新、刷新周期（小时）及是否通过代理更新。
+  /// 该订阅是否开启定时自动刷新、刷新周期（分钟，默认 30）及是否通过代理更新。
   final bool autoRefresh;
-  final int refreshIntervalHours;
+  final int refreshIntervalMinutes;
   final bool refreshUseProxy;
 
   const Profile({
@@ -41,7 +40,7 @@ class Profile {
     this.url,
     this.overrideIds = const [],
     this.autoRefresh = false,
-    this.refreshIntervalHours = 6,
+    this.refreshIntervalMinutes = 30,
     this.refreshUseProxy = true,
   });
 
@@ -58,7 +57,7 @@ class Profile {
     DateTime? updatedAt,
     List<String>? overrideIds,
     bool? autoRefresh,
-    int? refreshIntervalHours,
+    int? refreshIntervalMinutes,
     bool? refreshUseProxy,
   }) {
     return Profile(
@@ -70,7 +69,7 @@ class Profile {
       dirPath: dirPath,
       overrideIds: overrideIds ?? this.overrideIds,
       autoRefresh: autoRefresh ?? this.autoRefresh,
-      refreshIntervalHours: refreshIntervalHours ?? this.refreshIntervalHours,
+      refreshIntervalMinutes: refreshIntervalMinutes ?? this.refreshIntervalMinutes,
       refreshUseProxy: refreshUseProxy ?? this.refreshUseProxy,
     );
   }
@@ -83,11 +82,16 @@ class Profile {
         'updatedAt': updatedAt.toIso8601String(),
         'overrideIds': overrideIds,
         'autoRefresh': autoRefresh,
-        'refreshIntervalHours': refreshIntervalHours,
+        'refreshIntervalMinutes': refreshIntervalMinutes,
         'refreshUseProxy': refreshUseProxy,
       };
 
   static Profile fromMeta(String dirPath, Map<String, dynamic> meta) {
+    final minutesRaw = meta['refreshIntervalMinutes'] as num?;
+    final hoursRaw = meta['refreshIntervalHours'] as num?;
+    final intervalMinutes = minutesRaw != null
+        ? minutesRaw.toInt()
+        : (hoursRaw != null ? hoursRaw.toInt() * 60 : 30);
     return Profile(
       id: meta['id'] as String? ?? p.basename(dirPath),
       name: meta['name'] as String? ?? '未命名配置',
@@ -97,7 +101,7 @@ class Profile {
       dirPath: dirPath,
       overrideIds: (meta['overrideIds'] as List? ?? const []).whereType<String>().toList(),
       autoRefresh: meta['autoRefresh'] as bool? ?? false,
-      refreshIntervalHours: ((meta['refreshIntervalHours'] as num?)?.toInt() ?? 6).clamp(1, 168),
+      refreshIntervalMinutes: intervalMinutes.clamp(1, 10080),
       refreshUseProxy: meta['refreshUseProxy'] as bool? ?? true,
     );
   }
@@ -170,20 +174,20 @@ class ProfileStore {
     required String name,
     String? url,
     bool? autoRefresh,
-    int? refreshIntervalHours,
+    int? refreshIntervalMinutes,
     bool? refreshUseProxy,
   }) async {
     final trimmedUrl = (url ?? '').trim();
     final updated = Profile(
       id: profile.id,
       name: name.trim().isEmpty ? profile.name : name.trim(),
-      type: profile.type,
+      type: trimmedUrl.isNotEmpty ? 'url' : profile.type,
       url: trimmedUrl.isEmpty ? null : trimmedUrl,
       updatedAt: DateTime.now(),
       dirPath: profile.dirPath,
       overrideIds: profile.overrideIds,
       autoRefresh: trimmedUrl.isEmpty ? false : (autoRefresh ?? profile.autoRefresh),
-      refreshIntervalHours: refreshIntervalHours ?? profile.refreshIntervalHours,
+      refreshIntervalMinutes: (refreshIntervalMinutes ?? profile.refreshIntervalMinutes).clamp(1, 10080),
       refreshUseProxy: refreshUseProxy ?? profile.refreshUseProxy,
     );
     await saveMeta(updated);
@@ -274,15 +278,6 @@ class ProfileStore {
     final legacy = await readOverride(profile);
     if (!legacy.isEmpty) {
       working = ConfigComposer.compose(working, legacy);
-    }
-
-    // 自定义分流模板：保存覆写后自动生效，无需手动写入规则文本
-    final templates = await routingTemplatesFromPrefs();
-    if (templates.isNotEmpty) {
-      final templateOverride = composeTemplatesOverride(templates);
-      if (!templateOverride.isEmpty) {
-        working = ConfigComposer.compose(working, templateOverride);
-      }
     }
 
     return YamlWriter.write(working);

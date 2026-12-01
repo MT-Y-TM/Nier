@@ -459,20 +459,6 @@ class _ProfileCard extends StatelessWidget {
                       ],
                     ),
                   ),
-                  if (profiles.length > 1)
-                    PopupMenuButton<Profile>(
-                      icon: const Icon(Icons.swap_horiz),
-                      tooltip: '切换配置',
-                      onSelected: onSelect,
-                      itemBuilder: (context) => profiles
-                          .map(
-                            (p) => PopupMenuItem<Profile>(
-                              value: p,
-                              child: Text(p.name),
-                            ),
-                          )
-                          .toList(),
-                    ),
                   IconButton(
                     onPressed: onImport,
                     icon: const Icon(Icons.add),

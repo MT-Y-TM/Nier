@@ -1,4 +1,3 @@
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -59,8 +58,7 @@ class _InstalledAppPickerSheetState
   Future<void> _load() async {
     try {
       final raw = await ref.read(bridgeProvider).listInstalledApps();
-      final pinned = _pinnedOnEnter;
-      final apps = await Isolate.run(() => InstalledApp.parseAndSort(raw, pinned));
+      final apps = await parseAndSortAppsInIsolate(raw, _pinnedOnEnter);
       if (!mounted) return;
       setState(() {
         _apps = apps;

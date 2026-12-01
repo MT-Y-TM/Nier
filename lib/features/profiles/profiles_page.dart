@@ -181,84 +181,90 @@ class _ProfilesPageState extends ConsumerState<ProfilesPage> {
     );
   }
 
-  static const _refreshIntervals = [1, 3, 6, 12, 24];
-
   Future<void> _editProfile(Profile profile) async {
+    final initialContent = await _read(profile.originalPath);
+    if (!mounted) return;
     final nameCtrl = TextEditingController(text: profile.name);
     final urlCtrl = TextEditingController(text: profile.url ?? '');
+    final contentCtrl = TextEditingController(text: initialContent);
+    final intervalCtrl = TextEditingController(
+      text: profile.refreshIntervalMinutes.toString(),
+    );
     var autoRefresh = profile.autoRefresh;
-    var intervalHours = _refreshIntervals.contains(profile.refreshIntervalHours)
-        ? profile.refreshIntervalHours
-        : 6;
     var useProxy = profile.refreshUseProxy;
 
     final saved = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
         builder: (context, setLocal) {
-          final hasUrl = urlCtrl.text.trim().isNotEmpty;
           return AlertDialog(
             title: const Text('编辑订阅配置'),
-            content: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  TextField(
-                    controller: nameCtrl,
-                    decoration: const InputDecoration(
-                      labelText: '配置名称',
-                      border: OutlineInputBorder(),
+            content: SizedBox(
+              width: double.maxFinite,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    TextField(
+                      controller: nameCtrl,
+                      decoration: const InputDecoration(
+                        labelText: '配置名称',
+                        border: OutlineInputBorder(),
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: urlCtrl,
-                    keyboardType: TextInputType.url,
-                    onChanged: (_) => setLocal(() {}),
-                    decoration: const InputDecoration(
-                      labelText: '订阅链接（留空表示本地配置）',
-                      hintText: 'https://example.com/subscribe',
-                      border: OutlineInputBorder(),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: urlCtrl,
+                      keyboardType: TextInputType.url,
+                      onChanged: (_) => setLocal(() {}),
+                      decoration: const InputDecoration(
+                        labelText: '订阅链接（留空表示本地配置）',
+                        hintText: 'https://example.com/subscribe',
+                        border: OutlineInputBorder(),
+                      ),
                     ),
-                  ),
-                  if (hasUrl) ...[
                     const SizedBox(height: 8),
                     SwitchListTile(
                       dense: true,
                       contentPadding: EdgeInsets.zero,
                       value: autoRefresh,
                       onChanged: (value) => setLocal(() => autoRefresh = value),
-                      title: const Text('定时自动刷新'),
+                      title: const Text('开启自动刷新'),
                     ),
                     if (autoRefresh) ...[
-                      ListTile(
-                        dense: true,
-                        contentPadding: EdgeInsets.zero,
-                        title: const Text('刷新周期'),
-                        trailing: DropdownButton<int>(
-                          value: intervalHours,
-                          items: [
-                            for (final hours in _refreshIntervals)
-                              DropdownMenuItem(
-                                value: hours,
-                                child: Text('$hours 小时'),
-                              ),
-                          ],
-                          onChanged: (value) {
-                            if (value != null) setLocal(() => intervalHours = value);
-                          },
+                      const SizedBox(height: 4),
+                      TextField(
+                        controller: intervalCtrl,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(
+                          labelText: '刷新间隔（分钟）',
+                          hintText: '默认 30',
+                          border: OutlineInputBorder(),
+                          isDense: true,
                         ),
                       ),
-                      SwitchListTile(
-                        dense: true,
-                        contentPadding: EdgeInsets.zero,
-                        value: useProxy,
-                        onChanged: (value) => setLocal(() => useProxy = value),
-                        title: const Text('使用代理更新'),
-                      ),
                     ],
+                    CheckboxListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      value: useProxy,
+                      onChanged: (value) => setLocal(() => useProxy = value ?? true),
+                      title: const Text('使用代理更新'),
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: contentCtrl,
+                      minLines: 4,
+                      maxLines: 8,
+                      style: const TextStyle(fontSize: 11),
+                      decoration: const InputDecoration(
+                        labelText: '当前配置内容 (YAML)',
+                        alignLabelWithHint: true,
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
                   ],
-                ],
+                ),
               ),
             ),
             actions: [
@@ -278,12 +284,18 @@ class _ProfilesPageState extends ConsumerState<ProfilesPage> {
     if (saved != true) {
       nameCtrl.dispose();
       urlCtrl.dispose();
+      contentCtrl.dispose();
+      intervalCtrl.dispose();
       return;
     }
     final newName = nameCtrl.text.trim();
     final newUrl = urlCtrl.text.trim();
+    final newContent = contentCtrl.text;
+    final parsedInterval = int.tryParse(intervalCtrl.text.trim()) ?? 30;
     nameCtrl.dispose();
     urlCtrl.dispose();
+    contentCtrl.dispose();
+    intervalCtrl.dispose();
     if (newName.isEmpty) {
       _snack('配置名称不能为空');
       return;
@@ -295,13 +307,24 @@ class _ProfilesPageState extends ConsumerState<ProfilesPage> {
         name: newName,
         url: newUrl,
         autoRefresh: autoRefresh,
-        refreshIntervalHours: intervalHours,
+        refreshIntervalMinutes: parsedInterval.clamp(1, 10080),
         refreshUseProxy: useProxy,
       );
-      ref.invalidate(profilesProvider);
-      if (newUrl.isNotEmpty && newUrl != (profile.url ?? '')) {
+      final urlChanged = newUrl.isNotEmpty && newUrl != (profile.url ?? '');
+      if (urlChanged) {
+        ref.invalidate(profilesProvider);
         await _refreshProfile(updated);
       } else {
+        if (newContent.trim().isNotEmpty && newContent != initialContent) {
+          await store.saveOriginal(updated, newContent);
+          final currentId = ref.read(currentProfileIdProvider);
+          final running =
+              ref.read(coreControllerProvider).status.state == CoreState.running;
+          if (currentId == updated.id && running) {
+            await ref.read(coreControllerProvider.notifier).reloadConfig(updated);
+          }
+        }
+        ref.invalidate(profilesProvider);
         _snack('配置已更新');
       }
     } catch (error) {
@@ -371,44 +394,53 @@ class _ProfileTile extends StatelessWidget {
         onTap: onUse,
         borderRadius: BorderRadius.circular(20),
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
-          child: Row(
+          padding: const EdgeInsets.fromLTRB(16, 12, 12, 6),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Icon(
-                selected ? Icons.check_circle : Icons.circle_outlined,
-                color: selected ? scheme.primary : scheme.outline,
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      profile.name,
-                      style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
-                      overflow: TextOverflow.ellipsis,
+              Row(
+                children: [
+                  Icon(
+                    selected ? Icons.check_circle : Icons.circle_outlined,
+                    color: selected ? scheme.primary : scheme.outline,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          profile.name,
+                          style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '${_typeLabel(profile.type)} · ${_formatTime(profile.updatedAt)}'
+                          '${profile.autoRefresh ? ' · 每${profile.refreshIntervalMinutes}分钟自动刷新' : ''}',
+                          style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ],
                     ),
-                    const SizedBox(height: 2),
-                    Text(
-                      '${_typeLabel(profile.type)} · ${_formatTime(profile.updatedAt)}'
-                      '${profile.autoRefresh ? ' · 每${profile.refreshIntervalHours}h自动刷新' : ''}',
-                      style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ],
-                ),
+                  ),
+                ],
               ),
-              if (onRefresh != null)
-                IconButton(
-                  onPressed: refreshing ? null : onRefresh,
-                  tooltip: '刷新订阅',
-                  icon: refreshing
-                      ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
-                      : const Icon(Icons.refresh),
-                ),
-              IconButton(onPressed: onView, icon: const Icon(Icons.description_outlined), tooltip: '查看配置'),
-              IconButton(onPressed: onEdit, icon: const Icon(Icons.edit_outlined), tooltip: '编辑配置'),
-              IconButton(onPressed: onDelete, icon: const Icon(Icons.delete_outline), tooltip: '删除'),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  IconButton(onPressed: onView, icon: const Icon(Icons.description_outlined), tooltip: '查看配置'),
+                  IconButton(
+                    onPressed: (refreshing || onRefresh == null) ? null : onRefresh,
+                    tooltip: onRefresh != null ? '立即刷新订阅' : '本地配置无法刷新',
+                    icon: refreshing
+                        ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                        : const Icon(Icons.refresh),
+                  ),
+                  IconButton(onPressed: onEdit, icon: const Icon(Icons.edit_outlined), tooltip: '编辑配置'),
+                  IconButton(onPressed: onDelete, icon: const Icon(Icons.delete_outline), tooltip: '删除'),
+                ],
+              ),
             ],
           ),
         ),

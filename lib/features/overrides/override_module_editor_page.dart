@@ -53,6 +53,7 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
   final _customCtrl = TextEditingController();
   final _tunMtuCtrl = TextEditingController();
   String? _tunStack;
+  List<RoutingTemplate> _routingTemplates = [];
 
   // 快速录入状态
   final _quickAddressCtrl = TextEditingController();
@@ -128,6 +129,7 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
         _tunStack = (override.tun['stack'] as String?)?.trim();
         final mtu = override.tun['mtu'];
         _tunMtuCtrl.text = mtu == null ? '' : mtu.toString();
+        _routingTemplates = [...override.routingTemplates];
         _loading = false;
       });
     } catch (e) {
@@ -206,6 +208,7 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
       rulesAppend: _splitLines(_rulesAppendCtrl.text),
       rulesRemove: _splitLines(_rulesRemoveCtrl.text),
       proxyGroups: _parseGroups(),
+      routingTemplates: _routingTemplates,
     );
   }
 
@@ -274,7 +277,18 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
       ref.invalidate(overrideModulesProvider);
       await reloadCurrentProfileIfRunning(ref);
       if (!mounted) return;
-      _snack('覆写已保存');
+      final availableTargets =
+          (await ref.read(ruleActionTargetsProvider.future)).toSet();
+      final templateCheck = composeTemplatesSafe(
+        override.routingTemplates,
+        availableTargets: availableTargets.length <= 2 ? null : availableTargets,
+      );
+      if (!mounted) return;
+      if (templateCheck.warnings.isNotEmpty) {
+        _snack('覆写已保存（已自动忽略 ${templateCheck.warnings.length} 项无效分流模板配置：${templateCheck.warnings.first}）');
+      } else {
+        _snack('覆写已保存');
+      }
     } on FormatException catch (e) {
       _snack('格式错误：${e.message}');
     } catch (e) {
@@ -605,7 +619,7 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
 
   Widget _buildRoutingTemplatesCard() {
     final theme = Theme.of(context);
-    final templates = ref.watch(routingTemplatesProvider);
+    final templates = _routingTemplates;
     return Card(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
@@ -662,9 +676,11 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
                       ),
                       IconButton(
                         tooltip: '删除模板',
-                        onPressed: () => ref
-                            .read(routingTemplatesProvider.notifier)
-                            .remove(template.id),
+                        onPressed: () => setState(() {
+                          _routingTemplates = _routingTemplates
+                              .where((item) => item.id != template.id)
+                              .toList();
+                        }),
                         icon: const Icon(Icons.delete_outline, size: 20),
                       ),
                     ],
@@ -820,16 +836,6 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
                           ),
                       ],
                     ),
-                  if (selectedTargets.length > 1)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 6),
-                      child: Text(
-                        '多个目标会按顺序生成多条规则；同一应用/网址只有第一条规则会生效，通常选择一个目标即可。',
-                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                              color: Theme.of(context).colorScheme.onSurfaceVariant,
-                            ),
-                      ),
-                    ),
                 ],
               ),
             ),
@@ -868,12 +874,16 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
         domains: domains,
         targets: selectedTargets,
       );
-      final controller = ref.read(routingTemplatesProvider.notifier);
-      if (existing == null) {
-        await controller.add(template);
-      } else {
-        await controller.update(template);
-      }
+      setState(() {
+        if (existing == null) {
+          _routingTemplates = [..._routingTemplates, template];
+        } else {
+          _routingTemplates = [
+            for (final item in _routingTemplates)
+              if (item.id == template.id) template else item,
+          ];
+        }
+      });
     }
     nameCtrl.dispose();
     domainsCtrl.dispose();
@@ -1556,8 +1566,6 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
 
   Future<String> _preview() async {
     final override = _buildOverride();
-    final templateOverride =
-        composeTemplatesOverride(ref.read(routingTemplatesProvider));
     final profileStore = await ProfileStore.instance();
     final profiles = await profileStore.list();
     final currentId = ref.read(currentProfileIdProvider);
@@ -1565,14 +1573,10 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
     for (final profile in profiles) {
       if (profile.id == currentId) current = profile;
     }
-    var base = current == null
+    final base = current == null
         ? const <String, dynamic>{}
         : await profileStore.readOriginalMap(current);
-    base = ConfigComposer.compose(base, override);
-    if (!templateOverride.isEmpty) {
-      base = ConfigComposer.compose(base, templateOverride);
-    }
-    return YamlWriter.write(base);
+    return ConfigComposer.composeToYaml(base, override);
   }
 }
 
