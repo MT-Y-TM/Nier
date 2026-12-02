@@ -10,6 +10,7 @@ import '../core/models.dart';
 import 'features/proxies/proxies_providers.dart';
 import '../services/auto_select.dart';
 import '../services/app_routing_settings.dart';
+import '../services/health_check_controller.dart';
 import '../services/health_check_settings.dart';
 import '../services/profile_store.dart';
 import '../services/proxy_selection_store.dart';
@@ -101,11 +102,14 @@ class CoreRuntimeState {
   }
 }
 
-final coreControllerProvider =
+final StateNotifierProvider<CoreController, CoreRuntimeState>
+    coreControllerProvider =
     StateNotifierProvider<CoreController, CoreRuntimeState>(
   (ref) => CoreController(
     ref.watch(bridgeProvider),
     onProxiesChanged: () => ref.read(proxiesRefreshTickProvider.notifier).state++,
+    runBackgroundHealthCheck: () =>
+        ref.read(healthCheckControllerProvider.notifier).run(showProgress: false),
   ),
 );
 
@@ -113,7 +117,11 @@ final coreControllerProvider =
 final StateProvider<int> proxiesRefreshTickProvider = StateProvider<int>((ref) => 0);
 
 class CoreController extends StateNotifier<CoreRuntimeState> {
-  CoreController(this._bridge, {this.onProxiesChanged}) : super(const CoreRuntimeState()) {
+  CoreController(
+    this._bridge, {
+    this.onProxiesChanged,
+    this.runBackgroundHealthCheck,
+  }) : super(const CoreRuntimeState()) {
     _subscription = _bridge.events().listen(_onEvent);
     refresh();
   }
@@ -122,6 +130,9 @@ class CoreController extends StateNotifier<CoreRuntimeState> {
 
   /// 后台自动切换节点后通知界面刷新代理列表。
   final void Function()? onProxiesChanged;
+
+  /// 复用全局单飞测速控制器，避免连接后后台测速与用户手动测速并发竞态。
+  final Future<List<ProxyGroup>?> Function()? runBackgroundHealthCheck;
   StreamSubscription<Map<String, dynamic>>? _subscription;
 
   Future<void> refresh() async {
@@ -259,8 +270,12 @@ class CoreController extends StateNotifier<CoreRuntimeState> {
   /// 开启「自动选择最低延迟节点」时，测速完成后为每个 select 分组切换到延迟最低的节点。
   Future<void> _quickLatencyCheck(Profile profile) async {
     try {
-      final concurrency = await healthCheckConcurrencyFromPrefs();
-      final groups = await _bridge.healthCheck(concurrency: concurrency);
+      final groups = runBackgroundHealthCheck != null
+          ? await runBackgroundHealthCheck!()
+          : await _bridge.healthCheck(
+              concurrency: await healthCheckConcurrencyFromPrefs(),
+            );
+      if (groups == null || groups.isEmpty) return;
       if (!await autoSelectEnabledFromPrefs()) return;
 
       final plan = planLowestDelaySelections(groups);

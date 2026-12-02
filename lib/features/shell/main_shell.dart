@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../providers.dart';
+import '../../services/health_check_controller.dart';
 import '../connections/connections_page.dart';
 import '../home/home_page.dart';
 import '../logs/logs_page.dart';
@@ -27,16 +28,83 @@ class _MainShellState extends ConsumerState<MainShell> {
   ];
 
   final PageController _pageController = PageController();
+  final ValueNotifier<({int done, int total})> _healthProgress =
+      ValueNotifier((done: 0, total: 0));
+  ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? _healthProgressBar;
 
   @override
   void dispose() {
+    _healthProgressBar?.close();
+    _healthProgressBar = null;
+    _healthProgress.dispose();
     _pageController.dispose();
     super.dispose();
+  }
+
+  void _handleHealthCheckState(HealthCheckState? previous, HealthCheckState next) {
+    if (!mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final wasShowing = (previous?.running ?? false) &&
+        (previous?.showProgress ?? false) &&
+        (previous?.total ?? 0) > 0;
+    final isShowing = next.running && next.showProgress && next.total > 0;
+
+    if (isShowing) {
+      _healthProgress.value = (done: next.done, total: next.total);
+      if (!wasShowing) {
+        _healthProgressBar?.close();
+        messenger.hideCurrentSnackBar();
+        final controller = messenger.showSnackBar(
+          SnackBar(
+            duration: const Duration(seconds: 95),
+            content: ValueListenableBuilder<({int done, int total})>(
+              valueListenable: _healthProgress,
+              builder: (_, value, _) => Row(
+                children: [
+                  const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                  const SizedBox(width: 12),
+                  Text('正在检测节点：${value.done} / ${value.total}'),
+                ],
+              ),
+            ),
+          ),
+        );
+        _healthProgressBar = controller;
+        controller.closed.then((_) {
+          if (_healthProgressBar == controller) {
+            _healthProgressBar = null;
+          }
+        });
+      }
+    } else if (wasShowing || _healthProgressBar != null) {
+      _healthProgressBar?.close();
+      _healthProgressBar = null;
+    }
+
+    if (next.completionSeq != (previous?.completionSeq ?? 0) &&
+        next.completionMessage != null) {
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            duration: const Duration(seconds: 3),
+            content: Text(next.completionMessage!),
+          ),
+        );
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final index = ref.watch(shellTabProvider);
+    ref.listen<HealthCheckState>(
+      healthCheckControllerProvider,
+      _handleHealthCheckState,
+    );
     ref.listen<int>(shellTabProvider, (previous, next) {
       if (!_pageController.hasClients) return;
       final current = _pageController.page?.round();

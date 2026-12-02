@@ -115,18 +115,34 @@ func queryTraffic() trafficInfo {
 // ===== 代理组 =====
 
 func buildProxyItem(p C.Proxy) proxyItem {
+	// 优先读取统一测速地址 defaultTestURL 的结果；若无记录，再按排序后的键确定性回退，
+	// 避免 Go map 随机遍历导致同一节点的延迟在多次轮询间来回跳变。
 	testURL := defaultTestURL
-	for k := range p.ExtraDelayHistories() {
-		if len(k) > 0 {
-			testURL = k
-			break
+	delay := int(p.LastDelayForTestUrl(testURL))
+	if delay == 0 {
+		histories := p.ExtraDelayHistories()
+		if len(histories) > 0 {
+			keys := make([]string, 0, len(histories))
+			for k := range histories {
+				if len(k) > 0 {
+					keys = append(keys, k)
+				}
+			}
+			sort.Strings(keys)
+			for _, k := range keys {
+				if d := int(p.LastDelayForTestUrl(k)); d > 0 {
+					testURL = k
+					delay = d
+					break
+				}
+			}
 		}
 	}
 	_, isGroup := p.Adapter().(outboundgroup.ProxyGroup)
 	return proxyItem{
 		Name:    p.Name(),
 		Type:    p.Type().String(),
-		Delay:   int(p.LastDelayForTestUrl(testURL)),
+		Delay:   delay,
 		Alive:   p.AliveForTestUrl(testURL),
 		IsGroup: isGroup,
 	}
@@ -268,16 +284,8 @@ func healthCheck(name string, concurrency int) {
 	providers := map[string]P.ProxyProvider{}
 	collectGroupTargets(g, proxies, providers)
 
-	var wg sync.WaitGroup
-	for _, pr := range providers {
-		wg.Add(1)
-		go func(provider P.ProxyProvider) {
-			defer wg.Done()
-			provider.HealthCheck()
-		}(pr)
-	}
-	wg.Wait()
-
+	// g.Proxies() 已包含 provider 下的全部节点，直接去重后按设定并发测试一次即可，
+	// 避免先 provider.HealthCheck() 再 testProxies() 导致同一批节点被重复测速两次。
 	list := make([]C.Proxy, 0, len(proxies))
 	for _, proxy := range proxies {
 		list = append(list, proxy)
@@ -305,16 +313,6 @@ func healthCheckAll(concurrency int) {
 		}
 		collectGroupTargets(g, proxies, providers)
 	}
-
-	var wg sync.WaitGroup
-	for _, pr := range providers {
-		wg.Add(1)
-		go func(provider P.ProxyProvider) {
-			defer wg.Done()
-			provider.HealthCheck()
-		}(pr)
-	}
-	wg.Wait()
 
 	list := make([]C.Proxy, 0, len(proxies))
 	for _, proxy := range proxies {
