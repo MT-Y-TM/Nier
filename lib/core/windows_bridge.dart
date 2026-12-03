@@ -1,0 +1,936 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math' as math;
+import 'dart:typed_data';
+
+import 'package:http/http.dart' as http;
+import 'package:path/path.dart' as p;
+import '../services/app_paths.dart';
+import 'package:yaml/yaml.dart';
+
+import '../services/config_composer.dart';
+import 'bridge.dart';
+import 'models.dart';
+
+/// Windows 平台通过外部 mihomo.exe + 本地 HTTP 控制器实现与 Android
+/// 相同的能力：启动/停止、模式切换、代理组、节点延迟、连接与日志。
+///
+/// Windows 没有 VpnService，连接采用系统代理（HKCU Internet Settings）；
+/// 关闭应用/断开时会恢复用户原有的系统代理设置。
+class WindowsNierBridge implements NierBridge {
+  WindowsNierBridge();
+
+  Process? _process;
+  Timer? _pollTimer;
+  final StreamController<Map<String, dynamic>> _events =
+      StreamController<Map<String, dynamic>>.broadcast();
+
+  final http.Client _http = http.Client();
+  Directory? _supportDir;
+  Directory? _coreHome;
+  String? _coreVersion;
+  String? _lastError;
+  CoreState _state = CoreState.stopped;
+  ProxyMode _mode = ProxyMode.rule;
+  DateTime? _startTime;
+  int _mixedPort = 0;
+  int _apiPort = 0;
+  int _lastUpTotal = 0;
+  int _lastDownTotal = 0;
+  DateTime? _lastSampleAt;
+  TrafficInfo _traffic = const TrafficInfo();
+  Map<String, int> _groupOrder = const {};
+  Map<String, dynamic>? _proxyBackup;
+  bool _disposed = false;
+  bool _staleCleaned = false;
+
+  static const String _defaultTestUrl =
+      'https://www.gstatic.com/generate_204';
+
+  String get _baseUrl => 'http://127.0.0.1:$_apiPort';
+
+  // ---------------------------------------------------------------------------
+  // 生命周期
+  // ---------------------------------------------------------------------------
+
+  Future<void> _ensurePaths() async {
+    if (_supportDir != null) return;
+    _supportDir = await appSupportDirectory();
+    _coreHome = Directory(p.join(_supportDir!.path, 'core-win'));
+    await _coreHome!.create(recursive: true);
+    if (!_staleCleaned) {
+      _staleCleaned = true;
+      for (final name in ['mihomo.pid', 'mixed_port']) {
+        try {
+          final file = File(p.join(_coreHome!.path, name));
+          if (await file.exists()) await file.delete();
+        } catch (_) {}
+      }
+    }
+  }
+
+  Future<String> _coreExePath() async {
+    final exeDir = p.dirname(Platform.resolvedExecutable);
+    final candidates = [
+      p.join(exeDir, 'core', 'mihomo.exe'),
+      p.join(exeDir, 'mihomo.exe'),
+      p.join(Directory.current.path, 'windows', 'runner', 'resources', 'core',
+          'mihomo.exe'),
+      p.join(Directory.current.path, 'core', 'mihomo.exe'),
+    ];
+    for (final candidate in candidates) {
+      if (await File(candidate).exists()) return candidate;
+    }
+    return candidates.first;
+  }
+
+  bool get _isRunning => _state == CoreState.running && _process != null;
+
+  @override
+  Stream<Map<String, dynamic>> events() => _events.stream;
+
+  @override
+  Future<CoreStatus> status() async {
+    await _ensurePaths();
+    _checkProcessAlive();
+    return CoreStatus(
+      state: _state,
+      mode: _mode,
+      error: _lastError,
+      startTime: _startTime,
+      coreVersion: _coreVersion ?? '',
+      coreAvailable: await File(await _coreExePath()).exists(),
+    );
+  }
+
+  @override
+  Future<String> coreVersion() async {
+    if (_coreVersion?.isNotEmpty == true) return _coreVersion!;
+    await _ensurePaths();
+    final exe = await _coreExePath();
+    if (!await File(exe).exists()) return '';
+    try {
+      final result = await Process.run(exe, ['-v']).timeout(
+        const Duration(seconds: 8),
+      );
+      final text = '${result.stdout}\n${result.stderr}';
+      final match = RegExp(r'v?\d+\.\d+\.\d+[\w.\-+]*').firstMatch(text);
+      if (match != null) {
+        _coreVersion = match.group(0)?.replaceFirst(RegExp(r'^v'), '');
+        return _coreVersion ?? '';
+      }
+    } catch (_) {
+      // 忽略版本探测失败
+    }
+    return '';
+  }
+
+  @override
+  Future<bool> prepareVpn() async {
+    await _ensurePaths();
+    return File(await _coreExePath()).exists();
+  }
+
+  @override
+  Future<Map<String, dynamic>> startVpn({
+    required String configPath,
+    String stack = 'mixed',
+    bool ipv6 = false,
+    String routingMode = 'off',
+    List<String> routingPackages = const [],
+  }) async {
+    await _ensurePaths();
+    if (_isRunning) return {'ok': true};
+    if (_state == CoreState.starting) return {'ok': false, 'error': '内核正在启动'};
+
+    final exe = await _coreExePath();
+    if (!await File(exe).exists()) {
+      return {'ok': false, 'error': '未找到 mihomo.exe：$exe'};
+    }
+    if (!await File(configPath).exists()) {
+      return {'ok': false, 'error': '配置文件不存在：$configPath'};
+    }
+
+    _setState(CoreState.starting, clearError: true);
+    try {
+      // 上次异常退出可能遗留系统代理，启动前先恢复用户原设置。
+      await _restoreSystemProxyIfNeeded();
+
+      _mixedPort = await _findMixedPort();
+      _apiPort = await _findFreePort();
+      await File(p.join(_coreHome!.path, 'mixed_port'))
+          .writeAsString('$_mixedPort');
+      final activeConfig = File(p.join(_coreHome!.path, 'config.yaml'));
+      final runtimeYaml = await _prepareConfig(
+        configPath,
+        mixedPort: _mixedPort,
+        apiPort: _apiPort,
+      );
+      await activeConfig.writeAsString(runtimeYaml);
+      _groupOrder = _readGroupOrder(runtimeYaml);
+
+      final process = await Process.start(
+        exe,
+        ['-d', _coreHome!.path, '-f', activeConfig.path],
+        workingDirectory: _coreHome!.path,
+        runInShell: false,
+      );
+      _process = process;
+      await File(p.join(_coreHome!.path, 'mihomo.pid'))
+          .writeAsString('${process.pid}');
+      process.stdout
+          .transform(utf8.decoder)
+          .transform(const LineSplitter())
+          .listen(_handleCoreLog, onError: (_) {});
+      process.stderr
+          .transform(utf8.decoder)
+          .transform(const LineSplitter())
+          .listen((line) => _handleCoreLog(line, isError: true),
+              onError: (_) {});
+      unawaited(process.exitCode.then(_handleProcessExit));
+
+      final ready = await _waitForApi();
+      if (!ready) {
+        await _killProcess();
+        _setState(CoreState.error, error: 'mihomo 启动超时，请检查配置与端口');
+        return {'ok': false, 'error': _lastError};
+      }
+      _coreVersion = await _fetchVersion();
+      _startTime = DateTime.now();
+      _lastUpTotal = 0;
+      _lastDownTotal = 0;
+      _traffic = const TrafficInfo();
+      await _enableSystemProxy();
+      _startPolling();
+      _setState(CoreState.running);
+      return {'ok': true};
+    } catch (error) {
+      await _killProcess();
+      _setState(CoreState.error, error: '$error');
+      return {'ok': false, 'error': '$error'};
+    }
+  }
+
+  @override
+  Future<void> stopVpn() async {
+    await _killProcess();
+    await _restoreSystemProxyIfNeeded();
+    _pollTimer?.cancel();
+    _pollTimer = null;
+    _startTime = null;
+    _setState(CoreState.stopped, clearError: true);
+  }
+
+  @override
+  Future<bool> setMode(ProxyMode mode) async {
+    if (!_isRunning) {
+      _mode = mode;
+      _notifyState();
+      return true;
+    }
+    try {
+      final response = await _http
+          .patch(
+            Uri.parse('$_baseUrl/configs'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({'mode': mode.wire}),
+          )
+          .timeout(const Duration(seconds: 8));
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        return false;
+      }
+      _mode = mode;
+      _notifyState();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // 配置
+  // ---------------------------------------------------------------------------
+
+  Future<String> _prepareConfig(
+    String sourcePath, {
+    required int mixedPort,
+    required int apiPort,
+  }) async {
+    final loaded = loadYaml(await File(sourcePath).readAsString());
+    final raw = <String, dynamic>{};
+    if (loaded is Map) {
+      for (final entry in loaded.entries) {
+        raw['${entry.key}'] = _plain(entry.value);
+      }
+    }
+    raw['mixed-port'] = mixedPort;
+    // 关闭旧式端口，避免与用户已有代理/端口冲突；Windows 只通过 mixed-port 提供系统代理。
+    raw['port'] = 0;
+    raw['socks-port'] = 0;
+    raw['redir-port'] = 0;
+    raw['tproxy-port'] = 0;
+    raw['allow-lan'] = false;
+    raw['external-controller'] = '127.0.0.1:$apiPort';
+    raw['secret'] = '';
+    raw['mode'] = _mode.wire;
+    raw['profile'] = {
+      ..._asMap(raw['profile']),
+      'store-selected': true,
+    };
+    raw['tun'] = {
+      ..._asMap(raw['tun']),
+      'enable': false,
+    };
+    return YamlWriter.write(raw);
+  }
+
+  Object? _plain(Object? value) {
+    if (value is Map) {
+      return {for (final entry in value.entries) '${entry.key}': _plain(entry.value)};
+    }
+    if (value is Iterable) return value.map(_plain).toList();
+    return value;
+  }
+
+  Map<String, dynamic> _asMap(Object? value) {
+    if (value is Map) {
+      return {for (final entry in value.entries) '${entry.key}': entry.value};
+    }
+    return <String, dynamic>{};
+  }
+
+  Map<String, int> _readGroupOrder(String yamlText) {
+    try {
+      final loaded = loadYaml(yamlText);
+      if (loaded is! Map) return const {};
+      final groups = loaded['proxy-groups'];
+      if (groups is! List) return const {};
+      return {
+        for (var i = 0; i < groups.length; i++)
+          if (groups[i] is Map && groups[i]['name'] is String)
+            groups[i]['name'] as String: i,
+      };
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  @override
+  Future<String?> validateConfig(String path) async {
+    await _ensurePaths();
+    final exe = await _coreExePath();
+    if (!await File(exe).exists()) return '未找到 mihomo.exe';
+    try {
+      final result = await Process.run(
+        exe,
+        ['-t', '-d', _coreHome!.path, '-f', path],
+        workingDirectory: _coreHome!.path,
+      ).timeout(const Duration(seconds: 25));
+      if (result.exitCode == 0) return null;
+      final text = '${result.stdout}\n${result.stderr}'.trim();
+      return text.isEmpty ? '配置校验失败（exit ${result.exitCode}）' : text;
+    } on TimeoutException {
+      return '配置校验超时';
+    } catch (error) {
+      return '配置校验失败：$error';
+    }
+  }
+
+  @override
+  Future<String?> loadConfig(String path) async {
+    if (!_isRunning) return null;
+    try {
+      final activeConfig = File(p.join(_coreHome!.path, 'config.yaml'));
+      final runtime = await _prepareConfig(
+        path,
+        mixedPort: _mixedPort,
+        apiPort: _apiPort,
+      );
+      await activeConfig.writeAsString(runtime);
+      final response = await _http
+          .put(
+            Uri.parse('$_baseUrl/configs?force=true'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({'path': activeConfig.path}),
+          )
+          .timeout(const Duration(seconds: 15));
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        return '内核拒绝加载配置（HTTP ${response.statusCode}）';
+      }
+      _groupOrder = _readGroupOrder(runtime);
+      await setMode(_mode);
+      return null;
+    } catch (error) {
+      return '$error';
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // 查询与操作
+  // ---------------------------------------------------------------------------
+
+  Map<String, dynamic>? _proxyMap(Object? decoded) {
+    if (decoded is Map && decoded['proxies'] is Map) {
+      return Map<String, dynamic>.from(decoded['proxies'] as Map);
+    }
+    return null;
+  }
+
+  @override
+  Future<List<ProxyGroup>> queryProxies() async {
+    if (!_isRunning) return const [];
+    try {
+      final decoded = await _apiGet('/proxies');
+      final proxies = _proxyMap(decoded) ?? const {};
+      final groups = <ProxyGroup>[];
+      for (final entry in proxies.entries) {
+        final info = entry.value;
+        if (info is! Map || info['all'] is! List) continue;
+        final all = (info['all'] as List).whereType<String>().toList();
+        final nodes = <ProxyNode>[];
+        for (final name in all) {
+          final nodeInfo = proxies[name];
+          final map = nodeInfo is Map ? nodeInfo : const {};
+          nodes.add(ProxyNode(
+            name: name,
+            type: map['type'] as String? ?? '',
+            delay: _latestDelay(map),
+            alive: map['alive'] as bool? ?? true,
+            isGroup: map['all'] is List,
+          ));
+        }
+        groups.add(ProxyGroup(
+          name: entry.key,
+          type: info['type'] as String? ?? 'Selector',
+          now: info['now'] as String? ?? '',
+          icon: info['icon'] as String? ?? '',
+          hidden: info['hidden'] as bool? ?? false,
+          order: _groupOrder[entry.key] ?? -1,
+          proxies: nodes,
+        ));
+      }
+      groups.sort((a, b) {
+        if (a.name.toUpperCase() == 'GLOBAL') return 1;
+        if (b.name.toUpperCase() == 'GLOBAL') return -1;
+        return a.order.compareTo(b.order);
+      });
+      return groups;
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  int _latestDelay(Map<dynamic, dynamic> info) {
+    final history = info['history'];
+    if (history is List && history.isNotEmpty) {
+      final last = history.last;
+      if (last is Map) return (last['delay'] as num?)?.toInt() ?? 0;
+    }
+    return 0;
+  }
+
+  @override
+  Future<List<ProxyRule>> queryRules() async {
+    if (!_isRunning) return const [];
+    try {
+      final decoded = await _apiGet('/rules');
+      final raw = decoded['rules'];
+      if (raw is! List) return const [];
+      return raw
+          .whereType<Map>()
+          .map((rule) => ProxyRule(
+                type: rule['type'] as String? ?? '',
+                payload: rule['payload'] as String? ?? '',
+                adapter: rule['proxy'] as String? ?? '',
+              ))
+          .toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<String> queryConnectionsJson() async {
+    if (!_isRunning) return '';
+    try {
+      final response = await _http
+          .get(Uri.parse('$_baseUrl/connections'))
+          .timeout(const Duration(seconds: 8));
+      if (response.statusCode == 200) return response.body;
+    } catch (_) {}
+    return '';
+  }
+
+  @override
+  Future<ConnectionsSnapshot> queryConnections() async {
+    final json = await queryConnectionsJson();
+    return ConnectionsSnapshot.fromJson(json);
+  }
+
+  @override
+  Future<TrafficInfo> queryTraffic() async {
+    if (!_isRunning) return const TrafficInfo();
+    await _sampleTraffic();
+    return _traffic;
+  }
+
+  @override
+  Future<bool> selectProxy(String group, String name) async {
+    if (!_isRunning) return false;
+    try {
+      final response = await _http
+          .put(
+            Uri.parse('$_baseUrl/proxies/${Uri.encodeComponent(group)}'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({'name': name}),
+          )
+          .timeout(const Duration(seconds: 8));
+      return response.statusCode >= 200 && response.statusCode < 300;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  @override
+  Future<List<ProxyGroup>> healthCheck({
+    String group = '',
+    int concurrency = 20,
+  }) async {
+    if (!_isRunning) return const [];
+    try {
+      if (group.isNotEmpty) {
+        await _testGroupDelay(group);
+      } else {
+        final proxies = _proxyMap(await _apiGet('/proxies')) ?? const {};
+        final names = proxies.entries
+            .where((entry) => entry.value is Map && entry.value['all'] is! List)
+            .map((entry) => entry.key)
+            .where((name) => !{
+                  'DIRECT',
+                  'REJECT',
+                  'REJECT-DROP',
+                  'PASS',
+                  'COMPATIBLE',
+                }.contains(name.toUpperCase()))
+            .toList();
+        final workers = concurrency <= 0
+            ? names.length
+            : math.min(concurrency, names.length);
+        if (workers > 0) {
+          var next = 0;
+          await Future.wait(List.generate(workers, (_) async {
+            while (next < names.length) {
+              final name = names[next++];
+              await _testProxyDelay(name);
+            }
+          }));
+        }
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+      return queryProxies();
+    } catch (_) {
+      return queryProxies();
+    }
+  }
+
+  Future<void> _testGroupDelay(String group) async {
+    try {
+      await _http
+          .get(Uri.parse(
+            '$_baseUrl/group/${Uri.encodeComponent(group)}/delay'
+            '?url=${Uri.encodeQueryComponent(_defaultTestUrl)}&timeout=5000',
+          ))
+          .timeout(const Duration(seconds: 12));
+    } catch (_) {}
+  }
+
+  Future<void> _testProxyDelay(String name) async {
+    try {
+      await _http
+          .get(Uri.parse(
+            '$_baseUrl/proxies/${Uri.encodeComponent(name)}/delay'
+            '?url=${Uri.encodeQueryComponent(_defaultTestUrl)}&timeout=5000',
+          ))
+          .timeout(const Duration(seconds: 8));
+    } catch (_) {}
+  }
+
+  @override
+  Future<bool> closeConnection(String id) async {
+    try {
+      final response = await _http
+          .delete(Uri.parse('$_baseUrl/connections/${Uri.encodeComponent(id)}'))
+          .timeout(const Duration(seconds: 8));
+      return response.statusCode >= 200 && response.statusCode < 300;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  @override
+  Future<void> closeAllConnections() async {
+    try {
+      await _http
+          .delete(Uri.parse('$_baseUrl/connections'))
+          .timeout(const Duration(seconds: 8));
+    } catch (_) {}
+  }
+
+  @override
+  Future<bool> updateProvider(String type, String name) async {
+    try {
+      final response = await _http
+          .put(
+            Uri.parse('$_baseUrl/providers/${Uri.encodeComponent(type)}/${Uri.encodeComponent(name)}'),
+          )
+          .timeout(const Duration(seconds: 20));
+      return response.statusCode >= 200 && response.statusCode < 300;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // 应用列表：Windows 不支持 Android 的应用分流
+  // ---------------------------------------------------------------------------
+
+  @override
+  Future<String> listInstalledApps() async => '[]';
+
+  @override
+  Future<Uint8List?> appIcon(String packageName) async => null;
+
+  // ---------------------------------------------------------------------------
+  // HTTP / 轮询 / 日志
+  // ---------------------------------------------------------------------------
+
+  Future<Map<String, dynamic>> _apiGet(String path) async {
+    final response = await _http
+        .get(Uri.parse('$_baseUrl$path'))
+        .timeout(const Duration(seconds: 8));
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw HttpException('HTTP ${response.statusCode}');
+    }
+    final decoded = jsonDecode(response.body);
+    return decoded is Map ? Map<String, dynamic>.from(decoded) : {};
+  }
+
+  Future<bool> _waitForApi() async {
+    final deadline = DateTime.now().add(const Duration(seconds: 20));
+    while (DateTime.now().isBefore(deadline)) {
+      if (_process == null) return false;
+      try {
+        final response = await _http
+            .get(Uri.parse('$_baseUrl/version'))
+            .timeout(const Duration(milliseconds: 800));
+        if (response.statusCode == 200) return true;
+      } catch (_) {}
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+    }
+    return false;
+  }
+
+  Future<String> _fetchVersion() async {
+    try {
+      final decoded = await _apiGet('/version');
+      final version = decoded['version'] as String? ?? '';
+      if (version.isNotEmpty) return version;
+    } catch (_) {}
+    return await coreVersion();
+  }
+
+  void _startPolling() {
+    _pollTimer?.cancel();
+    _pollTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!_isRunning) return;
+      _sampleTraffic();
+    });
+  }
+
+  Future<void> _sampleTraffic() async {
+    if (!_isRunning) return;
+    try {
+      final response = await _http
+          .get(Uri.parse('$_baseUrl/connections'))
+          .timeout(const Duration(seconds: 5));
+      if (response.statusCode != 200) return;
+      final decoded = jsonDecode(response.body);
+      if (decoded is! Map) return;
+      final upTotal = (decoded['uploadTotal'] as num?)?.toInt() ?? 0;
+      final downTotal = (decoded['downloadTotal'] as num?)?.toInt() ?? 0;
+      final now = DateTime.now();
+      final elapsed = _lastSampleAt == null
+          ? 1.0
+          : now.difference(_lastSampleAt!).inMilliseconds / 1000.0;
+      final up = upTotal >= _lastUpTotal && elapsed > 0
+          ? ((upTotal - _lastUpTotal) / elapsed).round()
+          : 0;
+      final down = downTotal >= _lastDownTotal && elapsed > 0
+          ? ((downTotal - _lastDownTotal) / elapsed).round()
+          : 0;
+      _lastUpTotal = upTotal;
+      _lastDownTotal = downTotal;
+      _lastSampleAt = now;
+      _traffic = TrafficInfo(
+        up: up,
+        down: down,
+        upTotal: upTotal,
+        downTotal: downTotal,
+      );
+      _events.add({
+        'type': 'traffic',
+        'up': up,
+        'down': down,
+        'upTotal': upTotal,
+        'downTotal': downTotal,
+      });
+    } catch (_) {}
+  }
+
+  void _handleCoreLog(String line, {bool isError = false}) {
+    if (line.trim().isEmpty) return;
+    var level = isError ? 'error' : 'info';
+    final levelMatch =
+        RegExp(r'level=(?:"?)(debug|info|warning|warn|error)(?:"?)')
+            .firstMatch(line);
+    if (levelMatch != null) level = levelMatch.group(1)!;
+    var message = line;
+    final msgMatch = RegExp(r'msg="?([^"]*)"?$').firstMatch(line);
+    if (msgMatch != null && msgMatch.group(1)!.trim().isNotEmpty) {
+      message = msgMatch.group(1)!;
+    }
+    _events.add({
+      'type': 'log',
+      'level': level,
+      'message': message,
+      'time': DateTime.now().millisecondsSinceEpoch,
+    });
+  }
+
+  void _handleProcessExit(int code) {
+    if (_disposed) return;
+    _process = null;
+    _pollTimer?.cancel();
+    unawaited(_restoreSystemProxyIfNeeded());
+    if (_state == CoreState.stopping || _state == CoreState.stopped) {
+      _setState(CoreState.stopped);
+    } else {
+      _setState(CoreState.error, error: 'mihomo 已退出（exit $code）');
+    }
+  }
+
+  void _checkProcessAlive() {
+    if (_state == CoreState.running && _process == null) {
+      _state = CoreState.stopped;
+    }
+  }
+
+  void _setState(CoreState state, {String? error, bool clearError = false}) {
+    _state = state;
+    if (clearError) _lastError = null;
+    if (error != null) _lastError = error;
+    _notifyState();
+  }
+
+  void _notifyState() {
+    _events.add({
+      'type': 'state',
+      'state': _state.name,
+      'mode': _mode.wire,
+      'startTime': _startTime?.millisecondsSinceEpoch ?? 0,
+      'coreVersion': _coreVersion ?? '',
+      'coreAvailable': _state != CoreState.stopped,
+      if (_lastError != null) 'error': _lastError,
+    });
+  }
+
+  Future<void> _killProcess() async {
+    final process = _process;
+    _process = null;
+    _pollTimer?.cancel();
+    _pollTimer = null;
+    if (process != null) {
+      try {
+        process.kill();
+        await process.exitCode.timeout(
+          const Duration(seconds: 4),
+          onTimeout: () => -1,
+        );
+      } catch (_) {}
+    }
+    try {
+      final pidFile = File(p.join(_coreHome!.path, 'mihomo.pid'));
+      if (await pidFile.exists()) await pidFile.delete();
+      final portFile = File(p.join(_coreHome!.path, 'mixed_port'));
+      if (await portFile.exists()) await portFile.delete();
+    } catch (_) {}
+  }
+
+  // ---------------------------------------------------------------------------
+  // 系统代理
+  // ---------------------------------------------------------------------------
+
+  Future<int> _findMixedPort() async {
+    try {
+      final socket = await ServerSocket.bind(InternetAddress.loopbackIPv4, 7890);
+      await socket.close();
+      return 7890;
+    } catch (_) {
+      return _findFreePort();
+    }
+  }
+
+  Future<int> _findFreePort() async {
+    final socket = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    final port = socket.port;
+    await socket.close();
+    return port;
+  }
+
+  Future<void> _writeProxyRestoreFile(Map<String, dynamic>? backup) async {
+    final enabled = backup?['enabled'] as bool? ?? false;
+    final server = backup?['server'] as String? ?? '';
+    final override = backup?['override'] as String? ?? '';
+    String esc(String value) =>
+        value.replaceAll('\\', '\\\\').replaceAll('"', '\\"');
+    final buffer = StringBuffer()
+      ..writeln('Windows Registry Editor Version 5.00')
+      ..writeln()
+      ..writeln('[HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings]')
+      ..writeln('"ProxyEnable"=dword:${enabled ? '00000001' : '00000000'}');
+    if (server.isNotEmpty) buffer.writeln('"ProxyServer"="${esc(server)}"');
+    if (override.isNotEmpty) buffer.writeln('"ProxyOverride"="${esc(override)}"');
+    try {
+      await File(p.join(_coreHome!.path, 'restore_proxy.reg'))
+          .writeAsString(buffer.toString(), flush: true);
+    } catch (_) {}
+  }
+  Future<void> _enableSystemProxy() async {
+    await _ensurePaths();
+    _proxyBackup = await _readProxySettings();
+    await File(p.join(_coreHome!.path, 'system_proxy_backup.json'))
+        .writeAsString(jsonEncode(_proxyBackup));
+    await _writeProxyRestoreFile(_proxyBackup);
+    await _reg(['add', _regPath, '/v', 'ProxyEnable', '/t', 'REG_DWORD', '/d', '1', '/f']);
+    await _reg([
+      'add', _regPath, '/v', 'ProxyServer', '/t', 'REG_SZ', '/d',
+      '127.0.0.1:$_mixedPort', '/f',
+    ]);
+    await _reg([
+      'add', _regPath, '/v', 'ProxyOverride', '/t', 'REG_SZ', '/d',
+      '<local>', '/f',
+    ]);
+    await _notifyProxyChanged();
+  }
+
+  Future<void> _restoreSystemProxyIfNeeded() async {
+    await _ensurePaths();
+    final backupFile = File(p.join(_coreHome!.path, 'system_proxy_backup.json'));
+    Map<String, dynamic>? backup = _proxyBackup;
+    if (backup == null && await backupFile.exists()) {
+      try {
+        final decoded = jsonDecode(await backupFile.readAsString());
+        if (decoded is Map) backup = Map<String, dynamic>.from(decoded);
+      } catch (_) {}
+    }
+    if (backup == null) return;
+    try {
+      final enabled = backup['enabled'] as bool? ?? false;
+      await _reg([
+        'add', _regPath, '/v', 'ProxyEnable', '/t', 'REG_DWORD', '/d',
+        enabled ? '1' : '0', '/f',
+      ]);
+      final server = backup['server'] as String? ?? '';
+      if (server.isNotEmpty) {
+        await _reg([
+          'add', _regPath, '/v', 'ProxyServer', '/t', 'REG_SZ', '/d',
+          server, '/f',
+        ]);
+      }
+      final override = backup['override'] as String? ?? '';
+      if (override.isNotEmpty) {
+        await _reg([
+          'add', _regPath, '/v', 'ProxyOverride', '/t', 'REG_SZ', '/d',
+          override, '/f',
+        ]);
+      }
+      await _notifyProxyChanged();
+    } finally {
+      _proxyBackup = null;
+      try {
+        if (await backupFile.exists()) await backupFile.delete();
+        final restore = File(p.join(_coreHome!.path, 'restore_proxy.reg'));
+        if (await restore.exists()) await restore.delete();
+      } catch (_) {}
+    }
+  }
+
+  static const String _regPath =
+      r'HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings';
+
+  Future<Map<String, dynamic>> _readProxySettings() async {
+    final enabledResult = await _reg(['query', _regPath, '/v', 'ProxyEnable']);
+    final serverResult = await _reg(['query', _regPath, '/v', 'ProxyServer']);
+    final overrideResult = await _reg(['query', _regPath, '/v', 'ProxyOverride']);
+    final enabledText = '${enabledResult.stdout}';
+    final enabled = RegExp(r'0x0*1\b', caseSensitive: false).hasMatch(enabledText);
+    return {
+      'enabled': enabled,
+      'server': _regValue(serverResult.stdout),
+      'override': _regValue(overrideResult.stdout),
+    };
+  }
+
+  String _regValue(Object? output) {
+    final lines = '$output'.split('\n');
+    for (final line in lines) {
+      final match = RegExp(r'REG_\w+\s+(.+)$').firstMatch(line.trim());
+      if (match != null) return match.group(1)!.trim();
+    }
+    return '';
+  }
+
+  Future<ProcessResult> _reg(List<String> args) async {
+    try {
+      return await Process.run('reg', args).timeout(
+        const Duration(seconds: 5),
+      );
+    } catch (_) {
+      return ProcessResult(0, 1, '', '');
+    }
+  }
+
+  Future<void> _notifyProxyChanged() async {
+    const script = r'''
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public class WinInet {
+  [DllImport("wininet.dll", SetLastError = true)]
+  public static extern bool InternetSetOption(IntPtr hInternet, int dwOption, IntPtr lpBuffer, int dwBufferLength);
+}
+"@
+[WinInet]::InternetSetOption([IntPtr]::Zero, 39, [IntPtr]::Zero, 0) | Out-Null
+[WinInet]::InternetSetOption([IntPtr]::Zero, 37, [IntPtr]::Zero, 0) | Out-Null
+''';
+    try {
+      await Process.run(
+        'powershell.exe',
+        ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', script],
+      ).timeout(const Duration(seconds: 8));
+    } catch (_) {}
+  }
+
+  // ---------------------------------------------------------------------------
+  // 退出清理
+  // ---------------------------------------------------------------------------
+
+  Future<void> disposeBridge() async {
+    if (_disposed) return;
+    _disposed = true;
+    await _killProcess();
+    await _restoreSystemProxyIfNeeded();
+    await _events.close();
+    _http.close();
+  }
+}

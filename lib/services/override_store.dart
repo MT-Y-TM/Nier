@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
+import 'app_paths.dart';
 
 import '../models/override_module.dart';
 import 'profile_store.dart';
@@ -22,7 +22,7 @@ class OverrideStore {
 
   static Future<OverrideStore> instance() async {
     if (_instance != null) return _instance!;
-    final base = await getApplicationSupportDirectory();
+    final base = await appSupportDirectory();
     final dir = Directory(p.join(base.path, 'overrides'));
     if (!await dir.exists()) {
       await dir.create(recursive: true);

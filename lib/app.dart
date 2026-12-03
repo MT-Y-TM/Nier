@@ -1,8 +1,13 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'features/shell/main_shell.dart';
+import 'providers.dart';
 import 'services/app_performance_settings.dart';
+import 'core/windows_bridge.dart';
 import 'services/automation_scheduler.dart';
 import 'theme_system/theme_system.dart';
 
@@ -33,7 +38,15 @@ class _NierAppState extends ConsumerState<NierApp> with WidgetsBindingObserver {
     final backgrounded = state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden ||
         state == AppLifecycleState.detached;
+    if (state == AppLifecycleState.detached && Platform.isWindows) {
+      final bridge = ref.read(bridgeProvider);
+      if (bridge is WindowsNierBridge) {
+        unawaited(bridge.disposeBridge());
+      }
+    }
     if (backgrounded) {
+      // Windows 桌面端最小化时保留界面，避免恢复后重建导航栈。
+      if (Platform.isWindows) return;
       if (!ref.read(releaseMemoryInBackgroundProvider)) return;
       // 释放图片缓存与界面树，保留代理内核与前台服务。
       PaintingBinding.instance.imageCache

@@ -10,6 +10,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../models/update_release.dart';
+import 'app_paths.dart';
 import 'atom_release_parser.dart';
 
 /// 下载进度快照。
@@ -579,7 +580,9 @@ class GithubAppUpdateService implements AppUpdateService {
     if (_cacheDirectory != null) {
       return _cacheDirectory();
     }
-    final cache = await getTemporaryDirectory();
+    final cache = Platform.isWindows
+        ? await appSupportDirectory()
+        : await getTemporaryDirectory();
     return Directory(p.join(cache.path, 'updates'));
   }
 

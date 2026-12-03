@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -108,16 +110,18 @@ class AdvancedFeaturesPage extends ConsumerWidget {
             ),
           ),
           const SizedBox(height: 12),
-          Card(
-            child: SwitchListTile(
-              value: releaseMemory,
-              onChanged: (value) => ref
-                  .read(releaseMemoryInBackgroundProvider.notifier)
-                  .setReleaseMemoryInBackground(value),
-              secondary: Icon(Icons.memory_outlined, color: theme.colorScheme.primary),
-              title: const Text('后台释放界面内存'),
+          if (!Platform.isWindows) ...[
+            Card(
+              child: SwitchListTile(
+                value: releaseMemory,
+                onChanged: (value) => ref
+                    .read(releaseMemoryInBackgroundProvider.notifier)
+                    .setReleaseMemoryInBackground(value),
+                secondary: Icon(Icons.memory_outlined, color: theme.colorScheme.primary),
+                title: const Text('后台释放界面内存'),
+              ),
             ),
-          ),
+          ],
         ],
       ),
     );

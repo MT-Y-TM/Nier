@@ -7,7 +7,7 @@ import 'package:yaml/yaml.dart';
 import '../models/subscription_userinfo.dart';
 import 'config_composer.dart';
 import 'override_store.dart';
-import 'package:path_provider/path_provider.dart';
+import 'app_paths.dart';
 
 /// 一个代理配置（订阅或本地文件）。
 ///
@@ -126,7 +126,7 @@ class ProfileStore {
 
   static Future<ProfileStore> instance() async {
     if (_instance != null) return _instance!;
-    final base = await getApplicationSupportDirectory();
+    final base = await appSupportDirectory();
     final dir = Directory(p.join(base.path, 'profiles'));
     if (!await dir.exists()) {
       await dir.create(recursive: true);

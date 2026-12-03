@@ -56,3 +56,7 @@ app.*.map.json
 
 # Nier: 本地需求记录（不入库）
 /local-notes/
+
+# Windows 绿色版：内核可执行文件由 tool/fetch_windows_core.ps1 下载
+/windows/runner/resources/core/mihomo.exe
+

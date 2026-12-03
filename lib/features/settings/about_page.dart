@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -55,7 +57,9 @@ class AboutPage extends ConsumerWidget {
                             ),
                             const SizedBox(height: 4),
                             Text(
-                              '基于 Flutter 与 Mihomo 内核的 Android 代理客户端',
+                              Platform.isWindows
+                                  ? '基于 Flutter 与 Mihomo 内核的 Windows 代理客户端'
+                                  : '基于 Flutter 与 Mihomo 内核的 Android 代理客户端',
                               style: theme.textTheme.bodySmall?.copyWith(
                                 color: theme.colorScheme.onSurfaceVariant,
                               ),
@@ -107,7 +111,7 @@ class AboutPage extends ConsumerWidget {
             ),
           ),
           const SizedBox(height: 14),
-          const UpdateSettingsCard(),
+          if (!Platform.isWindows) const UpdateSettingsCard(),
         ],
       ),
     );

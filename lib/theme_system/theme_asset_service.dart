@@ -3,7 +3,7 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
+import '../services/app_paths.dart';
 
 /// 主题背景图片的挑选与存储。
 abstract class ThemeAssetService {
@@ -19,7 +19,7 @@ class LocalThemeAssetService implements ThemeAssetService {
   LocalThemeAssetService({
     Future<Directory> Function()? supportDirectory,
     Future<String?> Function()? imagePicker,
-  }) : _supportDirectory = supportDirectory ?? getApplicationSupportDirectory,
+  }) : _supportDirectory = supportDirectory ?? appSupportDirectory,
        _imagePicker = imagePicker ?? _pickImage;
 
   final Future<Directory> Function() _supportDirectory;

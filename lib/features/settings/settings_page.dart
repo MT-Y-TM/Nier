@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -18,6 +20,7 @@ class SettingsPage extends ConsumerWidget {
     final theme = Theme.of(context);
     final status = ref.watch(coreControllerProvider.select((s) => s.status));
     final routing = ref.watch(appRoutingSettingsProvider);
+    final isWindows = Platform.isWindows;
 
     return ListView(
       padding: AppLayout.pagePadding(context),
@@ -29,15 +32,17 @@ class SettingsPage extends ConsumerWidget {
           title: '主题与外观',
           onTap: () => _push(context, const ThemeSettingsPage()),
         ),
-        const SizedBox(height: 10),
-        _SettingsEntryCard(
-          icon: Icons.apps,
-          title: '应用分流',
-          subtitle: routing.mode == AppRoutingMode.off
-              ? null
-              : '${routing.mode.label} · ${routing.packages.length} 个',
-          onTap: () => _push(context, const AppRoutingPage()),
-        ),
+        if (!isWindows) ...[
+          const SizedBox(height: 10),
+          _SettingsEntryCard(
+            icon: Icons.apps,
+            title: '应用分流',
+            subtitle: routing.mode == AppRoutingMode.off
+                ? null
+                : '${routing.mode.label} · ${routing.packages.length} 个',
+            onTap: () => _push(context, const AppRoutingPage()),
+          ),
+        ],
         const SizedBox(height: 10),
         _SettingsEntryCard(
           icon: Icons.tune,

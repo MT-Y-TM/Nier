@@ -1,0 +1,67 @@
+# Windows 绿色版
+
+Nier Windows 端与 Android 共用同一套 Flutter 界面、订阅/覆写/主题/定时任务代码。
+
+## 构建
+
+环境：
+
+- Flutter 3.38.3（项目内使用 FVM）
+- Visual Studio 2022 Build Tools（含 C++ 桌面开发工作负载）
+- Windows 10/11 x64
+
+```powershell
+# 下载 mihomo v1.19.34 Windows 内核（仓库不提交 61MB 的二进制）
+./tool/fetch_windows_core.ps1
+
+fvm flutter pub get
+fvm flutter build windows --release
+```
+
+产物：
+
+```
+build\windows\x64\runner\Release\nier.exe
+```
+
+绿色包直接压缩整个 `Release` 目录（包含 `nier.exe`、`core\mihomo.exe`、`data\`）。
+
+## 运行方式
+
+Windows 没有 Android VpnService，因此采用：
+
+1. 启动外部 `mihomo.exe`，监听一个本地 mixed-port；
+2. 设置当前用户的系统代理（`HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings`）指向该端口；
+3. 断开连接、关闭窗口时恢复用户原有系统代理。
+
+系统代理对遵循 Windows 代理设置的浏览器/客户端生效；不遵循系统代理的应用不会经过 Nier。
+应用关闭时会通过 Runner 读取 `data\core-win\mihomo.pid` 结束本应用启动的内核，
+并导入 `data\core-win\restore_proxy.reg` 恢复代理。
+
+## 数据目录
+
+绿色版所有应用数据都位于 exe 同级的 `data\`：
+
+```
+<解压目录>\
+  nier.exe
+  core\mihomo.exe
+  data\
+    flutter_assets\        Flutter 运行时资源
+    profiles\              订阅与覆写文件
+    overrides\             覆写模块
+    core-win\              运行配置、端口/PID、系统代理备份
+    shared_preferences.json
+```
+
+整个目录可直接备份、迁移或删除后重新开始。
+
+## 平台差异
+
+Windows 端暂不支持：
+
+- Android 应用级分流（VpnService/UID 过滤）；
+- Android APK 更新安装、前台通知栏；
+- TUN 全局接管（当前仅系统代理；TUN 需要 wintun 与管理员权限，尚未接入）。
+
+其余订阅、覆写、规则模板（网址/域名）、节点选择与测速、连接列表、日志、主题、定时任务均复用现有逻辑。

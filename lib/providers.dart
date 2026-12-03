@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 
 import '../core/bridge.dart';
+import '../core/windows_bridge.dart';
 import '../core/effective_node.dart';
 import '../core/models.dart';
 import 'features/proxies/proxies_providers.dart';
@@ -16,7 +17,14 @@ import '../services/profile_store.dart';
 import '../services/proxy_selection_store.dart';
 
 /// Android 原生桥。
-final bridgeProvider = Provider<NierBridge>((ref) => NierBridge());
+final bridgeProvider = Provider<NierBridge>((ref) {
+  if (Platform.isWindows) {
+    final bridge = WindowsNierBridge();
+    ref.onDispose(bridge.disposeBridge);
+    return bridge;
+  }
+  return NierBridge();
+});
 
 /// 本地配置仓库。
 final profileStoreProvider = FutureProvider<ProfileStore>((ref) async {
