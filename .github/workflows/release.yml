@@ -207,6 +207,8 @@ jobs:
           $release = "build/windows/x64/runner/Release"
           if (-not (Test-Path "$release/nier.exe")) { throw "nier.exe missing" }
           if (-not (Test-Path "$release/core/mihomo.exe")) { throw "mihomo.exe missing" }
+          if (-not (Test-Path "$release/core/geoip.metadb")) { throw "geoip.metadb missing" }
+          if (-not (Test-Path "$release/core/GeoSite.dat")) { throw "GeoSite.dat missing" }
           if (-not (Test-Path "$release/data/flutter_assets")) { throw "Flutter assets missing" }
 
       - name: Package Windows portable ZIP
