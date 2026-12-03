@@ -226,21 +226,14 @@ class _FontSizeEditorLayerState extends ConsumerState<FontSizeEditorLayer> {
           ? Theme.of(context).colorScheme.primary
           : Theme.of(context).colorScheme.surfaceContainerHigh,
       shape: const CircleBorder(),
-      child: InkWell(
-        customBorder: const CircleBorder(),
-        onTap: () {
-          setState(() => _editing = !_editing);
-          _scheduleApply();
-        },
-        child: Padding(
-          padding: const EdgeInsets.all(14),
-          child: Icon(
-            Icons.format_size,
-            size: 22,
-            color: _editing
-                ? Theme.of(context).colorScheme.onPrimary
-                : Theme.of(context).colorScheme.onSurface,
-          ),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Icon(
+          Icons.format_size,
+          size: 22,
+          color: _editing
+              ? Theme.of(context).colorScheme.onPrimary
+              : Theme.of(context).colorScheme.onSurface,
         ),
       ),
     );
@@ -305,6 +298,10 @@ class _FontSizeEditorLayerState extends ConsumerState<FontSizeEditorLayer> {
                   );
                 });
               },
+              onTap: () {
+                setState(() => _editing = !_editing);
+                _scheduleApply();
+              },
               onPanEnd: (_) {
                 final pos = _dragPosition;
                 if (pos == null) return;
@@ -312,10 +309,7 @@ class _FontSizeEditorLayerState extends ConsumerState<FontSizeEditorLayer> {
                     .read(fontSizeSettingsProvider.notifier)
                     .setButtonPosition(pos.dx, pos.dy);
               },
-              child: Tooltip(
-                message: '字体大小编辑（可拖动）',
-                child: button,
-              ),
+              child: button,
             ),
           ),
         ],
