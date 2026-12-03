@@ -179,17 +179,17 @@ class _ThemeSettingsCardBodyState
             ),
             const SizedBox(height: 12),
             Text(
-              '全局字体大小：${((_fontScalePreview ?? fontSizes.globalScale) * 100).round()}%',
+              '全局字体大小：${((_fontScalePreview ?? fontSizes) * 100).round()}%',
               style: theme.textTheme.labelMedium,
             ),
             Slider(
               key: const ValueKey('theme-global-font-scale'),
-              value: _fontScalePreview ?? fontSizes.globalScale,
+              value: _fontScalePreview ?? fontSizes,
               min: 0.4,
               max: 4,
               divisions: 36,
               label:
-                  '${((_fontScalePreview ?? fontSizes.globalScale) * 100).round()}%',
+                  '${((_fontScalePreview ?? fontSizes) * 100).round()}%',
               onChanged: enabled
                   ? (value) => setState(() => _fontScalePreview = value)
                   : null,
@@ -197,33 +197,10 @@ class _ThemeSettingsCardBodyState
                   ? (value) async {
                       await ref
                           .read(fontSizeSettingsProvider.notifier)
-                          .setGlobalScale(value);
+                          .setScale(value);
                       if (mounted) setState(() => _fontScalePreview = null);
                     }
                   : null,
-            ),
-            Text(
-              '开启下方「超级自定义字体模式！」后，可拖动 Aa 按钮按页面/单条文字调整。',
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-            ),
-            const SizedBox(height: 4),
-            SwitchListTile(
-              key: const ValueKey('theme-super-custom-font-mode'),
-              contentPadding: EdgeInsets.zero,
-              value: fontSizes.superCustomFontMode,
-              onChanged: enabled
-                  ? (value) => ref
-                      .read(fontSizeSettingsProvider.notifier)
-                      .setSuperCustomFontMode(value)
-                  : null,
-              secondary: Icon(
-                Icons.auto_awesome,
-                color: theme.colorScheme.primary,
-              ),
-              title: const Text('超级自定义字体模式！'),
-              subtitle: const Text('显示可拖动的 Aa 按钮，按页面或单条文字调整字体大小'),
             ),
             const SizedBox(height: 8),
             Wrap(

@@ -2,10 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../providers.dart';
-import '../../services/font_size_settings.dart';
 import '../../services/health_check_controller.dart';
-import '../../ui/font_size_editor.dart';
-import '../../ui/global_font.dart';
 import '../../ui/responsive_layout.dart';
 import '../connections/connections_page.dart';
 import '../home/home_page.dart';
@@ -32,8 +29,6 @@ class _MainShellState extends ConsumerState<MainShell> {
   ];
 
   final Set<int> _builtPages = {0};
-  final List<GlobalKey> _pageKeys =
-      List.generate(fontSizePageIds.length, (_) => GlobalKey());
   final ValueNotifier<({int done, int total})> _healthProgress =
       ValueNotifier((done: 0, total: 0));
   ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? _healthProgressBar;
@@ -106,7 +101,6 @@ class _MainShellState extends ConsumerState<MainShell> {
   @override
   Widget build(BuildContext context) {
     final index = ref.watch(shellTabProvider);
-    final fontSettings = ref.watch(fontSizeSettingsProvider);
     _builtPages.add(index);
     ref.listen<HealthCheckState>(
       healthCheckControllerProvider,
@@ -140,11 +134,7 @@ class _MainShellState extends ConsumerState<MainShell> {
                     child: TickerMode(
                       enabled: index == i,
                       child: _builtPages.contains(i)
-                          ? FontScalePage(
-                              key: _pageKeys[i],
-                              pageId: fontSizePageIds[i],
-                              child: _pages[i],
-                            )
+                          ? _pages[i]
                           : const SizedBox.shrink(),
                     ),
                   ),
@@ -208,15 +198,7 @@ class _MainShellState extends ConsumerState<MainShell> {
         );
       },
     );
-    return Stack(
-      children: [
-        content,
-        FontSizeEditorLayer(
-          pageId: fontSizePageIds[index],
-          pageKey: _pageKeys[index],
-          showControls: fontSettings.superCustomFontMode,
-        ),
-      ],
-    );
+    return content;
+
   }
 }
