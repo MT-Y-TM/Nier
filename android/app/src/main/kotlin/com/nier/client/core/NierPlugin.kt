@@ -93,6 +93,8 @@ class NierPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChannel.
 
             "coreVersion" -> result.success(CoreManager.coreVersion())
 
+            "proxyPort" -> result.success(CoreManager.proxyPort())
+
             "prepareVpn" -> {
                 val intent = VpnService.prepare(ctx)
                 if (intent == null) {

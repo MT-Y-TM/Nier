@@ -25,6 +25,11 @@ class NierBridge {
     return await _method.invokeMethod<String>('coreVersion') ?? '';
   }
 
+  /// 当前本地代理端口；未连接时返回 0。
+  Future<int> proxyPort() async {
+    return await _method.invokeMethod<int>('proxyPort') ?? 0;
+  }
+
   /// 请求 VPN 授权；返回 true 表示已获得授权。
   Future<bool> prepareVpn() async {
     return await _method.invokeMethod<bool>('prepareVpn') ?? false;

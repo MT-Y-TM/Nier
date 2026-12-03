@@ -106,6 +106,16 @@ class AboutPage extends ConsumerWidget {
                   ),
                   _InfoRow(label: '运行状态', value: _stateLabel(status.state.name)),
                   _InfoRow(label: '工作模式', value: status.mode.label),
+                  FutureBuilder<int>(
+                    future: ref.read(bridgeProvider).proxyPort(),
+                    builder: (context, snapshot) {
+                      final port = snapshot.data ?? 0;
+                      return _InfoRow(
+                        label: '本地代理端口',
+                        value: port > 0 ? '127.0.0.1:$port' : '未连接',
+                      );
+                    },
+                  ),
                 ],
               ),
             ),

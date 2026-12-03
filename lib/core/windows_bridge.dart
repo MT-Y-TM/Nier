@@ -31,6 +31,7 @@ class WindowsNierBridge implements NierBridge {
   Directory? _coreHome;
   String? _coreVersion;
   String? _lastError;
+  String? _lastCoreLogLine;
   CoreState _state = CoreState.stopped;
   ProxyMode _mode = ProxyMode.rule;
   DateTime? _startTime;
@@ -103,6 +104,9 @@ class WindowsNierBridge implements NierBridge {
       coreAvailable: await File(await _coreExePath()).exists(),
     );
   }
+
+  @override
+  Future<int> proxyPort() async => _isRunning ? _mixedPort : 0;
 
   @override
   Future<String> coreVersion() async {
@@ -190,11 +194,22 @@ class WindowsNierBridge implements NierBridge {
               onError: (_) {});
       unawaited(process.exitCode.then(_handleProcessExit));
 
+      _lastCoreLogLine = null;
       final ready = await _waitForApi();
       if (!ready) {
+        // 进程已经退出时，给 exitCode 回调一个执行机会，再返回真实原因，
+        // 而不是用“启动超时”覆盖内核最后的报错。
+        await Future<void>.delayed(const Duration(milliseconds: 120));
+        if (_process == null) {
+          final reason = _lastError ??
+              'mihomo 已退出${_lastCoreLogLine == null ? '' : '：$_lastCoreLogLine'}';
+          _setState(CoreState.error, error: reason);
+          return {'ok': false, 'error': reason};
+        }
         await _killProcess();
-        _setState(CoreState.error, error: 'mihomo 启动超时，请检查配置与端口');
-        return {'ok': false, 'error': _lastError};
+        const timeoutMessage = 'mihomo 启动超时，请检查配置与端口';
+        _setState(CoreState.error, error: timeoutMessage);
+        return {'ok': false, 'error': timeoutMessage};
       }
       _coreVersion = await _fetchVersion();
       _startTime = DateTime.now();
@@ -282,6 +297,17 @@ class WindowsNierBridge implements NierBridge {
       ..._asMap(raw['tun']),
       'enable': false,
     };
+    final dns = _asMap(raw['dns']);
+    dns.remove('listen');
+    dns.remove('bind-address');
+    // 系统代理模式不使用 fallback-filter 的 geosite 分流；部分 GeoSite.dat
+    // 缺少 gfw 列表会导致整个配置解析失败，因此 Windows 端移除该项。
+    final fallbackFilter = _asMap(dns['fallback-filter']);
+    if (fallbackFilter.isNotEmpty) {
+      fallbackFilter.remove('geosite');
+      dns['fallback-filter'] = fallbackFilter;
+    }
+    raw['dns'] = dns;
     return YamlWriter.write(raw);
   }
 
@@ -318,22 +344,21 @@ class WindowsNierBridge implements NierBridge {
 
   @override
   Future<String?> validateConfig(String path) async {
-    await _ensurePaths();
-    final exe = await _coreExePath();
-    if (!await File(exe).exists()) return '未找到 mihomo.exe';
+    // 仅做 YAML 结构校验，避免真实订阅中的 geo/rule-provider 下载
+    // 让 Windows 端的 mihomo -t 超时；运行期配置错误由启动流程返回。
     try {
-      final result = await Process.run(
-        exe,
-        ['-t', '-d', _coreHome!.path, '-f', path],
-        workingDirectory: _coreHome!.path,
-      ).timeout(const Duration(seconds: 25));
-      if (result.exitCode == 0) return null;
-      final text = '${result.stdout}\n${result.stderr}'.trim();
-      return text.isEmpty ? '配置校验失败（exit ${result.exitCode}）' : text;
-    } on TimeoutException {
-      return '配置校验超时';
+      final text = await File(path).readAsString();
+      final loaded = loadYaml(text);
+      if (loaded is! Map) return '配置根节点必须是 YAML 对象';
+      final proxies = loaded['proxies'];
+      if (proxies != null && proxies is! List) return 'proxies 必须是列表';
+      final groups = loaded['proxy-groups'];
+      if (groups != null && groups is! List) return 'proxy-groups 必须是列表';
+      final rules = loaded['rules'];
+      if (rules != null && rules is! List) return 'rules 必须是列表';
+      return null;
     } catch (error) {
-      return '配置校验失败：$error';
+      return '配置解析失败：$error';
     }
   }
 
@@ -699,6 +724,7 @@ class WindowsNierBridge implements NierBridge {
     if (msgMatch != null && msgMatch.group(1)!.trim().isNotEmpty) {
       message = msgMatch.group(1)!;
     }
+    _lastCoreLogLine = message;
     _events.add({
       'type': 'log',
       'level': level,
@@ -715,7 +741,8 @@ class WindowsNierBridge implements NierBridge {
     if (_state == CoreState.stopping || _state == CoreState.stopped) {
       _setState(CoreState.stopped);
     } else {
-      _setState(CoreState.error, error: 'mihomo 已退出（exit $code）');
+      final detail = _lastCoreLogLine == null ? '' : '：$_lastCoreLogLine';
+      _setState(CoreState.error, error: 'mihomo 已退出（exit $code）$detail');
     }
   }
 

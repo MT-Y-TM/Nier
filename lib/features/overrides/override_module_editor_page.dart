@@ -262,9 +262,21 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
 
       final store = await OverrideStore.instance();
       late OverrideModule module;
+      var autoMounted = false;
       if (_isNew) {
         // 新模块只有在这里才真正落库；取消/返回不会写入任何内容。
         module = await store.add(name: _module?.name, content: content);
+        final profileId = ref.read(currentProfileIdProvider);
+        if (profileId != null) {
+          // 新建覆写保存后默认应用到当前配置，避免保存了却忘记挂载。
+          await store.setMounts(
+            module: module,
+            global: false,
+            profileIds: [profileId],
+          );
+          module = store.byId(module.id) ?? module;
+          autoMounted = true;
+        }
         _module = module;
         _isNew = false;
       } else {
@@ -272,6 +284,24 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
         if (existing == null) throw StateError('覆写模块不存在');
         module = existing.copyWith(content: content);
         await store.update(module);
+        if (!module.global) {
+          final profileId = ref.read(currentProfileIdProvider);
+          if (profileId != null) {
+            final profiles = await ProfileStore.instance();
+            final current = (await profiles.list())
+                .where((profile) => profile.id == profileId)
+                .firstOrNull;
+            if (current != null && !current.overrideIds.contains(module.id)) {
+              await store.setMounts(
+                module: module,
+                global: false,
+                profileIds: [profileId],
+              );
+              module = store.byId(module.id) ?? module;
+              autoMounted = true;
+            }
+          }
+        }
       }
 
       ref.invalidate(overrideModulesProvider);
@@ -284,10 +314,11 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
         availableTargets: availableTargets.length <= 2 ? null : availableTargets,
       );
       if (!mounted) return;
+      final appliedSuffix = autoMounted ? '，已应用到当前配置' : '';
       if (templateCheck.warnings.isNotEmpty) {
-        _snack('覆写已保存（已自动忽略 ${templateCheck.warnings.length} 项无效分流模板配置：${templateCheck.warnings.first}）');
+        _snack('覆写已保存$appliedSuffix（已自动忽略 ${templateCheck.warnings.length} 项无效分流模板配置：${templateCheck.warnings.first}）');
       } else {
-        _snack('覆写已保存');
+        _snack('覆写已保存$appliedSuffix');
       }
     } on FormatException catch (e) {
       _snack('格式错误：${e.message}');
@@ -1071,6 +1102,91 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
     _lastReplaceSnapshot = null;
   }
 
+  Future<void> _editSearchResult(String section, int line, String rule) async {
+    final controllers = {
+      '前置规则': _rulesPrependCtrl,
+      '追加规则': _rulesAppendCtrl,
+      '删除规则': _rulesRemoveCtrl,
+    };
+    final controller = controllers[section];
+    if (controller == null) return;
+    final lines = controller.text.split('\n');
+    var index = line - 1;
+    if (index < 0 || index >= lines.length || lines[index].trim() != rule) {
+      index = lines.indexWhere((item) => item.trim() == rule);
+    }
+    if (index < 0) {
+      _snack('规则位置已变化，请重新搜索');
+      return;
+    }
+    final editCtrl = TextEditingController(text: rule);
+    String? error;
+    final saved = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setLocal) => AlertDialog(
+          title: Text('编辑$section'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                TextField(
+                  controller: editCtrl,
+                  minLines: 1,
+                  maxLines: 4,
+                  decoration: const InputDecoration(
+                    labelText: '规则内容',
+                    border: OutlineInputBorder(),
+                  ),
+                  onChanged: (_) => setLocal(() => error = null),
+                ),
+                if (error != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Text(
+                      error!,
+                      style: TextStyle(color: Theme.of(context).colorScheme.error),
+                    ),
+                  ),
+                const SizedBox(height: 6),
+                Text(
+                  '第 ${index + 1} 行 · 修改后会立即体现在当前覆写中',
+                  style: Theme.of(context).textTheme.labelSmall,
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () {
+                final value = editCtrl.text.trim();
+                final validation = RuleValidator.errorFor(value);
+                if (validation != null) {
+                  setLocal(() => error = validation);
+                  return;
+                }
+                Navigator.pop(dialogContext, value);
+              },
+              child: const Text('保存修改'),
+            ),
+          ],
+        ),
+      ),
+    );
+    editCtrl.dispose();
+    if (saved == null || !mounted) return;
+    lines[index] = saved;
+    setState(() {
+      controller.text = lines.join('\n');
+    });
+    _snack('已更新第 ${index + 1} 条规则');
+  }
+
   Widget _buildRuleSearchCard() {
     final theme = Theme.of(context);
     final controllers = {
@@ -1234,6 +1350,21 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
                                 
                               ),
                             ),
+                          ),
+                          IconButton(
+                            tooltip: '编辑这条规则',
+                            visualDensity: VisualDensity.compact,
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(
+                              minWidth: 30,
+                              minHeight: 30,
+                            ),
+                            onPressed: () => _editSearchResult(
+                              result.section,
+                              result.line,
+                              result.rule,
+                            ),
+                            icon: const Icon(Icons.edit_outlined, size: 16),
                           ),
                         ],
                       ),

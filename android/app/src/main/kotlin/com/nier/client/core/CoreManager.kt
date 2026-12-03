@@ -44,6 +44,9 @@ object CoreManager : LogListener, SocketProtector {
         private set
 
     @Volatile
+    private var activeConfigPath: String? = null
+
+    @Volatile
     var startTime: Long = 0L
         private set
 
@@ -228,6 +231,9 @@ object CoreManager : LogListener, SocketProtector {
             return NierCore.loadError ?: "native core not loaded"
         }
         val err = NierCore.nativeLoadConfig(configPath)
+        if (err == null) {
+            activeConfigPath = configPath
+        }
         if (err != null) {
             return "配置加载失败: $err"
         }
@@ -273,6 +279,21 @@ object CoreManager : LogListener, SocketProtector {
         }
     }
 
+    /** 当前运行配置的本地代理端口；未运行时为 0。 */
+    fun proxyPort(): Int {
+        if (state != State.RUNNING) return 0
+        val path = activeConfigPath ?: return 0
+        return try {
+            Regex("(?m)^\\s*mixed-port\\s*:\\s*(\\d+)")
+                .find(File(path).readText())
+                ?.groupValues
+                ?.getOrNull(1)
+                ?.toIntOrNull()
+                ?: 0
+        } catch (_: Throwable) {
+            0
+        }
+    }
     fun validateConfig(path: String, callback: (String?) -> Unit) {
         ioExecutor.execute {
             val error = if (NierCore.available) NierCore.nativeValidateConfig(path) else "核心不可用"
@@ -283,6 +304,7 @@ object CoreManager : LogListener, SocketProtector {
     fun loadConfig(path: String, callback: (String?) -> Unit) {
         ioExecutor.execute {
             val error = if (NierCore.available) NierCore.nativeLoadConfig(path) else "核心不可用"
+            if (error == null) activeConfigPath = path
             mainHandler.post {
                 if (error == null && state == State.RUNNING) {
                     mode = runCatching { NierCore.nativeQueryMode() }.getOrDefault(mode)
