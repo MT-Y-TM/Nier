@@ -7,6 +7,7 @@ import '../../services/app_performance_settings.dart';
 import '../../services/auto_select.dart';
 import '../../services/automation_settings.dart';
 import '../../services/health_check_settings.dart';
+import '../../services/ui_motion_settings.dart';
 import '../../ui/app_layout.dart';
 
 /// 高级功能：测速并发、自动选节点、后台内存、定时任务。
@@ -22,6 +23,7 @@ class AdvancedFeaturesPage extends ConsumerWidget {
     final autoSelect = ref.watch(autoSelectLowestDelayProvider);
     final automation = ref.watch(automationSettingsProvider);
     final releaseMemory = ref.watch(releaseMemoryInBackgroundProvider);
+    final fancyAnimations = ref.watch(fancyAnimationsProvider);
     final controller = ref.read(automationSettingsProvider.notifier);
 
     return Scaffold(
@@ -29,6 +31,21 @@ class AdvancedFeaturesPage extends ConsumerWidget {
       body: ListView(
         padding: AppLayout.pagePadding(context, bottom: 32),
         children: [
+          Card(
+            child: SwitchListTile(
+              value: fancyAnimations,
+              onChanged: (value) => ref
+                  .read(fancyAnimationsProvider.notifier)
+                  .setEnabled(value),
+              secondary: Icon(
+                Icons.auto_awesome,
+                color: theme.colorScheme.primary,
+              ),
+              title: const Text('更好看的动画！'),
+              subtitle: const Text('页面转场、连接光晕、卡片依次入场等动效'),
+            ),
+          ),
+          const SizedBox(height: 12),
           Card(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,

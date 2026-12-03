@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'features/shell/main_shell.dart';
 import 'providers.dart';
 import 'services/app_performance_settings.dart';
+import 'services/ui_motion_settings.dart';
 import 'core/windows_bridge.dart';
 import 'services/automation_scheduler.dart';
 import 'theme_system/theme_system.dart';
@@ -62,13 +63,27 @@ class _NierAppState extends ConsumerState<NierApp> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     final settings = ref.watch(themeSettingsProvider);
     final themeMode = ref.watch(themeModeProvider);
+    final fancyAnimations = ref.watch(fancyAnimationsProvider);
 
     return MaterialApp(
       title: 'Nier',
       debugShowCheckedModeBanner: false,
-      theme: buildNierTheme(Brightness.light, settings),
-      darkTheme: buildNierTheme(Brightness.dark, settings),
+      theme: buildNierTheme(
+        Brightness.light,
+        settings,
+        fancyAnimations: fancyAnimations,
+      ),
+      darkTheme: buildNierTheme(
+        Brightness.dark,
+        settings,
+        fancyAnimations: fancyAnimations,
+      ),
       themeMode: themeMode,
+      themeAnimationDuration: fancyAnimations
+          ? const Duration(milliseconds: 420)
+          : kThemeAnimationDuration,
+      themeAnimationCurve:
+          fancyAnimations ? Curves.easeOutCubic : Curves.easeInOut,
       builder: (context, child) => NierThemeAppShell(
         child: child ?? const SizedBox.shrink(),
       ),

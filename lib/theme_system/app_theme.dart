@@ -2,9 +2,31 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 
+import '../ui/fancy_motion.dart';
 import 'app_theme_settings.dart';
 import 'glass_input.dart';
 
+Map<TargetPlatform, PageTransitionsBuilder> _pageTransitionBuilders(
+  bool fancyAnimations,
+) {
+  final builders = <TargetPlatform, PageTransitionsBuilder>{
+    ...const PageTransitionsTheme().builders,
+  };
+  if (fancyAnimations) {
+    for (final platform in TargetPlatform.values) {
+      builders[platform] = const FancyPageTransitionsBuilder();
+    }
+  } else {
+    // 桌面端页面共享同一张壁纸，默认缩放转场会出现类似卡顿的重绘。
+    builders[TargetPlatform.windows] = const _ImmediatePageTransitionsBuilder();
+    // Android 默认转场会在壁纸上盖一层不透明表面，这里改用透明内容层。
+    builders[TargetPlatform.android] =
+        const FadeForwardsPageTransitionsBuilder(
+      backgroundColor: Colors.transparent,
+    );
+  }
+  return builders;
+}
 /// 根据亮暗模式和用户主题设置构建 Nier 的完整 [ThemeData]。
 ///
 /// 与 next_ddl 一致：`scaffoldBackgroundColor` 保持透明，背景由
@@ -24,7 +46,11 @@ String? _platformDefaultFontFamily() {
   }
   return 'Segoe UI Variable Display';
 }
-ThemeData buildNierTheme(Brightness brightness, AppThemeSettings settings) {
+ThemeData buildNierTheme(
+  Brightness brightness,
+  AppThemeSettings settings, {
+  bool fancyAnimations = false,
+}) {
   final seed = Color(settings.seedColorValue);
   final scheme = ColorScheme.fromSeed(seedColor: seed, brightness: brightness);
   final isDark = brightness == Brightness.dark;
@@ -47,15 +73,7 @@ ThemeData buildNierTheme(Brightness brightness, AppThemeSettings settings) {
     fontFamily: settings.fontFamily ?? _platformDefaultFontFamily(),
     scaffoldBackgroundColor: Colors.transparent,
     pageTransitionsTheme: PageTransitionsTheme(
-      builders: {
-        ...const PageTransitionsTheme().builders,
-        // 桌面端页面共享同一张壁纸，默认缩放转场会出现类似卡顿的重绘。
-        TargetPlatform.windows: const _ImmediatePageTransitionsBuilder(),
-        // Android 默认转场会在壁纸上盖一层不透明表面，这里改用透明内容层。
-        TargetPlatform.android: const FadeForwardsPageTransitionsBuilder(
-          backgroundColor: Colors.transparent,
-        ),
-      },
+      builders: _pageTransitionBuilders(fancyAnimations),
     ),
     appBarTheme: AppBarTheme(
       elevation: 0,

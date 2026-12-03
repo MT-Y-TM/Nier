@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -6,7 +8,9 @@ import '../../core/models.dart';
 import '../../providers.dart';
 import '../../services/profile_store.dart';
 import '../../services/runtime_actions.dart';
+import '../../services/ui_motion_settings.dart';
 import '../../ui/app_layout.dart';
+import '../../ui/fancy_motion.dart';
 import '../profiles/import_sheet.dart';
 import '../profiles/profiles_page.dart';
 import '../profiles/subscription_quota_bar.dart';
@@ -70,55 +74,79 @@ class _HomePageState extends ConsumerState<HomePage> {
     return ListView(
       padding: AppLayout.pagePadding(context, top: 12),
       children: [
-        _Header(status: status),
+        FancyReveal(
+          key: const ValueKey('home-reveal-header'),
+          index: 0,
+          child: _Header(status: status),
+        ),
         const SizedBox(height: 24),
-        _ConnectCard(
-          status: status,
-          busy: state.busy,
-          onToggle: () async {
-            final controller = ref.read(coreControllerProvider.notifier);
-            if (status.state == CoreState.running || status.state == CoreState.starting) {
-              await controller.disconnect();
-            } else {
-              final profile = await _currentProfile();
-              if (profile == null) {
-                _showMessage('请先导入一个代理配置');
-                return;
+        FancyReveal(
+          key: const ValueKey('home-reveal-connect'),
+          index: 1,
+          child: _ConnectCard(
+            status: status,
+            busy: state.busy,
+            onToggle: () async {
+              final controller = ref.read(coreControllerProvider.notifier);
+              if (status.state == CoreState.running || status.state == CoreState.starting) {
+                await controller.disconnect();
+              } else {
+                final profile = await _currentProfile();
+                if (profile == null) {
+                  _showMessage('请先导入一个代理配置');
+                  return;
+                }
+                await controller.connect(profile);
               }
-              await controller.connect(profile);
-            }
-          },
+            },
+          ),
         ),
         if (state.message != null) ...[
           const SizedBox(height: 16),
-          _MessageBanner(
-            message: state.message!,
-            onDismiss: () => ref.read(coreControllerProvider.notifier).clearMessage(),
+          FancyReveal(
+            key: const ValueKey('home-reveal-message'),
+            index: 2,
+            child: _MessageBanner(
+              message: state.message!,
+              onDismiss: () => ref.read(coreControllerProvider.notifier).clearMessage(),
+            ),
           ),
         ],
         const SizedBox(height: 16),
-        _ModeSelector(
-          mode: status.mode,
-          enabled: status.state == CoreState.running,
-          onChanged: (mode) => ref.read(coreControllerProvider.notifier).setMode(mode),
+        FancyReveal(
+          key: const ValueKey('home-reveal-mode'),
+          index: 3,
+          child: _ModeSelector(
+            mode: status.mode,
+            enabled: status.state == CoreState.running,
+            onChanged: (mode) => ref.read(coreControllerProvider.notifier).setMode(mode),
+          ),
         ),
         const SizedBox(height: 24),
-        _TrafficCard(traffic: state.traffic),
+        FancyReveal(
+          key: const ValueKey('home-reveal-traffic'),
+          index: 4,
+          child: _TrafficCard(traffic: state.traffic),
+        ),
         const SizedBox(height: 16),
-        _ProfileCard(
-          profile: current,
-          effective: effective,
-          mode: status.mode,
-          running: status.state == CoreState.running,
-          onImport: () => showImportSheet(context, ref),
-          onSelect: (profile) async {
-            await ref.read(currentProfileIdProvider.notifier).select(profile.id);
-            await reloadCurrentProfileIfRunning(ref);
-          },
-          profiles: profiles,
-          onPickNode: () => ref.read(shellTabProvider.notifier).state = 1,
-          onOpenProfiles: () => Navigator.of(context).push(
-            MaterialPageRoute(builder: (_) => const ProfilesPage()),
+        FancyReveal(
+          key: const ValueKey('home-reveal-profile'),
+          index: 5,
+          child: _ProfileCard(
+            profile: current,
+            effective: effective,
+            mode: status.mode,
+            running: status.state == CoreState.running,
+            onImport: () => showImportSheet(context, ref),
+            onSelect: (profile) async {
+              await ref.read(currentProfileIdProvider.notifier).select(profile.id);
+              await reloadCurrentProfileIfRunning(ref);
+            },
+            profiles: profiles,
+            onPickNode: () => ref.read(shellTabProvider.notifier).state = 1,
+            onOpenProfiles: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const ProfilesPage()),
+            ),
           ),
         ),
       ],
@@ -159,7 +187,7 @@ class _Header extends StatelessWidget {
   }
 }
 
-class _ConnectCard extends StatelessWidget {
+class _ConnectCard extends ConsumerWidget {
   const _ConnectCard({required this.status, required this.busy, required this.onToggle});
 
   final CoreStatus status;
@@ -167,8 +195,9 @@ class _ConnectCard extends StatelessWidget {
   final VoidCallback onToggle;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final scheme = Theme.of(context).colorScheme;
+    final fancy = ref.watch(fancyAnimationsProvider);
     final active = status.state == CoreState.running;
     final starting = status.state == CoreState.starting;
     final color = active ? scheme.primary : scheme.surfaceContainerHighest;
@@ -182,42 +211,68 @@ class _ConnectCard extends StatelessWidget {
           children: [
             GestureDetector(
               onTap: busy ? null : onToggle,
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 300),
-                width: 132,
-                height: 132,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: color,
-                  boxShadow: active
-                      ? [
-                          BoxShadow(
-                            color: scheme.primary.withValues(alpha: 0.35),
-                            blurRadius: 32,
-                            spreadRadius: 4,
+              child: _FancyConnectOrb(
+                enabled: fancy,
+                active: active || starting,
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 300),
+                  width: 132,
+                  height: 132,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: color,
+                    boxShadow: active
+                        ? [
+                            BoxShadow(
+                              color: scheme.primary.withValues(alpha: 0.35),
+                              blurRadius: 32,
+                              spreadRadius: 4,
+                            ),
+                          ]
+                        : null,
+                  ),
+                  child: Center(
+                    child: busy || starting
+                        ? const SizedBox(
+                            width: 34,
+                            height: 34,
+                            child: CircularProgressIndicator(strokeWidth: 3),
+                          )
+                        : Icon(
+                            Icons.power_settings_new,
+                            size: 52,
+                            color: active ? scheme.onPrimary : scheme.onSurfaceVariant,
                           ),
-                        ]
-                      : null,
-                ),
-                child: Center(
-                  child: busy || starting
-                      ? const SizedBox(
-                          width: 34,
-                          height: 34,
-                          child: CircularProgressIndicator(strokeWidth: 3),
-                        )
-                      : Icon(
-                          Icons.power_settings_new,
-                          size: 52,
-                          color: active ? scheme.onPrimary : scheme.onSurfaceVariant,
-                        ),
+                  ),
                 ),
               ),
             ),
             const SizedBox(height: 18),
-            Text(
-              _stateLabel(status.state),
-              style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w600),
+            AnimatedSwitcher(
+              duration: fancy
+                  ? const Duration(milliseconds: 280)
+                  : Duration.zero,
+              transitionBuilder: (child, animation) {
+                final curved = CurvedAnimation(
+                  parent: animation,
+                  curve: Curves.easeOutCubic,
+                );
+                return FadeTransition(
+                  opacity: curved,
+                  child: SlideTransition(
+                    position: Tween<Offset>(
+                      begin: const Offset(0, 0.12),
+                      end: Offset.zero,
+                    ).animate(curved),
+                    child: child,
+                  ),
+                );
+              },
+              child: Text(
+                _stateLabel(status.state),
+                key: ValueKey(status.state),
+                style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w600),
+              ),
             ),
             if (status.startTime != null && active) ...[
               const SizedBox(height: 4),
@@ -263,6 +318,145 @@ class _ConnectCard extends StatelessWidget {
     if (minutes > 0) return '${minutes}m${seconds}s';
     return '${seconds}s';
   }
+}
+
+class _FancyConnectOrb extends StatefulWidget {
+  const _FancyConnectOrb({
+    required this.enabled,
+    required this.active,
+    required this.child,
+  });
+
+  final bool enabled;
+  final bool active;
+  final Widget child;
+
+  @override
+  State<_FancyConnectOrb> createState() => _FancyConnectOrbState();
+}
+
+class _FancyConnectOrbState extends State<_FancyConnectOrb>
+    with TickerProviderStateMixin {
+  late final AnimationController _breathe = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1800),
+  );
+  late final AnimationController _orbit = AnimationController(
+    vsync: this,
+    duration: const Duration(seconds: 9),
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    _sync();
+  }
+
+  @override
+  void didUpdateWidget(covariant _FancyConnectOrb oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _sync();
+  }
+
+  void _sync() {
+    final shouldAnimate = widget.enabled && widget.active;
+    if (shouldAnimate) {
+      if (!_breathe.isAnimating) _breathe.repeat(reverse: true);
+      if (!_orbit.isAnimating) _orbit.repeat();
+    } else {
+      _breathe.stop();
+      _orbit.stop();
+      _breathe.value = 0;
+      _orbit.value = 0;
+    }
+  }
+
+  @override
+  void dispose() {
+    _breathe.dispose();
+    _orbit.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!widget.enabled || !widget.active) return widget.child;
+    final scheme = Theme.of(context).colorScheme;
+    return RepaintBoundary(
+      child: Stack(
+        alignment: Alignment.center,
+        clipBehavior: Clip.none,
+        children: [
+          AnimatedBuilder(
+            animation: _breathe,
+            builder: (context, _) {
+              final t = Curves.easeInOut.transform(_breathe.value);
+              return Transform.scale(
+                scale: 1 + 0.1 * t,
+                child: Container(
+                  width: 168,
+                  height: 168,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: scheme.primary.withValues(
+                      alpha: 0.04 + 0.05 * (1 - t),
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: scheme.primary.withValues(
+                          alpha: 0.12 + 0.10 * (1 - t),
+                        ),
+                        blurRadius: 24 + 10 * t,
+                        spreadRadius: 2 + 3 * t,
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+          RotationTransition(
+            turns: _orbit,
+            child: CustomPaint(
+              size: const Size(176, 176),
+              painter: _OrbitRingPainter(color: scheme.primary),
+            ),
+          ),
+          widget.child,
+        ],
+      ),
+    );
+  }
+}
+
+class _OrbitRingPainter extends CustomPainter {
+  const _OrbitRingPainter({required this.color});
+
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color.withValues(alpha: 0.55)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2
+      ..strokeCap = StrokeCap.round;
+    final center = size.center(Offset.zero);
+    final radius = size.shortestSide / 2 - 2;
+    for (var i = 0; i < 4; i++) {
+      canvas.drawArc(
+        Rect.fromCircle(center: center, radius: radius),
+        i * math.pi / 2 + 0.18,
+        0.55,
+        false,
+        paint,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _OrbitRingPainter oldDelegate) =>
+      oldDelegate.color != color;
 }
 
 class _MessageBanner extends StatelessWidget {
