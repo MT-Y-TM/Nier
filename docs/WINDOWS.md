@@ -65,3 +65,11 @@ Windows 端暂不支持：
 - TUN 全局接管（当前仅系统代理；TUN 需要 wintun 与管理员权限，尚未接入）。
 
 其余订阅、覆写、规则模板（网址/域名）、节点选择与测速、连接列表、日志、主题、定时任务均复用现有逻辑。
+
+## 桌面布局与字体
+
+- 宽 < 700：复用手机底部导航布局；
+- 宽 700~800：NavigationRail 收起标签；
+- 宽 >= 800：NavigationRail 展开标签；
+- 窗口最小尺寸 400×500，默认 900×640，避免缩到无法显示内容；
+- Windows 默认字体按系统语言选择（中文 Microsoft YaHei UI、日文 Yu Gothic UI、韩文 Malgun Gothic、其他 Segoe UI Variable Display），用户在主题中指定的字体会覆盖默认值。

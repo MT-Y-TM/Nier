@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 
 import 'app_theme_settings.dart';
@@ -7,6 +9,21 @@ import 'glass_input.dart';
 ///
 /// 与 next_ddl 一致：`scaffoldBackgroundColor` 保持透明，背景由
 /// `NierThemeBackground` / `NierThemeAppShell` 绘制在页面下层。
+/// Windows 上显式选择系统中文字体，避免 Flutter 桌面端默认字体回退导致
+/// 中文/日文/韩文渲染不一致。与 LocalSend 的做法一致。
+String? _platformDefaultFontFamily() {
+  if (!Platform.isWindows) return null;
+  final locale = Platform.localeName.toLowerCase();
+  if (locale.startsWith('ja')) return 'Yu Gothic UI';
+  if (locale.startsWith('ko')) return 'Malgun Gothic';
+  if (locale.startsWith('zh')) {
+    if (locale.contains('-hk') || locale.contains('-tw') || locale.contains('-mo')) {
+      return 'Microsoft JhengHei UI';
+    }
+    return 'Microsoft YaHei UI';
+  }
+  return 'Segoe UI Variable Display';
+}
 ThemeData buildNierTheme(Brightness brightness, AppThemeSettings settings) {
   final seed = Color(settings.seedColorValue);
   final scheme = ColorScheme.fromSeed(seedColor: seed, brightness: brightness);
@@ -15,6 +32,9 @@ ThemeData buildNierTheme(Brightness brightness, AppThemeSettings settings) {
 
   return ThemeData(
     useMaterial3: true,
+    // 与 LocalSend 一致：桌面端也使用标准密度，避免 Windows 默认 compact
+    // 让文字和控件看起来比手机端更小。
+    visualDensity: VisualDensity.standard,
     extensions: [
       InputGlassTheme(
         enabled: settings.liquidGlassInputsEnabled,
@@ -24,7 +44,7 @@ ThemeData buildNierTheme(Brightness brightness, AppThemeSettings settings) {
     ],
     colorScheme: scheme,
     brightness: brightness,
-    fontFamily: settings.fontFamily,
+    fontFamily: settings.fontFamily ?? _platformDefaultFontFamily(),
     scaffoldBackgroundColor: Colors.transparent,
     pageTransitionsTheme: PageTransitionsTheme(
       builders: {

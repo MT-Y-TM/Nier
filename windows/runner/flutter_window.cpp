@@ -96,6 +96,15 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  // Enforce a minimum logical window size (DPI scaled).
+  if (message == WM_GETMINMAXINFO) {
+    auto* info = reinterpret_cast<MINMAXINFO*>(lparam);
+    const UINT dpi = GetDpiForWindow(hwnd);
+    info->ptMinTrackSize.x = MulDiv(400, static_cast<int>(dpi == 0 ? 96 : dpi), 96);
+    info->ptMinTrackSize.y = MulDiv(500, static_cast<int>(dpi == 0 ? 96 : dpi), 96);
+    return 0;
+  }
+
   // Give Flutter, including plugins, an opportunity to handle window messages.
   if (flutter_controller_) {
     std::optional<LRESULT> result =

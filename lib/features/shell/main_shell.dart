@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../providers.dart';
 import '../../services/health_check_controller.dart';
+import '../../ui/responsive_layout.dart';
 import '../connections/connections_page.dart';
 import '../home/home_page.dart';
 import '../logs/logs_page.dart';
@@ -116,28 +117,86 @@ class _MainShellState extends ConsumerState<MainShell> {
       );
     });
 
-    return Scaffold(
-      body: SafeArea(
-        bottom: false,
-        child: PageView(
-          controller: _pageController,
-          onPageChanged: (value) => ref.read(shellTabProvider.notifier).state = value,
-          children: _pages,
-        ),
-      ),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: index,
-        onDestinationSelected: (value) =>
-            ref.read(shellTabProvider.notifier).state = value,
-        destinations: const [
-          NavigationDestination(icon: Icon(Icons.power_settings_new), label: '首页'),
-          NavigationDestination(icon: Icon(Icons.swap_vert), label: '代理'),
-          NavigationDestination(icon: Icon(Icons.swap_horiz), label: '连接'),
-          NavigationDestination(icon: Icon(Icons.article_outlined), label: '日志'),
-          NavigationDestination(icon: Icon(Icons.tune), label: '覆写'),
-          NavigationDestination(icon: Icon(Icons.settings_outlined), label: '设置'),
-        ],
-      ),
+    return NierResponsiveBuilder(
+      builder: (sizing) {
+        final navigationBar = NavigationBar(
+          selectedIndex: index,
+          onDestinationSelected: (value) =>
+              ref.read(shellTabProvider.notifier).state = value,
+          destinations: const [
+            NavigationDestination(icon: Icon(Icons.power_settings_new), label: '首页'),
+            NavigationDestination(icon: Icon(Icons.swap_vert), label: '代理'),
+            NavigationDestination(icon: Icon(Icons.swap_horiz), label: '连接'),
+            NavigationDestination(icon: Icon(Icons.article_outlined), label: '日志'),
+            NavigationDestination(icon: Icon(Icons.tune), label: '覆写'),
+            NavigationDestination(icon: Icon(Icons.settings_outlined), label: '设置'),
+          ],
+        );
+
+        final pages = SafeArea(
+          bottom: false,
+          child: PageView(
+            controller: _pageController,
+            onPageChanged: (value) =>
+                ref.read(shellTabProvider.notifier).state = value,
+            children: _pages,
+          ),
+        );
+
+        if (sizing.isMobile) {
+          return Scaffold(
+            body: pages,
+            bottomNavigationBar: navigationBar,
+          );
+        }
+
+        return Scaffold(
+          body: Row(
+            children: [
+              NavigationRail(
+                selectedIndex: index,
+                extended: sizing.isDesktop,
+                labelType: sizing.isDesktop
+                    ? NavigationRailLabelType.none
+                    : NavigationRailLabelType.selected,
+                onDestinationSelected: (value) =>
+                    ref.read(shellTabProvider.notifier).state = value,
+                leading: Icon(
+                  Icons.power_settings_new,
+                  color: Theme.of(context).colorScheme.primary,
+                ),
+                destinations: const [
+                  NavigationRailDestination(
+                    icon: Icon(Icons.power_settings_new),
+                    label: Text('首页'),
+                  ),
+                  NavigationRailDestination(
+                    icon: Icon(Icons.swap_vert),
+                    label: Text('代理'),
+                  ),
+                  NavigationRailDestination(
+                    icon: Icon(Icons.swap_horiz),
+                    label: Text('连接'),
+                  ),
+                  NavigationRailDestination(
+                    icon: Icon(Icons.article_outlined),
+                    label: Text('日志'),
+                  ),
+                  NavigationRailDestination(
+                    icon: Icon(Icons.tune),
+                    label: Text('覆写'),
+                  ),
+                  NavigationRailDestination(
+                    icon: Icon(Icons.settings_outlined),
+                    label: Text('设置'),
+                  ),
+                ],
+              ),
+              Expanded(child: pages),
+            ],
+          ),
+        );
+      },
     );
   }
 }
