@@ -33,6 +33,19 @@ Map<TargetPlatform, PageTransitionsBuilder> _pageTransitionBuilders(
 /// `NierThemeBackground` / `NierThemeAppShell` 绘制在页面下层。
 /// Windows 上显式选择系统中文字体，避免 Flutter 桌面端默认字体回退导致
 /// 中文/日文/韩文渲染不一致。与 LocalSend 的做法一致。
+String? resolveNierFontFamily(AppThemeSettings settings) =>
+    settings.fontFamily ?? _platformDefaultFontFamily();
+
+List<String> nierFontFallback() {
+  if (Platform.isWindows) {
+    return const ['Microsoft YaHei UI', 'Segoe UI', 'sans-serif'];
+  }
+  if (Platform.isAndroid) {
+    return const ['Noto Sans CJK SC', 'Roboto', 'sans-serif'];
+  }
+  return const ['Noto Sans', 'sans-serif'];
+}
+
 String? _platformDefaultFontFamily() {
   if (!Platform.isWindows) return null;
   final locale = Platform.localeName.toLowerCase();
@@ -56,7 +69,9 @@ ThemeData buildNierTheme(
   final isDark = brightness == Brightness.dark;
   final radius = BorderRadius.circular(settings.cornerRadius);
 
-  return ThemeData(
+  final fontFamily = resolveNierFontFamily(settings);
+  final fontFallback = nierFontFallback();
+  final theme = ThemeData(
     useMaterial3: true,
     // 与 LocalSend 一致：桌面端也使用标准密度，避免 Windows 默认 compact
     // 让文字和控件看起来比手机端更小。
@@ -70,7 +85,8 @@ ThemeData buildNierTheme(
     ],
     colorScheme: scheme,
     brightness: brightness,
-    fontFamily: settings.fontFamily ?? _platformDefaultFontFamily(),
+    fontFamily: fontFamily,
+    fontFamilyFallback: fontFallback,
     scaffoldBackgroundColor: Colors.transparent,
     pageTransitionsTheme: PageTransitionsTheme(
       builders: _pageTransitionBuilders(fancyAnimations),
@@ -145,6 +161,16 @@ ThemeData buildNierTheme(
     dividerTheme: DividerThemeData(
       color: scheme.outlineVariant.withValues(alpha: 0.4),
       thickness: 1,
+    ),
+  );
+  return theme.copyWith(
+    textTheme: theme.textTheme.apply(
+      fontFamily: fontFamily,
+      fontFamilyFallback: fontFallback,
+    ),
+    primaryTextTheme: theme.primaryTextTheme.apply(
+      fontFamily: fontFamily,
+      fontFamilyFallback: fontFallback,
     ),
   );
 }

@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'features/shell/main_shell.dart';
 import 'providers.dart';
+import 'ui/global_font.dart';
 import 'services/app_performance_settings.dart';
 import 'services/ui_motion_settings.dart';
 import 'core/windows_bridge.dart';
@@ -85,7 +86,9 @@ class _NierAppState extends ConsumerState<NierApp> with WidgetsBindingObserver {
       themeAnimationCurve:
           fancyAnimations ? Curves.easeOutCubic : Curves.easeInOut,
       builder: (context, child) => NierThemeAppShell(
-        child: child ?? const SizedBox.shrink(),
+        child: NierGlobalFont(
+          child: child ?? const SizedBox.shrink(),
+        ),
       ),
       home: const MainShell(),
     );
