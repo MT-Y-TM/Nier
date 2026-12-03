@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import '../services/app_paths.dart';
+import '../services/kernel_settings.dart';
 import 'package:yaml/yaml.dart';
 
 import '../services/config_composer.dart';
@@ -37,6 +38,7 @@ class WindowsNierBridge implements NierBridge {
   DateTime? _startTime;
   int _mixedPort = 0;
   int _apiPort = 0;
+  String _controllerHost = '127.0.0.1';
   int _lastUpTotal = 0;
   int _lastDownTotal = 0;
   DateTime? _lastSampleAt;
@@ -49,7 +51,7 @@ class WindowsNierBridge implements NierBridge {
   static const String _defaultTestUrl =
       'https://www.gstatic.com/generate_204';
 
-  String get _baseUrl => 'http://127.0.0.1:$_apiPort';
+  String get _baseUrl => 'http://$_controllerHost:$_apiPort';
 
   // ---------------------------------------------------------------------------
   // 生命周期
@@ -190,8 +192,10 @@ class WindowsNierBridge implements NierBridge {
       // 上次异常退出可能遗留系统代理，启动前先恢复用户原设置。
       await _restoreSystemProxyIfNeeded();
 
-      _mixedPort = await _findMixedPort();
-      _apiPort = await _findFreePort();
+      final kernelSettings = await kernelSettingsFromPrefs();
+      _mixedPort = kernelSettings.mixedEnabled ? kernelSettings.mixedPort : 0;
+      _apiPort = kernelSettings.controllerPort;
+      _controllerHost = kernelSettings.controllerHost;
       await File(p.join(_coreHome!.path, 'mixed_port'))
           .writeAsString('$_mixedPort');
       await _ensureGeoData();
@@ -200,6 +204,7 @@ class WindowsNierBridge implements NierBridge {
         configPath,
         mixedPort: _mixedPort,
         apiPort: _apiPort,
+        kernelSettings: kernelSettings,
       );
       await activeConfig.writeAsString(runtimeYaml);
       _groupOrder = _readGroupOrder(runtimeYaml);
@@ -301,6 +306,7 @@ class WindowsNierBridge implements NierBridge {
     String sourcePath, {
     required int mixedPort,
     required int apiPort,
+    KernelSettings? kernelSettings,
   }) async {
     final loaded = loadYaml(await File(sourcePath).readAsString());
     final raw = <String, dynamic>{};
@@ -309,14 +315,14 @@ class WindowsNierBridge implements NierBridge {
         raw['${entry.key}'] = _plain(entry.value);
       }
     }
+    final settings = kernelSettings ?? const KernelSettings();
+    settings.applyToMap(raw);
     raw['mixed-port'] = mixedPort;
-    // 关闭旧式端口，避免与用户已有代理/端口冲突；Windows 只通过 mixed-port 提供系统代理。
-    raw['port'] = 0;
-    raw['socks-port'] = 0;
+    // Windows 系统代理使用 mixed-port；旧式 redir/tproxy 端口保持关闭。
     raw['redir-port'] = 0;
     raw['tproxy-port'] = 0;
     raw['allow-lan'] = false;
-    raw['external-controller'] = '127.0.0.1:$apiPort';
+    raw['external-controller'] = '$_controllerHost:$apiPort';
     raw['secret'] = '';
     raw['mode'] = _mode.wire;
     raw['profile'] = {
@@ -398,10 +404,12 @@ class WindowsNierBridge implements NierBridge {
     try {
       await _ensureGeoData();
       final activeConfig = File(p.join(_coreHome!.path, 'config.yaml'));
+      final kernelSettings = await kernelSettingsFromPrefs();
       final runtime = await _prepareConfig(
         path,
         mixedPort: _mixedPort,
         apiPort: _apiPort,
+        kernelSettings: kernelSettings,
       );
       await activeConfig.writeAsString(runtime);
       final response = await _http
@@ -827,23 +835,6 @@ class WindowsNierBridge implements NierBridge {
   // ---------------------------------------------------------------------------
   // 系统代理
   // ---------------------------------------------------------------------------
-
-  Future<int> _findMixedPort() async {
-    try {
-      final socket = await ServerSocket.bind(InternetAddress.loopbackIPv4, 7890);
-      await socket.close();
-      return 7890;
-    } catch (_) {
-      return _findFreePort();
-    }
-  }
-
-  Future<int> _findFreePort() async {
-    final socket = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
-    final port = socket.port;
-    await socket.close();
-    return port;
-  }
 
   Future<void> _writeProxyRestoreFile(Map<String, dynamic>? backup) async {
     final enabled = backup?['enabled'] as bool? ?? false;

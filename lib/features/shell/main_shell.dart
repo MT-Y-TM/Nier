@@ -32,6 +32,7 @@ class _MainShellState extends ConsumerState<MainShell> {
   ];
 
   final Set<int> _builtPages = {0};
+  final PageController _mobilePageController = PageController();
   final List<SmoothScrollController?> _smoothScrollControllers = [
     for (var i = 0; i < 6; i++)
       Platform.isWindows
@@ -52,6 +53,7 @@ class _MainShellState extends ConsumerState<MainShell> {
     _healthProgressBar?.close();
     _healthProgressBar = null;
     _healthProgress.dispose();
+    _mobilePageController.dispose();
     for (final controller in _smoothScrollControllers) {
       controller?.dispose();
     }
@@ -67,6 +69,9 @@ class _MainShellState extends ConsumerState<MainShell> {
       child: _pages[index],
     );
   }
+
+
+
 
   void _handleHealthCheckState(HealthCheckState? previous, HealthCheckState next) {
     if (!mounted) return;
@@ -129,6 +134,16 @@ class _MainShellState extends ConsumerState<MainShell> {
   Widget build(BuildContext context) {
     final index = ref.watch(shellTabProvider);
     _builtPages.add(index);
+    ref.listen<int>(shellTabProvider, (previous, next) {
+      if (!Platform.isAndroid || !_mobilePageController.hasClients) return;
+      final current = _mobilePageController.page?.round();
+      if (current == next) return;
+      _mobilePageController.animateToPage(
+        next,
+        duration: const Duration(milliseconds: 260),
+        curve: Curves.easeOutCubic,
+      );
+    });
     ref.listen<HealthCheckState>(
       healthCheckControllerProvider,
       _handleHealthCheckState,
@@ -152,22 +167,32 @@ class _MainShellState extends ConsumerState<MainShell> {
 
         final pages = SafeArea(
           bottom: false,
-          child: Stack(
-            children: [
-              for (var i = 0; i < _pages.length; i++)
-                Positioned.fill(
-                  child: Offstage(
-                    offstage: index != i,
-                    child: TickerMode(
-                      enabled: index == i,
-                      child: _builtPages.contains(i)
-                          ? _pageFor(i)
-                          : const SizedBox.shrink(),
-                    ),
-                  ),
+          child: Platform.isAndroid
+              ? PageView(
+                  controller: _mobilePageController,
+                  onPageChanged: (value) =>
+                      ref.read(shellTabProvider.notifier).state = value,
+                  children: [
+                    for (var i = 0; i < _pages.length; i++)
+                      _KeepAlivePage(child: _pageFor(i)),
+                  ],
+                )
+              : Stack(
+                  children: [
+                    for (var i = 0; i < _pages.length; i++)
+                      Positioned.fill(
+                        child: Offstage(
+                          offstage: index != i,
+                          child: TickerMode(
+                            enabled: index == i,
+                            child: _builtPages.contains(i)
+                                ? _pageFor(i)
+                                : const SizedBox.shrink(),
+                          ),
+                        ),
+                      ),
+                  ],
                 ),
-            ],
-          ),
         );
 
         if (sizing.isMobile) {
@@ -227,5 +252,26 @@ class _MainShellState extends ConsumerState<MainShell> {
     );
     return content;
 
+  }
+}
+
+class _KeepAlivePage extends StatefulWidget {
+  const _KeepAlivePage({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_KeepAlivePage> createState() => _KeepAlivePageState();
+}
+
+class _KeepAlivePageState extends State<_KeepAlivePage>
+    with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    return widget.child;
   }
 }

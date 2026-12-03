@@ -83,3 +83,9 @@ Windows 端暂不支持：
 - Windows 绿色版随包提供 core/geoip.metadb、core/GeoSite.dat 等 Geo 数据；	ool/fetch_windows_core.ps1 在构建时下载（GitHub 直连失败会尝试镜像）。
 - 启动内核前会把 core 中的数据复制到 data/core-win，避免 mihomo 因网络受限尝试从 GitHub 下载 MMDB 而启动失败。
 - Windows 配置校验只做本地 YAML 结构校验；实际配置错误由内核启动阶段返回。
+
+## 内核设置与外部资源
+
+- 内核设置默认使用 Clash 系端口：混合 7890、SOCKS 7891、HTTP 7892、监听 127.0.0.1:7893；均可在设置中修改/开关，并提供 IPv6 开关。
+- 外部资源页面可查看内置/已更新的 Geo 数据，支持更新和恢复内置；更新文件保存在便携 data/resources，重新连接后生效。
+- 关于页不再展示内核信息，应用版本显示在 Nier 标题右侧。

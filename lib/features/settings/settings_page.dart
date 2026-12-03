@@ -3,12 +3,13 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../providers.dart';
 import '../../services/app_routing_settings.dart';
 import '../../ui/app_layout.dart';
 import 'about_page.dart';
 import 'advanced_features_page.dart';
 import 'app_routing_page.dart';
+import 'external_resources_page.dart';
+import 'kernel_settings_page.dart';
 import 'theme_settings_page.dart';
 
 /// 设置页：只保留入口，具体配置进入二级页面。
@@ -18,7 +19,6 @@ class SettingsPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
-    final status = ref.watch(coreControllerProvider.select((s) => s.status));
     final routing = ref.watch(appRoutingSettingsProvider);
     final isWindows = Platform.isWindows;
 
@@ -45,6 +45,20 @@ class SettingsPage extends ConsumerWidget {
         ],
         const SizedBox(height: 10),
         _SettingsEntryCard(
+          icon: Icons.memory,
+          title: '内核设置',
+          subtitle: '混合 / SOCKS / HTTP 端口与监听地址',
+          onTap: () => _push(context, const KernelSettingsPage()),
+        ),
+        const SizedBox(height: 10),
+        _SettingsEntryCard(
+          icon: Icons.folder_copy_outlined,
+          title: '外部资源',
+          subtitle: 'GeoSite / GeoIP 数据更新与恢复',
+          onTap: () => _push(context, const ExternalResourcesPage()),
+        ),
+        const SizedBox(height: 10),
+        _SettingsEntryCard(
           icon: Icons.tune,
           title: '高级功能',
           onTap: () => _push(context, const AdvancedFeaturesPage()),
@@ -53,7 +67,6 @@ class SettingsPage extends ConsumerWidget {
         _SettingsEntryCard(
           icon: Icons.info_outline,
           title: '关于',
-          subtitle: status.coreVersion.isEmpty ? null : '内核 ${status.coreVersion}',
           onTap: () => _push(context, const AboutPage()),
         ),
       ],

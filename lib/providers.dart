@@ -13,6 +13,7 @@ import '../services/auto_select.dart';
 import '../services/app_routing_settings.dart';
 import '../services/health_check_controller.dart';
 import '../services/health_check_settings.dart';
+import '../services/kernel_settings.dart';
 import '../services/profile_store.dart';
 import '../services/proxy_selection_store.dart';
 
@@ -186,6 +187,7 @@ class CoreController extends StateNotifier<CoreRuntimeState> {
     try {
       final store = await ProfileStore.instance();
       final runtimePath = await store.composeRuntime(profile);
+      final kernelSettings = await applyKernelSettingsToRuntime(runtimePath);
 
       final validationError = await _bridge.validateConfig(runtimePath);
       if (validationError != null) {
@@ -202,6 +204,7 @@ class CoreController extends StateNotifier<CoreRuntimeState> {
       final routing = await appRoutingSettingsFromPrefs();
       final result = await _bridge.startVpn(
         configPath: runtimePath,
+        ipv6: kernelSettings.ipv6,
         routingMode: routing.mode.wire,
         routingPackages: routing.packages.toList(),
       );
@@ -333,6 +336,7 @@ class CoreController extends StateNotifier<CoreRuntimeState> {
     try {
       final store = await ProfileStore.instance();
       final runtimePath = await store.composeRuntime(profile);
+      await applyKernelSettingsToRuntime(runtimePath);
       final validationError = await _bridge.validateConfig(runtimePath);
       if (validationError != null) {
         state = state.copyWith(busy: false, message: '配置无效: $validationError');
