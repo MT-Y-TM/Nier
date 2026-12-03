@@ -72,4 +72,5 @@ Windows 端暂不支持：
 - 宽 700~800：NavigationRail 收起标签；
 - 宽 >= 800：NavigationRail 展开标签；
 - 窗口最小尺寸 400×500，默认 900×640，避免缩到无法显示内容；
-- Windows 默认字体按系统语言选择（中文 Microsoft YaHei UI、日文 Yu Gothic UI、韩文 Malgun Gothic、其他 Segoe UI Variable Display），用户在主题中指定的字体会覆盖默认值。
+- Windows 默认字体按系统语言选择（中文 Microsoft YaHei UI、日文 Yu Gothic UI、韩文 Malgun Gothic、其他 Segoe UI Variable Display），用户可在「主题与外观 → 选择字体」中搜索系统字体、直接输入字体名，或选择 .ttf/.otf/.ttc 字体文件。
+- 不内置任何可选字体；字体文件会复制到便携 data/fonts 并在启动时自动加载。

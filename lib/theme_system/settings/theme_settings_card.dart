@@ -5,11 +5,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../app_theme_settings.dart';
-import '../glass_input.dart';
 import '../liquid_glass_settings.dart';
 import '../theme_asset_service.dart';
 import '../theme_controller.dart';
+import '../../services/system_fonts.dart';
 import 'background_image_editor_page.dart';
+import 'font_picker.dart';
 import 'liquid_glass_controls.dart';
 
 /// 主题设置卡片，可直接嵌入任意设置页。
@@ -35,15 +36,6 @@ class _ThemeSettingsCardBodyState
   double? _radiusPreview;
 
   bool get enabled => !_busy;
-
-  /// 常用字体候选；系统未安装时由 Flutter 静默回退。
-  static const _fontOptions = <String>[
-    'Roboto',
-    'Noto Sans SC',
-    'Noto Serif SC',
-    'Source Han Sans SC',
-    'HarmonyOS Sans SC',
-  ];
 
   @override
   Widget build(BuildContext context) {
@@ -157,48 +149,32 @@ class _ThemeSettingsCardBodyState
                 ),
               ),
             const SizedBox(height: 12),
-            DropdownButtonFormField<String>(
-              // 字体变化（含自定义输入）后重建，保证下拉框显示最新值。
-              key: ValueKey('theme-font-family-${settings.fontFamily ?? ''}'),
-              initialValue: _fontValue(settings.fontFamily),
-              decoration: const InputDecoration(labelText: '字体'),
-              items: [
-                const DropdownMenuItem(value: '', child: Text('系统默认')),
-                for (final font in _fontOptions)
-                  DropdownMenuItem(value: font, child: Text(font)),
-                if (settings.fontFamily != null &&
-                    settings.fontFamily!.isNotEmpty &&
-                    !_fontOptions.contains(settings.fontFamily))
-                  DropdownMenuItem(
-                    value: settings.fontFamily,
-                    child: Text(settings.fontFamily!),
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('字体', style: theme.textTheme.labelMedium),
+                      const SizedBox(height: 2),
+                      Text(
+                        _fontLabel(settings.fontFamily),
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
                   ),
+                ),
+                OutlinedButton.icon(
+                  key: const ValueKey('theme-font-picker'),
+                  onPressed: enabled ? () => _pickFont(settings) : null,
+                  icon: const Icon(Icons.font_download_outlined, size: 18),
+                  label: const Text('选择字体'),
+                ),
               ],
-              onChanged: enabled
-                  ? (value) => _run(
-                      () => ref
-                          .read(themeSettingsProvider.notifier)
-                          .update(
-                            (current) => current.copyWith(
-                              fontFamily: value == null || value.isEmpty
-                                  ? null
-                                  : value,
-                            ),
-                          ),
-                    )
-                  : null,
             ),
-            const SizedBox(height: 4),
-            Align(
-              alignment: Alignment.centerRight,
-              child: TextButton.icon(
-                key: const ValueKey('theme-custom-font'),
-                onPressed: enabled ? () => _editCustomFont(settings) : null,
-                icon: const Icon(Icons.edit_outlined, size: 18),
-                label: const Text('自定义字体'),
-              ),
-            ),
-            Wrap(
+            const SizedBox(height: 8),            Wrap(
               spacing: 8,
               runSpacing: 8,
               children: [
@@ -441,44 +417,23 @@ class _ThemeSettingsCardBodyState
     );
   }
 
-  String _fontValue(String? fontFamily) =>
-      fontFamily == null || fontFamily.isEmpty ? '' : fontFamily;
+  String _fontLabel(String? fontFamily) {
+    if (fontFamily == null || fontFamily.isEmpty) return '系统默认';
+    if (fontFamily == UserFontService.family) return '自定义字体文件';
+    return fontFamily;
+  }
 
-  Future<void> _editCustomFont(AppThemeSettings settings) async {
-    final controller = TextEditingController(text: settings.fontFamily ?? '');
-    final value = await showDialog<String>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('自定义字体'),
-        content: GlassTextField(
-          controller: controller,
-          autofocus: true,
-          decoration: const InputDecoration(
-            labelText: '字体名称',
-            hintText: '例如 Noto Sans SC',
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(controller.text),
-            child: const Text('确认'),
-          ),
-        ],
-      ),
+  Future<void> _pickFont(AppThemeSettings settings) async {
+    final result = await showFontPicker(
+      context,
+      currentFamily: settings.fontFamily,
     );
-    controller.dispose();
-    if (value == null || !mounted) return;
-    final trimmed = value.trim();
+    if (result == null || !mounted) return;
     await _run(
       () => ref
           .read(themeSettingsProvider.notifier)
           .update(
-            (current) =>
-                current.copyWith(fontFamily: trimmed.isEmpty ? null : trimmed),
+            (current) => current.copyWith(fontFamily: result.family),
           ),
     );
   }
