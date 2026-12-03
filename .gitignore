@@ -60,3 +60,9 @@ app.*.map.json
 # Windows 绿色版：内核可执行文件由 tool/fetch_windows_core.ps1 下载
 /windows/runner/resources/core/mihomo.exe
 
+# Windows 绿色版：Geo 数据由 tool/fetch_windows_core.ps1 下载
+/windows/runner/resources/core/geoip.metadb
+/windows/runner/resources/core/GeoSite.dat
+/windows/runner/resources/core/GeoIP.dat
+/windows/runner/resources/core/country.mmdb
+/windows/runner/resources/core/ASN.mmdb

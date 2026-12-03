@@ -71,6 +71,35 @@ class WindowsNierBridge implements NierBridge {
     }
   }
 
+  /// 把绿色版 core 目录中随包携带的 Geo 数据复制到 mihomo 工作目录。
+  ///
+  /// Windows 版 mihomo 不内置 MMDB/GeoSite；缺少这些文件时它会在启动
+  /// 或校验阶段联网下载 GitHub 资源，网络受限时会直接导致配置启动失败。
+  Future<void> _ensureGeoData() async {
+    final sourceDir = p.dirname(await _coreExePath());
+    const names = [
+      'geoip.metadb',
+      'GeoSite.dat',
+      'GeoIP.dat',
+      'country.mmdb',
+      'ASN.mmdb',
+    ];
+    for (final name in names) {
+      try {
+        final source = File(p.join(sourceDir, name));
+        if (!await source.exists()) continue;
+        final target = File(p.join(_coreHome!.path, name));
+        final shouldCopy = !await target.exists() ||
+            (await source.lastModified())
+                .isAfter(await target.lastModified());
+        if (shouldCopy) {
+          await source.copy(target.path);
+        }
+      } catch (_) {
+        // Geo 文件复制失败不阻塞启动；内核会给出更具体的错误。
+      }
+    }
+  }
   Future<String> _coreExePath() async {
     final exeDir = p.dirname(Platform.resolvedExecutable);
     final candidates = [
@@ -165,6 +194,7 @@ class WindowsNierBridge implements NierBridge {
       _apiPort = await _findFreePort();
       await File(p.join(_coreHome!.path, 'mixed_port'))
           .writeAsString('$_mixedPort');
+      await _ensureGeoData();
       final activeConfig = File(p.join(_coreHome!.path, 'config.yaml'));
       final runtimeYaml = await _prepareConfig(
         configPath,
@@ -366,6 +396,7 @@ class WindowsNierBridge implements NierBridge {
   Future<String?> loadConfig(String path) async {
     if (!_isRunning) return null;
     try {
+      await _ensureGeoData();
       final activeConfig = File(p.join(_coreHome!.path, 'config.yaml'));
       final runtime = await _prepareConfig(
         path,

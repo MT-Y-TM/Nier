@@ -77,3 +77,9 @@ Windows 端暂不支持：
 - 高级功能中可开启「更好看的动画！」：页面转场、连接圆环呼吸光晕、首页卡片依次入场和连接状态切换动画；默认关闭以降低桌面端壁纸重绘开销。
 - 主题设置提供全局字体大小滑杆（40%～400%），影响应用内全部文字。
 - Windows 主页面鼠标滚轮使用平滑滚动动画（spring 320ms），不会一跳到底。
+
+## Geo 数据
+
+- Windows 绿色版随包提供 core/geoip.metadb、core/GeoSite.dat 等 Geo 数据；	ool/fetch_windows_core.ps1 在构建时下载（GitHub 直连失败会尝试镜像）。
+- 启动内核前会把 core 中的数据复制到 data/core-win，避免 mihomo 因网络受限尝试从 GitHub 下载 MMDB 而启动失败。
+- Windows 配置校验只做本地 YAML 结构校验；实际配置错误由内核启动阶段返回。
