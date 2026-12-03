@@ -49,7 +49,7 @@ class FontScalePage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final settings = ref.watch(fontSizeSettingsProvider);
-    final scale = settings.globalScale * settings.pageScale(pageId);
+    final scale = settings.effectivePageScale(pageId);
     return MediaQuery(
       data: MediaQuery.of(context).copyWith(
         textScaler: TextScaler.linear(scale),

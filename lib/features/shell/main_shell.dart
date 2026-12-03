@@ -31,7 +31,7 @@ class _MainShellState extends ConsumerState<MainShell> {
     SettingsPage(),
   ];
 
-  final PageController _pageController = PageController();
+  final Set<int> _builtPages = {0};
   final List<GlobalKey> _pageKeys =
       List.generate(fontSizePageIds.length, (_) => GlobalKey());
   final ValueNotifier<({int done, int total})> _healthProgress =
@@ -43,7 +43,6 @@ class _MainShellState extends ConsumerState<MainShell> {
     _healthProgressBar?.close();
     _healthProgressBar = null;
     _healthProgress.dispose();
-    _pageController.dispose();
     super.dispose();
   }
 
@@ -107,20 +106,12 @@ class _MainShellState extends ConsumerState<MainShell> {
   @override
   Widget build(BuildContext context) {
     final index = ref.watch(shellTabProvider);
+    final fontSettings = ref.watch(fontSizeSettingsProvider);
+    _builtPages.add(index);
     ref.listen<HealthCheckState>(
       healthCheckControllerProvider,
       _handleHealthCheckState,
     );
-    ref.listen<int>(shellTabProvider, (previous, next) {
-      if (!_pageController.hasClients) return;
-      final current = _pageController.page?.round();
-      if (current == next) return;
-      _pageController.animateToPage(
-        next,
-        duration: const Duration(milliseconds: 220),
-        curve: Curves.easeOutCubic,
-      );
-    });
 
     final content = NierResponsiveBuilder(
       builder: (sizing) {
@@ -140,16 +131,23 @@ class _MainShellState extends ConsumerState<MainShell> {
 
         final pages = SafeArea(
           bottom: false,
-          child: PageView(
-            controller: _pageController,
-            onPageChanged: (value) =>
-                ref.read(shellTabProvider.notifier).state = value,
+          child: Stack(
             children: [
               for (var i = 0; i < _pages.length; i++)
-                FontScalePage(
-                  key: _pageKeys[i],
-                  pageId: fontSizePageIds[i],
-                  child: _pages[i],
+                Positioned.fill(
+                  child: Offstage(
+                    offstage: index != i,
+                    child: TickerMode(
+                      enabled: index == i,
+                      child: _builtPages.contains(i)
+                          ? FontScalePage(
+                              key: _pageKeys[i],
+                              pageId: fontSizePageIds[i],
+                              child: _pages[i],
+                            )
+                          : const SizedBox.shrink(),
+                    ),
+                  ),
                 ),
             ],
           ),
@@ -216,6 +214,7 @@ class _MainShellState extends ConsumerState<MainShell> {
         FontSizeEditorLayer(
           pageId: fontSizePageIds[index],
           pageKey: _pageKeys[index],
+          showControls: fontSettings.superCustomFontMode,
         ),
       ],
     );

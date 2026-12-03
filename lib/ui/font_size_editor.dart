@@ -11,21 +11,32 @@ class FontSizeEditorLayer extends ConsumerStatefulWidget {
   const FontSizeEditorLayer({
     required this.pageId,
     required this.pageKey,
+    required this.showControls,
     super.key,
   });
 
   final String pageId;
   final GlobalKey pageKey;
+  final bool showControls;
 
   @override
   ConsumerState<FontSizeEditorLayer> createState() =>
       _FontSizeEditorLayerState();
 }
 
+class _ScaleEditResult {
+  const _ScaleEditResult({required this.value, this.followGlobal = false});
+
+  final double value;
+  final bool followGlobal;
+}
+
 class _FontSizeEditorLayerState extends ConsumerState<FontSizeEditorLayer> {
   bool _editing = false;
   Offset? _dragPosition;
   Timer? _overrideTimer;
+  Timer? _hintTimer;
+  bool _showHint = false;
   String _lastSignature = '';
   bool _hadOverrides = false;
 
@@ -42,8 +53,11 @@ class _FontSizeEditorLayerState extends ConsumerState<FontSizeEditorLayer> {
   @override
   void didUpdateWidget(covariant FontSizeEditorLayer oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.pageId != widget.pageId) {
+    if (oldWidget.pageId != widget.pageId ||
+        (oldWidget.showControls && !widget.showControls)) {
       _editing = false;
+      _showHint = false;
+      _hintTimer?.cancel();
       _lastSignature = '';
       _hadOverrides = false;
     }
@@ -52,7 +66,23 @@ class _FontSizeEditorLayerState extends ConsumerState<FontSizeEditorLayer> {
   @override
   void dispose() {
     _overrideTimer?.cancel();
+    _hintTimer?.cancel();
     super.dispose();
+  }
+
+  void _toggleEditing() {
+    final editing = !_editing;
+    setState(() {
+      _editing = editing;
+      _showHint = editing;
+    });
+    _hintTimer?.cancel();
+    if (editing) {
+      _hintTimer = Timer(const Duration(seconds: 5), () {
+        if (mounted) setState(() => _showHint = false);
+      });
+    }
+    _scheduleApply();
   }
 
   Offset _buttonPosition(FontSizeSettings settings, Size size) {
@@ -82,12 +112,11 @@ class _FontSizeEditorLayerState extends ConsumerState<FontSizeEditorLayer> {
     _hadOverrides = hasOverrides;
     final root = widget.pageKey.currentContext?.findRenderObject();
     if (root == null) return;
-    final base = settings.globalScale * settings.pageScale(widget.pageId);
+    final base = settings.effectivePageScale(widget.pageId);
     void visit(RenderObject object) {
       if (object is RenderParagraph) {
         final text = object.text.toPlainText().trim();
-        final factor = overrides?[text] ?? 1;
-        final target = base * factor;
+        final target = overrides?[text] ?? base;
         final current = object.textScaler.scale(1);
         if ((current - target).abs() > 0.001) {
           object.textScaler = TextScaler.linear(target);
@@ -129,38 +158,51 @@ class _FontSizeEditorLayerState extends ConsumerState<FontSizeEditorLayer> {
       return;
     }
     final settings = ref.read(fontSizeSettingsProvider);
-    final value = await _showScaleDialog(
+    final locked = settings.textLocked(widget.pageId, text);
+    final result = await _showScaleDialog(
       title: '调整文字大小',
       subtitle: text.length > 64 ? '${text.substring(0, 64)}…' : text,
-      initial: settings.textScale(widget.pageId, text),
+      initial: settings.effectiveTextScale(widget.pageId, text),
+      locked: locked,
     );
-    if (value == null || !mounted) return;
-    await ref
-        .read(fontSizeSettingsProvider.notifier)
-        .setTextScale(widget.pageId, text, value);
+    if (result == null || !mounted) return;
+    final notifier = ref.read(fontSizeSettingsProvider.notifier);
+    if (result.followGlobal) {
+      await notifier.clearTextScale(widget.pageId, text);
+    } else {
+      await notifier.setTextScale(widget.pageId, text, result.value);
+    }
     _scheduleApply();
   }
 
   Future<void> _editPage() async {
     final settings = ref.read(fontSizeSettingsProvider);
-    final value = await _showScaleDialog(
+    final locked = settings.pageLocked(widget.pageId);
+    final result = await _showScaleDialog(
       title: '调整「${fontSizePageLabels[widget.pageId] ?? '本页'}」字体大小',
-      subtitle: '只影响当前页面，其它页面保持不变',
-      initial: settings.pageScale(widget.pageId),
+      subtitle: locked
+          ? '本页已锁定，不随全局字体大小变化'
+          : '本页当前跟随全局字体大小',
+      initial: settings.effectivePageScale(widget.pageId),
+      locked: locked,
     );
-    if (value == null || !mounted) return;
-    await ref
-        .read(fontSizeSettingsProvider.notifier)
-        .setPageScale(widget.pageId, value);
+    if (result == null || !mounted) return;
+    final notifier = ref.read(fontSizeSettingsProvider.notifier);
+    if (result.followGlobal) {
+      await notifier.clearPageScale(widget.pageId);
+    } else {
+      await notifier.setPageScale(widget.pageId, result.value);
+    }
   }
 
-  Future<double?> _showScaleDialog({
+  Future<_ScaleEditResult?> _showScaleDialog({
     required String title,
     required String subtitle,
     required double initial,
+    required bool locked,
   }) {
     var value = initial;
-    return showDialog<double>(
+    return showDialog<_ScaleEditResult>(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
         builder: (context, setLocal) => AlertDialog(
@@ -178,10 +220,10 @@ class _FontSizeEditorLayerState extends ConsumerState<FontSizeEditorLayer> {
               const SizedBox(height: 16),
               Text('${(value * 100).round()}%'),
               Slider(
-                value: value.clamp(0.7, 1.5),
-                min: 0.7,
-                max: 1.5,
-                divisions: 16,
+                value: value.clamp(0.4, 4),
+                min: 0.4,
+                max: 4,
+                divisions: 36,
                 label: '${(value * 100).round()}%',
                 onChanged: (next) => setLocal(() => value = next),
               ),
@@ -189,17 +231,21 @@ class _FontSizeEditorLayerState extends ConsumerState<FontSizeEditorLayer> {
           ),
           actions: [
             TextButton(
-              onPressed: () {
-                setLocal(() => value = 1);
-              },
-              child: const Text('恢复 100%'),
+              onPressed: () => Navigator.pop(
+                dialogContext,
+                const _ScaleEditResult(value: 1, followGlobal: true),
+              ),
+              child: Text(locked ? '解除锁定，跟随全局' : '跟随全局'),
             ),
             TextButton(
               onPressed: () => Navigator.pop(dialogContext),
               child: const Text('取消'),
             ),
             FilledButton(
-              onPressed: () => Navigator.pop(dialogContext, value),
+              onPressed: () => Navigator.pop(
+                dialogContext,
+                _ScaleEditResult(value: value),
+              ),
               child: const Text('应用'),
             ),
           ],
@@ -214,7 +260,7 @@ class _FontSizeEditorLayerState extends ConsumerState<FontSizeEditorLayer> {
     final size = MediaQuery.sizeOf(context);
     final position = _buttonPosition(settings, size);
     final signature =
-        '${widget.pageId}|${settings.globalScale}|${settings.pageScale(widget.pageId)}|${settings.textScales[widget.pageId]}';
+        '${widget.pageId}|${settings.globalScale}|${settings.effectivePageScale(widget.pageId)}|${settings.textScales[widget.pageId]}';
     if (signature != _lastSignature) {
       _lastSignature = signature;
       _scheduleApply();
@@ -241,7 +287,7 @@ class _FontSizeEditorLayerState extends ConsumerState<FontSizeEditorLayer> {
     return Positioned.fill(
       child: Stack(
         children: [
-          if (_editing)
+          if (widget.showControls && _editing)
             Positioned.fill(
               child: Listener(
                 behavior: HitTestBehavior.opaque,
@@ -259,7 +305,7 @@ class _FontSizeEditorLayerState extends ConsumerState<FontSizeEditorLayer> {
                 ),
               ),
             ),
-          if (_editing)
+          if (widget.showControls && _editing && _showHint)
             Positioned(
               top: 12,
               left: 16,
@@ -280,9 +326,10 @@ class _FontSizeEditorLayerState extends ConsumerState<FontSizeEditorLayer> {
                 ),
               ),
             ),
-          Positioned(
-            left: position.dx,
-            top: position.dy,
+          if (widget.showControls)
+            Positioned(
+              left: position.dx,
+              top: position.dy,
             child: GestureDetector(
               onPanUpdate: (details) {
                 final current = _dragPosition ??
@@ -298,10 +345,7 @@ class _FontSizeEditorLayerState extends ConsumerState<FontSizeEditorLayer> {
                   );
                 });
               },
-              onTap: () {
-                setState(() => _editing = !_editing);
-                _scheduleApply();
-              },
+              onTap: _toggleEditing,
               onPanEnd: (_) {
                 final pos = _dragPosition;
                 if (pos == null) return;
