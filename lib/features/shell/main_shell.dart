@@ -2,7 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../providers.dart';
+import '../../services/font_size_settings.dart';
 import '../../services/health_check_controller.dart';
+import '../../ui/font_size_editor.dart';
+import '../../ui/global_font.dart';
 import '../../ui/responsive_layout.dart';
 import '../connections/connections_page.dart';
 import '../home/home_page.dart';
@@ -29,6 +32,8 @@ class _MainShellState extends ConsumerState<MainShell> {
   ];
 
   final PageController _pageController = PageController();
+  final List<GlobalKey> _pageKeys =
+      List.generate(fontSizePageIds.length, (_) => GlobalKey());
   final ValueNotifier<({int done, int total})> _healthProgress =
       ValueNotifier((done: 0, total: 0));
   ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? _healthProgressBar;
@@ -117,7 +122,7 @@ class _MainShellState extends ConsumerState<MainShell> {
       );
     });
 
-    return NierResponsiveBuilder(
+    final content = NierResponsiveBuilder(
       builder: (sizing) {
         final navigationBar = NavigationBar(
           selectedIndex: index,
@@ -139,7 +144,14 @@ class _MainShellState extends ConsumerState<MainShell> {
             controller: _pageController,
             onPageChanged: (value) =>
                 ref.read(shellTabProvider.notifier).state = value,
-            children: _pages,
+            children: [
+              for (var i = 0; i < _pages.length; i++)
+                FontScalePage(
+                  key: _pageKeys[i],
+                  pageId: fontSizePageIds[i],
+                  child: _pages[i],
+                ),
+            ],
           ),
         );
 
@@ -197,6 +209,15 @@ class _MainShellState extends ConsumerState<MainShell> {
           ),
         );
       },
+    );
+    return Stack(
+      children: [
+        content,
+        FontSizeEditorLayer(
+          pageId: fontSizePageIds[index],
+          pageKey: _pageKeys[index],
+        ),
+      ],
     );
   }
 }

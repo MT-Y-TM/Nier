@@ -8,6 +8,7 @@ import '../app_theme_settings.dart';
 import '../liquid_glass_settings.dart';
 import '../theme_asset_service.dart';
 import '../theme_controller.dart';
+import '../../services/font_size_settings.dart';
 import '../../services/system_fonts.dart';
 import 'background_image_editor_page.dart';
 import 'font_picker.dart';
@@ -34,12 +35,14 @@ class _ThemeSettingsCardBodyState
     extends ConsumerState<_ThemeSettingsCardBody> {
   bool _busy = false;
   double? _radiusPreview;
+  double? _fontScalePreview;
 
   bool get enabled => !_busy;
 
   @override
   Widget build(BuildContext context) {
     final settings = ref.watch(themeSettingsProvider);
+    final fontSizes = ref.watch(fontSizeSettingsProvider);
     final mode = ref.watch(themeModeProvider);
     final followWallpaper = ref.watch(followWallpaperBrightnessProvider);
     final selectedMode = followWallpaper ? themeModeWallpaperValue : mode.name;
@@ -174,7 +177,39 @@ class _ThemeSettingsCardBodyState
                 ),
               ],
             ),
-            const SizedBox(height: 8),            Wrap(
+            const SizedBox(height: 12),
+            Text(
+              '全局字体大小：${((_fontScalePreview ?? fontSizes.globalScale) * 100).round()}%',
+              style: theme.textTheme.labelMedium,
+            ),
+            Slider(
+              key: const ValueKey('theme-global-font-scale'),
+              value: _fontScalePreview ?? fontSizes.globalScale,
+              min: 0.8,
+              max: 1.4,
+              divisions: 12,
+              label:
+                  '${((_fontScalePreview ?? fontSizes.globalScale) * 100).round()}%',
+              onChanged: enabled
+                  ? (value) => setState(() => _fontScalePreview = value)
+                  : null,
+              onChangeEnd: enabled
+                  ? (value) async {
+                      await ref
+                          .read(fontSizeSettingsProvider.notifier)
+                          .setGlobalScale(value);
+                      if (mounted) setState(() => _fontScalePreview = null);
+                    }
+                  : null,
+            ),
+            Text(
+              '右下角 Aa 浮动按钮可拖动；点击后按页面/单条文字调整。',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
               spacing: 8,
               runSpacing: 8,
               children: [
