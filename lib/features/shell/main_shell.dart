@@ -1,5 +1,8 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_smooth_wheel_scroll/flutter_smooth_wheel_scroll.dart';
 
 import '../../providers.dart';
 import '../../services/health_check_controller.dart';
@@ -29,6 +32,17 @@ class _MainShellState extends ConsumerState<MainShell> {
   ];
 
   final Set<int> _builtPages = {0};
+  final List<SmoothScrollController?> _smoothScrollControllers = [
+    for (var i = 0; i < 6; i++)
+      Platform.isWindows
+          ? SmoothScrollController(
+              motion: const WheelMotion.spring(
+                duration: Duration(milliseconds: 320),
+                bounce: 0,
+              ),
+            )
+          : null,
+  ];
   final ValueNotifier<({int done, int total})> _healthProgress =
       ValueNotifier((done: 0, total: 0));
   ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? _healthProgressBar;
@@ -38,7 +52,20 @@ class _MainShellState extends ConsumerState<MainShell> {
     _healthProgressBar?.close();
     _healthProgressBar = null;
     _healthProgress.dispose();
+    for (final controller in _smoothScrollControllers) {
+      controller?.dispose();
+    }
     super.dispose();
+  }
+
+  Widget _pageFor(int index) {
+    final smooth = _smoothScrollControllers[index];
+    if (smooth == null) return _pages[index];
+    return PrimaryScrollController(
+      controller: smooth,
+      automaticallyInheritForPlatforms: const {TargetPlatform.windows},
+      child: _pages[index],
+    );
   }
 
   void _handleHealthCheckState(HealthCheckState? previous, HealthCheckState next) {
@@ -134,7 +161,7 @@ class _MainShellState extends ConsumerState<MainShell> {
                     child: TickerMode(
                       enabled: index == i,
                       child: _builtPages.contains(i)
-                          ? _pages[i]
+                          ? _pageFor(i)
                           : const SizedBox.shrink(),
                     ),
                   ),
