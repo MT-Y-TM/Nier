@@ -55,6 +55,7 @@ class NierVpnService : VpnService() {
     private var tunInterface: ParcelFileDescriptor? = null
     private var appRoutingMode: String = "off"
     private var appRoutingPackages: List<String> = emptyList()
+    private var networkObserver: NetworkObserver? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -93,6 +94,7 @@ class NierVpnService : VpnService() {
         CoreManager.markStarting()
         CoreManager.onServiceCreate(this)
         CoreManager.ensureInitialized(this)
+        networkObserver = NetworkObserver(this).also { it.start() }
         CoreManager.registerNotificationUpdater { up, down, upTotal, downTotal, memoryBytes, nodeSummary ->
             updateTrafficNotification(up, down, upTotal, downTotal, memoryBytes, nodeSummary)
         }
@@ -196,6 +198,8 @@ class NierVpnService : VpnService() {
     private fun shutDown(reason: String?) {
         if (!started.compareAndSet(true, false)) return
         CoreManager.registerNotificationUpdater(null)
+        networkObserver?.stop()
+        networkObserver = null
         CoreManager.markStopping()
         CoreManager.shutdown()
         runCatching { tunInterface?.close() }

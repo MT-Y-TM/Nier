@@ -21,7 +21,7 @@ import (
 
 var (
 	errProtectFailed = errors.New("protect socket failed")
-	errTunLoop      = errors.New("blocked dial to tun internal address")
+	errTunLoop       = errors.New("blocked dial to tun internal address")
 )
 
 // TUN 内部地址：网关 172.19.0.1/30（含 DNS portal 172.19.0.2）
@@ -91,6 +91,16 @@ func nierInit(home, versionName *C.char, sdkVersion C.int) {
 	}
 
 	subscribeLogs()
+}
+
+//export nierUpdateDns
+func nierUpdateDns(value *C.char) {
+	updateDns(C.GoString(value))
+}
+
+//export nierResetNetwork
+func nierResetNetwork() {
+	resetNetwork()
 }
 
 //export nierLoadConfig

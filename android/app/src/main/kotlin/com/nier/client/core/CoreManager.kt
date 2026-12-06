@@ -321,6 +321,24 @@ object CoreManager : LogListener, SocketProtector {
 
     fun queryRules(callback: (String?) -> Unit) = queryAsync({ if (NierCore.available) NierCore.nativeQueryRules() else null }, callback)
 
+    /** 底层网络 DNS 变化时更新内核系统 DNS。 */
+    fun updateDns(value: String) {
+        ioExecutor.execute {
+            if (NierCore.available) {
+                runCatching { NierCore.nativeUpdateDns(value) }
+            }
+        }
+    }
+
+    /** 底层网络切换后关闭旧网络上的连接池并清空 DNS 缓存。 */
+    fun resetNetwork() {
+        ioExecutor.execute {
+            if (NierCore.available) {
+                runCatching { NierCore.nativeResetNetwork() }
+            }
+        }
+    }
+
     fun queryProviders(callback: (String?) -> Unit) = queryAsync({ if (NierCore.available) NierCore.nativeQueryProviders() else null }, callback)
 
     fun queryTraffic(callback: (String?) -> Unit) = queryAsync({ if (NierCore.available) NierCore.nativeQueryTraffic() else null }, callback)

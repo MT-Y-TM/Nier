@@ -48,6 +48,9 @@ char* nierQueryConnections();
 int nierCloseConnection(char* id);
 void nierCloseAllConnections();
 
+void nierUpdateDns(char* value);
+void nierResetNetwork();
+
 char* nierQueryProviders();
 int nierUpdateProvider(char* providerType, char* name);
 

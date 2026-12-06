@@ -248,6 +248,20 @@ Java_com_nier_client_core_NierCore_nativeCloseAllConnections(JNIEnv* env, jobjec
     nierCloseAllConnections();
 }
 
+JNIEXPORT void JNICALL
+Java_com_nier_client_core_NierCore_nativeUpdateDns(JNIEnv* env, jobject thiz, jstring value) {
+    (void)thiz;
+    char* c_value = nier_copy_string(env, value);
+    nierUpdateDns(c_value);
+    free(c_value);
+}
+
+JNIEXPORT void JNICALL
+Java_com_nier_client_core_NierCore_nativeResetNetwork(JNIEnv* env, jobject thiz) {
+    (void)env;
+    (void)thiz;
+    nierResetNetwork();
+}
 JNIEXPORT jstring JNICALL
 Java_com_nier_client_core_NierCore_nativeQueryProviders(JNIEnv* env, jobject thiz) {
     (void)thiz;

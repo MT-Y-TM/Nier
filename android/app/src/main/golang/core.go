@@ -8,8 +8,10 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/metacubex/mihomo/component/resolver"
 	"github.com/metacubex/mihomo/config"
 	C "github.com/metacubex/mihomo/constant"
+	"github.com/metacubex/mihomo/dns"
 	"github.com/metacubex/mihomo/hub"
 	"github.com/metacubex/mihomo/log"
 )
@@ -86,9 +88,9 @@ func initCore(home, versionName string, sdkVersion int) {
 }
 
 // patchRawConfig 把用户配置调整为 Android 内嵌运行所需形态：
-//  - 关闭内核自带的 TUN 监听与 HTTP 控制器（TUN 由 VpnService 创建、fd 交由内核接管）
-//  - 关闭绑定网卡 / 路由标记（Android 不允许非 root 操作）
-//  - Android 必须开启 DNS，否则 TUN 下的域名解析不可用
+//   - 关闭内核自带的 TUN 监听与 HTTP 控制器（TUN 由 VpnService 创建、fd 交由内核接管）
+//   - 关闭绑定网卡 / 路由标记（Android 不允许非 root 操作）
+//   - Android 必须开启 DNS，否则 TUN 下的域名解析不可用
 func patchRawConfig(raw *config.RawConfig) {
 	raw.ExternalController = ""
 	raw.ExternalControllerTLS = ""
@@ -191,6 +193,30 @@ func unmarshalConfigBytes(data []byte) (*config.RawConfig, error) {
 	captureTunOptions(raw)
 	captureGroupOrder(raw)
 	return raw, nil
+}
+
+// updateDns 接收 Android 底层网络当前的 DNS 列表，更新 mihomo 的 system resolver
+// 并清空旧缓存；否则网络切换后仍可能复用旧网络的解析结果。
+func updateDns(value string) {
+	var addresses []string
+	if strings.TrimSpace(value) != "" {
+		for _, item := range strings.Split(value, ",") {
+			item = strings.TrimSpace(item)
+			if item != "" {
+				addresses = append(addresses, item)
+			}
+		}
+	}
+	dns.UpdateSystemDNS(addresses)
+	dns.FlushCacheWithDefaultResolver()
+}
+
+// resetNetwork 在底层网络切换后关闭 DoH/解析连接池与旧连接，
+// 避免旧网络上的 HTTP/2/QUIC 连接一直等待超时。
+func resetNetwork() {
+	resolver.ResetConnection()
+	resolver.ClearCache()
+	closeAllConnections()
 }
 
 // loadConfig 加载并应用配置（可重复调用，实现配置热更新）。

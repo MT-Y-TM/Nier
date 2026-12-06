@@ -65,6 +65,10 @@ object NierCore {
 
     external fun nativeCloseAllConnections()
 
+    external fun nativeUpdateDns(value: String)
+
+    external fun nativeResetNetwork()
+
     external fun nativeQueryProviders(): String?
 
     external fun nativeUpdateProvider(providerType: String, name: String): Boolean
