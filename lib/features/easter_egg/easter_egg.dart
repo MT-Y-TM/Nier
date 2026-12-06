@@ -1,7 +1,5 @@
 import 'package:flutter/material.dart';
 
-import 'jiong_easter_egg.dart';
-
 /// 可插拔、可替换的彩蛋接口。
 ///
 /// 每个版本只需替换 [EasterEggRegistry.eggs] 中的实现，即可自由更改：
@@ -30,9 +28,8 @@ class EasterEggRegistry {
 
   static const String slotAboutLogo = 'about_logo';
 
-  static List<EasterEgg> _eggs = const [
-    JiongEasterEgg(),
-  ];
+  // 当前版本不注册具体彩蛋；保留注册表与槽位供后续版本接入。
+  static List<EasterEgg> _eggs = const [];
 
   static List<EasterEgg> get eggs => List.unmodifiable(_eggs);
 
@@ -41,9 +38,9 @@ class EasterEggRegistry {
     _eggs = List.unmodifiable(eggs);
   }
 
-  /// 恢复默认彩蛋配置。
+  /// 恢复默认彩蛋配置（当前版本为空）。
   static void reset() {
-    _eggs = const [JiongEasterEgg()];
+    _eggs = const [];
   }
 
   static EasterEgg? forSlot(String slot) {

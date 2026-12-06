@@ -71,36 +71,12 @@ void main() {
   group('可插拔彩蛋系统', () {
     tearDown(EasterEggRegistry.reset);
 
-    testWidgets('连续点击 14 下触发巨大的「囧」与「啊啊啊啊啊！！！」弹窗', (tester) async {
-      await tester.pumpWidget(
-        const MaterialApp(
-          home: Scaffold(
-            body: Center(
-              child: EasterEggSlot(
-                slot: EasterEggRegistry.slotAboutLogo,
-                child: SizedBox(
-                  key: Key('logo'),
-                  width: 68,
-                  height: 68,
-                ),
-              ),
-            ),
-          ),
-        ),
+    test('默认不注册任何具体彩蛋', () {
+      expect(EasterEggRegistry.eggs, isEmpty);
+      expect(
+        EasterEggRegistry.forSlot(EasterEggRegistry.slotAboutLogo),
+        isNull,
       );
-
-      for (var i = 0; i < 13; i++) {
-        await tester.tap(find.byKey(const Key('logo')));
-      }
-      await tester.pump();
-      expect(find.text('囧'), findsNothing);
-
-      await tester.tap(find.byKey(const Key('logo')));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 800));
-
-      expect(find.text('囧'), findsOneWidget);
-      expect(find.text('啊啊啊啊啊！！！'), findsOneWidget);
     });
 
     testWidgets('清空注册表后槽位不触发彩蛋', (tester) async {
@@ -118,9 +94,6 @@ void main() {
         ),
       );
 
-      for (var i = 0; i < 15; i++) {
-        await tester.tap(find.byKey(const Key('logo')));
-      }
       await tester.pumpAndSettle();
       expect(find.text('囧'), findsNothing);
     });
