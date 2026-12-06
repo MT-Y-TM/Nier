@@ -196,7 +196,7 @@ class _FadePageTransitionsBuilder extends PageTransitionsBuilder {
       ) {
         if (child == null) return const SizedBox.shrink();
         if (secondaryAnimation.status == AnimationStatus.forward) {
-          return const SizedBox.shrink();
+          return Offstage(offstage: true, child: child);
         }
         return child;
       };
@@ -210,7 +210,7 @@ class _FadePageTransitionsBuilder extends PageTransitionsBuilder {
     Widget child,
   ) {
     if (secondaryAnimation.status == AnimationStatus.forward) {
-      return const SizedBox.shrink();
+      return Offstage(offstage: true, child: child);
     }
     if (MediaQuery.maybeOf(context)?.disableAnimations ?? false) {
       return child;
