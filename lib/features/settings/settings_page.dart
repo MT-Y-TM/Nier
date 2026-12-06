@@ -47,7 +47,7 @@ class SettingsPage extends ConsumerWidget {
         _SettingsEntryCard(
           icon: Icons.memory,
           title: '内核设置',
-          subtitle: '混合 / SOCKS / HTTP 端口与监听地址',
+          subtitle: '混合 / SOCKS / HTTP 端口',
           onTap: () => _push(context, const KernelSettingsPage()),
         ),
         const SizedBox(height: 10),

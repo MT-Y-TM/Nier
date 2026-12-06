@@ -4,7 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../services/kernel_settings.dart';
 import '../../ui/app_layout.dart';
 
-/// 内核设置：Clash 系默认端口、监听地址与 IPv6。
+/// 内核设置：Clash 系默认端口与 IPv6。监听地址由应用内部固定。
 class KernelSettingsPage extends ConsumerStatefulWidget {
   const KernelSettingsPage({super.key});
 
@@ -16,8 +16,6 @@ class _KernelSettingsPageState extends ConsumerState<KernelSettingsPage> {
   late final TextEditingController _mixedCtrl;
   late final TextEditingController _socksCtrl;
   late final TextEditingController _httpCtrl;
-  late final TextEditingController _hostCtrl;
-  late final TextEditingController _controllerCtrl;
 
   @override
   void initState() {
@@ -26,8 +24,6 @@ class _KernelSettingsPageState extends ConsumerState<KernelSettingsPage> {
     _mixedCtrl = TextEditingController(text: '${settings.mixedPort}');
     _socksCtrl = TextEditingController(text: '${settings.socksPort}');
     _httpCtrl = TextEditingController(text: '${settings.httpPort}');
-    _hostCtrl = TextEditingController(text: settings.controllerHost);
-    _controllerCtrl = TextEditingController(text: '${settings.controllerPort}');
   }
 
   @override
@@ -35,8 +31,6 @@ class _KernelSettingsPageState extends ConsumerState<KernelSettingsPage> {
     _mixedCtrl.dispose();
     _socksCtrl.dispose();
     _httpCtrl.dispose();
-    _hostCtrl.dispose();
-    _controllerCtrl.dispose();
     super.dispose();
   }
 
@@ -50,14 +44,8 @@ class _KernelSettingsPageState extends ConsumerState<KernelSettingsPage> {
     final mixed = _parsePort(_mixedCtrl);
     final socks = _parsePort(_socksCtrl);
     final http = _parsePort(_httpCtrl);
-    final controller = _parsePort(_controllerCtrl);
-    final host = _hostCtrl.text.trim();
-    if (mixed == null || socks == null || http == null || controller == null) {
+    if (mixed == null || socks == null || http == null) {
       _snack('端口必须是 1～65535 的整数');
-      return;
-    }
-    if (host.isEmpty) {
-      _snack('监听地址不能为空');
       return;
     }
     final current = ref.read(kernelSettingsProvider);
@@ -66,8 +54,6 @@ class _KernelSettingsPageState extends ConsumerState<KernelSettingsPage> {
             mixedPort: mixed,
             socksPort: socks,
             httpPort: http,
-            controllerHost: host,
-            controllerPort: controller,
           ),
         );
     _snack('内核端口已保存，重新连接后生效');
@@ -78,8 +64,6 @@ class _KernelSettingsPageState extends ConsumerState<KernelSettingsPage> {
     _mixedCtrl.text = '${defaults.mixedPort}';
     _socksCtrl.text = '${defaults.socksPort}';
     _httpCtrl.text = '${defaults.httpPort}';
-    _hostCtrl.text = defaults.controllerHost;
-    _controllerCtrl.text = '${defaults.controllerPort}';
     await ref.read(kernelSettingsProvider.notifier).save(defaults);
     if (mounted) setState(() {});
     _snack('已恢复 Clash 默认端口');
@@ -175,50 +159,6 @@ class _KernelSettingsPageState extends ConsumerState<KernelSettingsPage> {
           ),
           const SizedBox(height: 12),
           Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Icon(Icons.dns_outlined, color: theme.colorScheme.primary),
-                      const SizedBox(width: 12),
-                      Text('监听地址', style: theme.textTheme.titleSmall),
-                    ],
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    '应用通过该地址管理 mihomo 内核',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Expanded(
-                        flex: 2,
-                        child: TextField(
-                          controller: _hostCtrl,
-                          decoration: const InputDecoration(
-                            labelText: '主机',
-                            isDense: true,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: _portField(_controllerCtrl, '端口'),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: 12),
-          Card(
             child: SwitchListTile(
               value: settings.ipv6,
               onChanged: (value) => notifier.update(
@@ -240,7 +180,7 @@ class _KernelSettingsPageState extends ConsumerState<KernelSettingsPage> {
           ),
           const SizedBox(height: 8),
           Text(
-            'Clash 默认：混合 7890 / SOCKS 7891 / HTTP 7892 / 监听 127.0.0.1:7893。修改后需重新连接生效。',
+            'Clash 默认：混合 7890 / SOCKS 7891 / HTTP 7892。修改后需重新连接生效。',
             style: theme.textTheme.bodySmall?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
             ),
