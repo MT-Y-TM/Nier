@@ -262,50 +262,42 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
 
       final store = await OverrideStore.instance();
       late OverrideModule module;
-      var autoMounted = false;
       if (_isNew) {
         // 新模块只有在这里才真正落库；取消/返回不会写入任何内容。
         module = await store.add(name: _module?.name, content: content);
-        final profileId = ref.read(currentProfileIdProvider);
-        if (profileId != null) {
-          // 新建覆写保存后默认应用到当前配置，避免保存了却忘记挂载。
-          await store.setMounts(
-            module: module,
-            global: false,
-            profileIds: [profileId],
-          );
-          module = store.byId(module.id) ?? module;
-          autoMounted = true;
-        }
-        _module = module;
         _isNew = false;
       } else {
         final existing = store.byId(widget.moduleId!);
         if (existing == null) throw StateError('覆写模块不存在');
         module = existing.copyWith(content: content);
         await store.update(module);
-        if (!module.global) {
-          final profileId = ref.read(currentProfileIdProvider);
-          if (profileId != null) {
-            final profiles = await ProfileStore.instance();
-            final current = (await profiles.list())
-                .where((profile) => profile.id == profileId)
-                .firstOrNull;
-            if (current != null && !current.overrideIds.contains(module.id)) {
-              await store.setMounts(
-                module: module,
-                global: false,
-                profileIds: [profileId],
-              );
-              module = store.byId(module.id) ?? module;
-              autoMounted = true;
-            }
+      }
+
+      // currentProfileId 可能仍在异步恢复；回退到第一个配置，避免保存成功
+      // 但模块未挂载、热重载实际没有应用。
+      var autoMounted = false;
+      if (!module.global) {
+        final profileId = await _profileForMount();
+        if (profileId != null) {
+          final profileStore = await ProfileStore.instance();
+          final current = (await profileStore.list())
+              .where((profile) => profile.id == profileId)
+              .firstOrNull;
+          if (current != null && !current.overrideIds.contains(module.id)) {
+            await store.setMounts(
+              module: module,
+              global: false,
+              profileIds: [profileId],
+            );
+            module = store.byId(module.id) ?? module;
+            autoMounted = true;
           }
         }
       }
+      _module = module;
 
       ref.invalidate(overrideModulesProvider);
-      await reloadCurrentProfileIfRunning(ref);
+      final reloadError = await reloadCurrentProfileIfRunning(ref);
       if (!mounted) return;
       final availableTargets =
           (await ref.read(ruleActionTargetsProvider.future)).toSet();
@@ -315,6 +307,10 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
       );
       if (!mounted) return;
       final appliedSuffix = autoMounted ? '，已应用到当前配置' : '';
+      if (reloadError != null) {
+        _snack('覆写已保存，但热重载失败：$reloadError');
+        return;
+      }
       if (templateCheck.warnings.isNotEmpty) {
         _snack('覆写已保存$appliedSuffix（已自动忽略 ${templateCheck.warnings.length} 项无效分流模板配置：${templateCheck.warnings.first}）');
       } else {
@@ -327,6 +323,14 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
     } finally {
       if (mounted) setState(() => _saving = false);
     }
+  }
+
+  Future<String?> _profileForMount() async {
+    final current = ref.read(currentProfileIdProvider);
+    if (current != null) return current;
+    final profiles = await ProfileStore.instance();
+    final list = await profiles.list();
+    return list.isEmpty ? null : list.first.id;
   }
 
   void _snack(String message) {

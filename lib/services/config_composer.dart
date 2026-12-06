@@ -339,23 +339,8 @@ class ConfigComposer {
       result['proxy-groups'] = groups;
     }
 
-    // 5. rules：删除 + 前置 + 后置
-    if (override.rulesPrepend.isNotEmpty ||
-        override.rulesAppend.isNotEmpty ||
-        override.rulesRemove.isNotEmpty) {
-      final baseRules = _asStringList(result['rules']);
-      final remove = override.rulesRemove
-          .where((rule) => !_isRuleComment(rule))
-          .toList();
-      final kept = baseRules.where((rule) => !remove.contains(rule)).toList();
-      result['rules'] = [
-        ...override.rulesPrepend.where((rule) => !_isRuleComment(rule)),
-        ...kept,
-        ...override.rulesAppend.where((rule) => !_isRuleComment(rule)),
-      ];
-    }
-
-    // 6. routing-templates：按当前覆写模块内的分流模板自动合成，无效项容错忽略
+    // 5. routing-templates：优先级最高，生成的规则应位于所有前置/追加规则之前
+    var templateRules = <String>[];
     if (override.routingTemplates.isNotEmpty) {
       final available = <String>{};
       final rawProxies = result['proxies'];
@@ -376,6 +361,7 @@ class ConfigComposer {
         override.routingTemplates,
         availableTargets: available.isEmpty ? null : available,
       );
+      templateRules = composed.rulesPrepend;
       if (composed.proxyGroups.isNotEmpty) {
         for (final generated in composed.proxyGroups) {
           final name = generated['name'];
@@ -388,13 +374,25 @@ class ConfigComposer {
         }
         result['proxy-groups'] = existingGroups;
       }
-      if (composed.rulesPrepend.isNotEmpty) {
-        final currentRules = _asStringList(result['rules']);
-        result['rules'] = [
-          ...composed.rulesPrepend,
-          ...currentRules,
-        ];
-      }
+    }
+
+    // 6. rules：模板 > 前置/追加/删除 > 订阅原始规则
+    final hasRuleChanges = templateRules.isNotEmpty ||
+        override.rulesPrepend.isNotEmpty ||
+        override.rulesAppend.isNotEmpty ||
+        override.rulesRemove.isNotEmpty;
+    if (hasRuleChanges) {
+      final baseRules = _asStringList(result['rules']);
+      final remove = override.rulesRemove
+          .where((rule) => !_isRuleComment(rule))
+          .toList();
+      final kept = baseRules.where((rule) => !remove.contains(rule)).toList();
+      result['rules'] = [
+        ...templateRules.where((rule) => !_isRuleComment(rule)),
+        ...override.rulesPrepend.where((rule) => !_isRuleComment(rule)),
+        ...override.rulesAppend.where((rule) => !_isRuleComment(rule)),
+        ...kept,
+      ];
     }
 
     return result;

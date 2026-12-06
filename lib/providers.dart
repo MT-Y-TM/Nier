@@ -331,7 +331,7 @@ class CoreController extends StateNotifier<CoreRuntimeState> {
   }
 
   /// 配置变更后热加载（不重启 VPN）。
-  Future<void> reloadConfig(Profile profile) async {
+  Future<bool> reloadConfig(Profile profile) async {
     state = state.copyWith(busy: true, clearMessage: true);
     try {
       final store = await ProfileStore.instance();
@@ -340,18 +340,20 @@ class CoreController extends StateNotifier<CoreRuntimeState> {
       final validationError = await _bridge.validateConfig(runtimePath);
       if (validationError != null) {
         state = state.copyWith(busy: false, message: '配置无效: $validationError');
-        return;
+        return false;
       }
       final loadError = await _bridge.loadConfig(runtimePath);
       if (loadError != null) {
         state = state.copyWith(busy: false, message: '配置加载失败: $loadError');
-        return;
+        return false;
       }
       state = state.copyWith(busy: false);
       await refresh();
       await _restoreProxySelections(profile);
+      return true;
     } catch (e) {
       state = state.copyWith(busy: false, message: '重新加载失败: $e');
+      return false;
     }
   }
 

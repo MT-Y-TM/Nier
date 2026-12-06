@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nier/services/config_composer.dart';
+import 'package:nier/services/routing_templates.dart';
 import 'package:yaml/yaml.dart';
 
 void main() {
@@ -152,7 +153,7 @@ dns:
       expect(composed['mixed-port'], 7890);
     });
 
-    test('rules 删除 + 前置 + 后置，顺序正确', () {
+    test('rules 删除 + 前置 + 追加，覆写优先于订阅规则', () {
       final override = OverrideConfig.fromYaml('''
 rules:
   prepend:
@@ -165,8 +166,32 @@ rules:
       final composed = ConfigComposer.compose(baseConfig(), override);
       expect(composed['rules'], [
         'DOMAIN-SUFFIX,ads.example,REJECT',
-        'DOMAIN-SUFFIX,google.com,节点选择',
         'MATCH,DIRECT',
+        'DOMAIN-SUFFIX,google.com,节点选择',
+      ]);
+    });
+
+    test('分流模板规则优先于前置/追加与订阅规则', () {
+      const template = RoutingTemplate(
+        id: 't1',
+        name: '模板直连',
+        apps: ['com.example.app'],
+        domains: ['example.com'],
+        targets: ['DIRECT'],
+      );
+      final override = OverrideConfig(
+        rulesPrepend: const ['DOMAIN-SUFFIX,prepend.example,REJECT'],
+        rulesAppend: const ['DOMAIN-SUFFIX,append.example,REJECT'],
+        routingTemplates: const [template],
+      );
+      final composed = ConfigComposer.compose(baseConfig(), override);
+      expect(composed['rules'], [
+        'PROCESS-NAME,com.example.app,DIRECT',
+        'DOMAIN-SUFFIX,example.com,DIRECT',
+        'DOMAIN-SUFFIX,prepend.example,REJECT',
+        'DOMAIN-SUFFIX,append.example,REJECT',
+        'DOMAIN-SUFFIX,google.com,节点选择',
+        'MATCH,节点选择',
       ]);
     });
 
