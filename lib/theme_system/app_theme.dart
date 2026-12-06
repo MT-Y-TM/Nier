@@ -20,10 +20,7 @@ Map<TargetPlatform, PageTransitionsBuilder> _pageTransitionBuilders(
     // 桌面端页面共享同一张壁纸，默认缩放转场会出现类似卡顿的重绘。
     builders[TargetPlatform.windows] = const _ImmediatePageTransitionsBuilder();
     // Android 默认转场会在壁纸上盖一层不透明表面，这里改用透明内容层。
-    builders[TargetPlatform.android] =
-        const FadeForwardsPageTransitionsBuilder(
-      backgroundColor: Colors.transparent,
-    );
+    builders[TargetPlatform.android] = const _FadePageTransitionsBuilder();
   }
   return builders;
 }
@@ -175,6 +172,59 @@ ThemeData buildNierTheme(
   );
 }
 
+/// Android 关闭「更好看的动画」时使用的淡入转场。
+///
+/// 页面共享壁纸且 Scaffold 透明，FadeForwards 默认会同时显示新旧页面，
+/// 看起来像旧页面残留。这里在 push 时隐藏旧页面，只让新页面淡入。
+class _FadePageTransitionsBuilder extends PageTransitionsBuilder {
+  const _FadePageTransitionsBuilder();
+
+  @override
+  Duration get transitionDuration => const Duration(milliseconds: 280);
+
+  @override
+  Duration get reverseTransitionDuration => const Duration(milliseconds: 220);
+
+  @override
+  DelegatedTransitionBuilder? get delegatedTransition =>
+      (
+        BuildContext context,
+        Animation<double> animation,
+        Animation<double> secondaryAnimation,
+        bool allowSnapshotting,
+        Widget? child,
+      ) {
+        if (child == null) return const SizedBox.shrink();
+        if (secondaryAnimation.status == AnimationStatus.forward) {
+          return const SizedBox.shrink();
+        }
+        return child;
+      };
+
+  @override
+  Widget buildTransitions<T>(
+    PageRoute<T> route,
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) {
+    if (secondaryAnimation.status == AnimationStatus.forward) {
+      return const SizedBox.shrink();
+    }
+    if (MediaQuery.maybeOf(context)?.disableAnimations ?? false) {
+      return child;
+    }
+    return FadeTransition(
+      opacity: CurvedAnimation(
+        parent: animation,
+        curve: Curves.easeOutCubic,
+        reverseCurve: Curves.easeInCubic,
+      ),
+      child: child,
+    );
+  }
+}
 class _ImmediatePageTransitionsBuilder extends PageTransitionsBuilder {
   const _ImmediatePageTransitionsBuilder();
 

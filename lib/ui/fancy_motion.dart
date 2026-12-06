@@ -10,6 +10,23 @@ import '../services/ui_motion_settings.dart';
 class FancyPageTransitionsBuilder extends PageTransitionsBuilder {
   const FancyPageTransitionsBuilder();
 
+  /// 透明页面背景下不能保留旧页面内容：push 时立即隐藏旧页面，
+  /// 新页面直接淡入壁纸；pop 时下层页面保持可见，避免回退时闪空。
+  @override
+  DelegatedTransitionBuilder? get delegatedTransition =>
+      (
+        BuildContext context,
+        Animation<double> animation,
+        Animation<double> secondaryAnimation,
+        bool allowSnapshotting,
+        Widget? child,
+      ) {
+        if (child == null) return const SizedBox.shrink();
+        if (secondaryAnimation.status == AnimationStatus.forward) {
+          return const SizedBox.shrink();
+        }
+        return child;
+      };
   @override
   Widget buildTransitions<T>(
     PageRoute<T> route,
@@ -18,6 +35,9 @@ class FancyPageTransitionsBuilder extends PageTransitionsBuilder {
     Animation<double> secondaryAnimation,
     Widget child,
   ) {
+    if (secondaryAnimation.status == AnimationStatus.forward) {
+      return const SizedBox.shrink();
+    }
     if (MediaQuery.maybeOf(context)?.disableAnimations ?? false) {
       return child;
     }
