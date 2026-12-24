@@ -11,6 +11,7 @@ import 'app_routing_page.dart';
 import 'external_resources_page.dart';
 import 'kernel_settings_page.dart';
 import 'theme_settings_page.dart';
+import 'windows_integration_page.dart';
 
 /// 设置页：只保留入口，具体配置进入二级页面。
 class SettingsPage extends ConsumerWidget {
@@ -41,6 +42,15 @@ class SettingsPage extends ConsumerWidget {
                 ? null
                 : '${routing.mode.label} · ${routing.packages.length} 个',
             onTap: () => _push(context, const AppRoutingPage()),
+          ),
+        ],
+        if (isWindows) ...[
+          const SizedBox(height: 10),
+          _SettingsEntryCard(
+            icon: Icons.desktop_windows_outlined,
+            title: '后台与启动',
+            subtitle: '后台运行、系统托盘与开机自启动',
+            onTap: () => _push(context, const WindowsIntegrationPage()),
           ),
         ],
         const SizedBox(height: 10),

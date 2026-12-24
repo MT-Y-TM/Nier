@@ -304,6 +304,22 @@ class ConnectionInfo {
     if (host.isNotEmpty) return host;
     return destination.isEmpty ? '(unknown)' : destination;
   }
+
+  /// 连接页搜索：匹配域名、目标地址、来源、链路、规则与网络类型。
+  bool matchesSearch(String query) {
+    final keyword = query.trim().toLowerCase();
+    if (keyword.isEmpty) return true;
+    return [
+      host,
+      destination,
+      source,
+      chains,
+      rule,
+      rulePayload,
+      network,
+      type,
+    ].any((value) => value.toLowerCase().contains(keyword));
+  }
 }
 
 /// 连接列表快照。

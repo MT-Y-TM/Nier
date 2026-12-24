@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models.dart';
 import '../../providers.dart';
+import '../../theme_system/theme_system.dart';
 import '../../ui/app_layout.dart';
 
 /// 连接排序字段。
@@ -27,6 +28,8 @@ class ConnectionsPage extends ConsumerStatefulWidget {
 }
 
 class _ConnectionsPageState extends ConsumerState<ConnectionsPage> {
+  final _searchCtrl = TextEditingController();
+  String _query = '';
   Timer? _timer;
   ConnectionsSnapshot _snapshot = const ConnectionsSnapshot();
   bool _loading = false;
@@ -47,6 +50,7 @@ class _ConnectionsPageState extends ConsumerState<ConnectionsPage> {
   @override
   void dispose() {
     _timer?.cancel();
+    _searchCtrl.dispose();
     super.dispose();
   }
 
@@ -132,7 +136,10 @@ class _ConnectionsPageState extends ConsumerState<ConnectionsPage> {
       return _hint(theme, '未连接', '连接 VPN 后这里会显示实时连接');
     }
 
-    final connections = _sorted(_snapshot.connections);
+    final allConnections = _snapshot.connections;
+    final connections = _sorted(
+      allConnections.where((conn) => conn.matchesSearch(_query)).toList(),
+    );
     return RefreshIndicator(
       onRefresh: _refresh,
       child: ListView(
@@ -160,6 +167,31 @@ class _ConnectionsPageState extends ConsumerState<ConnectionsPage> {
             style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
           ),
           const SizedBox(height: 8),
+          GlassTextField(
+            controller: _searchCtrl,
+            onChanged: (value) => setState(() => _query = value),
+            textInputAction: TextInputAction.search,
+            decoration: InputDecoration(
+              isDense: true,
+              hintText: '搜索连接（域名 / IP / 规则 / 链路）',
+              prefixIcon: const Icon(Icons.search, size: 20),
+              suffixIcon: _query.isEmpty
+                  ? null
+                  : IconButton(
+                      tooltip: '清除搜索',
+                      onPressed: () {
+                        _searchCtrl.clear();
+                        setState(() => _query = '');
+                      },
+                      icon: const Icon(Icons.close, size: 18),
+                    ),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+                borderSide: BorderSide(color: theme.colorScheme.outlineVariant),
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
           Row(
             children: [
               PopupMenuButton<ConnectionSortField>(
@@ -224,8 +256,10 @@ class _ConnectionsPageState extends ConsumerState<ConnectionsPage> {
             ],
           ),
           const SizedBox(height: 12),
-          if (connections.isEmpty)
+          if (allConnections.isEmpty)
             _hint(theme, '暂无连接', '有流量经过内核时会出现连接记录')
+          else if (connections.isEmpty)
+            _hint(theme, '没有匹配的连接', '换个关键词试试，支持域名、IP、规则、链路与网络类型')
           else
             for (final conn in connections) ...[
               _ConnectionTile(

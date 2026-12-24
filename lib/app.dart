@@ -14,6 +14,7 @@ import 'services/app_performance_settings.dart';
 import 'services/ui_motion_settings.dart';
 import 'core/windows_bridge.dart';
 import 'services/automation_scheduler.dart';
+import 'services/windows_integration.dart';
 import 'theme_system/theme_system.dart';
 
 class NierApp extends ConsumerStatefulWidget {
@@ -30,6 +31,14 @@ class _NierAppState extends ConsumerState<NierApp> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     // 即使用户停留在后台，也保持定时任务调度器存活。
     ref.read(automationSchedulerProvider);
+    // Windows：初始化托盘、后台运行/启动项；隐藏到后台后内核仍继续运行。
+    if (Platform.isWindows) {
+      final integration = ref.read(windowsIntegrationProvider.notifier);
+      ref.read(windowsIntegrationProvider);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        unawaited(integration.applyAutostartVisibility());
+      });
+    }
   }
 
   @override
