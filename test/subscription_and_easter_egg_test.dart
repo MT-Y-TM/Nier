@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nier/features/easter_egg/easter_egg.dart';
 import 'package:nier/features/profiles/subscription_quota_bar.dart';

@@ -66,3 +66,6 @@ app.*.map.json
 /windows/runner/resources/core/GeoIP.dat
 /windows/runner/resources/core/country.mmdb
 /windows/runner/resources/core/ASN.mmdb
+
+# FVM Version Cache
+.fvm/
