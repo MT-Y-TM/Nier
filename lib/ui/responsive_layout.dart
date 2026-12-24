@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// 与 LocalSend 类似的窗口宽度断点：
 /// - < 700：手机布局（底部导航）
