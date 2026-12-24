@@ -73,12 +73,14 @@ class WindowsNierBridge implements NierBridge {
     }
   }
 
-  /// 把绿色版 core 目录中随包携带的 Geo 数据复制到 mihomo 工作目录。
+  /// 把 Geo 数据复制到 mihomo 工作目录。
   ///
-  /// Windows 版 mihomo 不内置 MMDB/GeoSite；缺少这些文件时它会在启动
-  /// 或校验阶段联网下载 GitHub 资源，网络受限时会直接导致配置启动失败。
+  /// 优先使用「外部资源」页面更新到 data/resources 的文件，其次才回退到
+  /// 随包携带的 core 目录。此前只复制随包文件，导致用户更新后的最新
+  /// GeoSite.dat 一直不会进入 mihomo 的 data/core-win 工作目录。
   Future<void> _ensureGeoData() async {
-    final sourceDir = p.dirname(await _coreExePath());
+    final externalDir = Directory(p.join(_supportDir!.path, 'resources'));
+    final bundledDir = p.dirname(await _coreExePath());
     const names = [
       'geoip.metadb',
       'GeoSite.dat',
@@ -88,15 +90,20 @@ class WindowsNierBridge implements NierBridge {
     ];
     for (final name in names) {
       try {
-        final source = File(p.join(sourceDir, name));
-        if (!await source.exists()) continue;
-        final target = File(p.join(_coreHome!.path, name));
-        final shouldCopy = !await target.exists() ||
-            (await source.lastModified())
-                .isAfter(await target.lastModified());
-        if (shouldCopy) {
-          await source.copy(target.path);
+        File? source;
+        final external = File(p.join(externalDir.path, name));
+        if (await external.exists()) {
+          source = external;
+        } else {
+          final bundled = File(p.join(bundledDir, name));
+          if (await bundled.exists()) source = bundled;
         }
+        if (source == null) continue;
+
+        // 始终让选中的来源覆盖工作目录，这样「更新」和「恢复内置」
+        // 都能在下次连接/重启时真正生效，而不是被旧文件挡住。
+        final target = File(p.join(_coreHome!.path, name));
+        await source.copy(target.path);
       } catch (_) {
         // Geo 文件复制失败不阻塞启动；内核会给出更具体的错误。
       }
@@ -591,9 +598,9 @@ class WindowsNierBridge implements NierBridge {
         }
       }
       await Future<void>.delayed(const Duration(milliseconds: 120));
-      return queryProxies();
+      return await queryProxies();
     } catch (_) {
-      return queryProxies();
+      return await queryProxies();
     }
   }
 
