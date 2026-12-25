@@ -115,6 +115,10 @@ class _NierAppState extends ConsumerState<NierApp> with WidgetsBindingObserver {
               WindowsTitleBarBridge.sync(
                 dark: effectiveDark,
                 custom: isCustomBar,
+                topLeft: settings.titleBarRadiusTopLeft,
+                topRight: settings.titleBarRadiusTopRight,
+                bottomLeft: settings.titleBarRadiusBottomLeft,
+                bottomRight: settings.titleBarRadiusBottomRight,
               ),
             );
           });

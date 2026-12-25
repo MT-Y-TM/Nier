@@ -94,6 +94,10 @@ class AppThemeSettings {
     this.titleBarButtonIconColorValue,
     this.titleBarButtonHoverColorValue,
     this.titleBarCloseHoverColorValue = 0xFFE81123,
+    this.titleBarRadiusTopLeft = 0,
+    this.titleBarRadiusTopRight = 0,
+    this.titleBarRadiusBottomLeft = 0,
+    this.titleBarRadiusBottomRight = 0,
     this.solidBackgroundColorValue = 0xFFF4F7F8,
     this.gradientStartColorValue = 0xFFF4F7F8,
     this.gradientEndColorValue = 0xFFE0F2FE,
@@ -135,6 +139,10 @@ class AppThemeSettings {
   final int? titleBarButtonIconColorValue;
   final int? titleBarButtonHoverColorValue;
   final int titleBarCloseHoverColorValue;
+  final double titleBarRadiusTopLeft;
+  final double titleBarRadiusTopRight;
+  final double titleBarRadiusBottomLeft;
+  final double titleBarRadiusBottomRight;
   final int solidBackgroundColorValue;
   final int gradientStartColorValue;
   final int gradientEndColorValue;
@@ -223,6 +231,10 @@ class AppThemeSettings {
     Object? titleBarButtonIconColorValue = _unset,
     Object? titleBarButtonHoverColorValue = _unset,
     int? titleBarCloseHoverColorValue,
+    double? titleBarRadiusTopLeft,
+    double? titleBarRadiusTopRight,
+    double? titleBarRadiusBottomLeft,
+    double? titleBarRadiusBottomRight,
     int? solidBackgroundColorValue,
     int? gradientStartColorValue,
     int? gradientEndColorValue,
@@ -310,6 +322,22 @@ class AppThemeSettings {
               : titleBarButtonHoverColorValue as int?,
       titleBarCloseHoverColorValue:
           titleBarCloseHoverColorValue ?? this.titleBarCloseHoverColorValue,
+      titleBarRadiusTopLeft:
+          (titleBarRadiusTopLeft ?? this.titleBarRadiusTopLeft)
+              .clamp(0, 24)
+              .toDouble(),
+      titleBarRadiusTopRight:
+          (titleBarRadiusTopRight ?? this.titleBarRadiusTopRight)
+              .clamp(0, 24)
+              .toDouble(),
+      titleBarRadiusBottomLeft:
+          (titleBarRadiusBottomLeft ?? this.titleBarRadiusBottomLeft)
+              .clamp(0, 24)
+              .toDouble(),
+      titleBarRadiusBottomRight:
+          (titleBarRadiusBottomRight ?? this.titleBarRadiusBottomRight)
+              .clamp(0, 24)
+              .toDouble(),
       solidBackgroundColorValue:
           solidBackgroundColorValue ?? this.solidBackgroundColorValue,
       gradientStartColorValue:
@@ -363,6 +391,10 @@ class AppThemeSettings {
     'titleBarButtonIconColorValue': titleBarButtonIconColorValue,
     'titleBarButtonHoverColorValue': titleBarButtonHoverColorValue,
     'titleBarCloseHoverColorValue': titleBarCloseHoverColorValue,
+    'titleBarRadiusTopLeft': titleBarRadiusTopLeft,
+    'titleBarRadiusTopRight': titleBarRadiusTopRight,
+    'titleBarRadiusBottomLeft': titleBarRadiusBottomLeft,
+    'titleBarRadiusBottomRight': titleBarRadiusBottomRight,
     'solidBackgroundColorValue': solidBackgroundColorValue,
     'gradientStartColorValue': gradientStartColorValue,
     'gradientEndColorValue': gradientEndColorValue,
@@ -494,6 +526,26 @@ class AppThemeSettings {
       titleBarCloseHoverColorValue:
           (json['titleBarCloseHoverColorValue'] as num?)?.toInt() ??
           defaults.titleBarCloseHoverColorValue,
+      titleBarRadiusTopLeft:
+          ((json['titleBarRadiusTopLeft'] as num?)?.toDouble() ??
+                  defaults.titleBarRadiusTopLeft)
+              .clamp(0, 24)
+              .toDouble(),
+      titleBarRadiusTopRight:
+          ((json['titleBarRadiusTopRight'] as num?)?.toDouble() ??
+                  defaults.titleBarRadiusTopRight)
+              .clamp(0, 24)
+              .toDouble(),
+      titleBarRadiusBottomLeft:
+          ((json['titleBarRadiusBottomLeft'] as num?)?.toDouble() ??
+                  defaults.titleBarRadiusBottomLeft)
+              .clamp(0, 24)
+              .toDouble(),
+      titleBarRadiusBottomRight:
+          ((json['titleBarRadiusBottomRight'] as num?)?.toDouble() ??
+                  defaults.titleBarRadiusBottomRight)
+              .clamp(0, 24)
+              .toDouble(),
       solidBackgroundColorValue:
           (json['solidBackgroundColorValue'] as num?)?.toInt() ??
           defaults.solidBackgroundColorValue,

@@ -1,12 +1,12 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:ui';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../theme_system/app_theme_settings.dart';
-import '../theme_system/background.dart';
 
 /// 与 `windows/runner/flutter_window.cpp` 中的 `nier/window` 通道通信。
 class WindowsTitleBarBridge {
@@ -15,6 +15,7 @@ class WindowsTitleBarBridge {
   static const _channel = MethodChannel('nier/window');
   static bool? _lastDark;
   static bool? _lastCustom;
+  static String? _lastRadii;
 
   // Win32 WM_NCHITTEST 缩放边缘常量
   static const int htLeft = 10;
@@ -29,6 +30,10 @@ class WindowsTitleBarBridge {
   static Future<void> sync({
     required bool dark,
     required bool custom,
+    double topLeft = 0,
+    double topRight = 0,
+    double bottomLeft = 0,
+    double bottomRight = 0,
   }) async {
     if (!Platform.isWindows) return;
     try {
@@ -39,6 +44,14 @@ class WindowsTitleBarBridge {
       if (_lastCustom != custom) {
         _lastCustom = custom;
         await _channel.invokeMethod<void>('setCustomTitleBar', custom);
+      }
+      final radiiKey = '$topLeft,$topRight,$bottomLeft,$bottomRight';
+      if (_lastRadii != radiiKey) {
+        _lastRadii = radiiKey;
+        await _channel.invokeMethod<void>(
+          'setWindowCornerRadii',
+          <double>[topLeft, topRight, bottomLeft, bottomRight],
+        );
       }
     } catch (_) {
       // 忽略测试环境或不支持平台
@@ -251,21 +264,51 @@ class NierWindowTitleBar extends StatelessWidget {
         );
         break;
       case TitleBarStyleMode.image when hasImage:
-        // 直接复用背景图片渲染层 ThemeImageLayer，保证缩放/偏移/旋转/模糊/适应与背景完全一致。
-        background = ThemeImageLayer(
-          settings: settings.copyWith(
-            backgroundImagePath: imagePath,
-            imageFitMode: settings.titleBarImageFitMode,
-            imageScale: settings.titleBarImageScale,
-            imageOffsetX: settings.titleBarImageOffsetX,
-            imageOffsetY: settings.titleBarImageOffsetY,
-            imageRotationDegrees: settings.titleBarImageRotationDegrees,
-            imageBlurSigma: settings.titleBarImageBlurSigma,
-            imageOverlayOpacity: settings.titleBarImageOverlayOpacity,
-          ),
-          imageProvider: FileImage(File(imagePath)),
-          baseColor: theme.colorScheme.surface,
-          overlayColor: overlayColor,
+        // 使用 BoxFit + Alignment 直接渲染，保证铺满模式下任意偏移均无黑边，
+        // 且与编辑页取景预览完全一致。
+        background = LayoutBuilder(
+          builder: (context, constraints) {
+            final isCover =
+                settings.titleBarImageFitMode == BackgroundImageFitMode.cover;
+            final image = Transform.scale(
+              scale: settings.titleBarImageScale,
+              child: Transform.rotate(
+                angle: settings.titleBarImageRotationDegrees * math.pi / 180,
+                child: Image.file(
+                  File(imagePath),
+                  width: constraints.maxWidth,
+                  height: constraints.maxHeight,
+                  fit: isCover ? BoxFit.cover : BoxFit.contain,
+                  alignment: Alignment(
+                    settings.titleBarImageOffsetX,
+                    settings.titleBarImageOffsetY,
+                  ),
+                  gaplessPlayback: true,
+                  errorBuilder: (_, _, _) => const SizedBox.expand(),
+                ),
+              ),
+            );
+            return Stack(
+              fit: StackFit.expand,
+              children: [
+                if (settings.titleBarImageBlurSigma > 0)
+                  ImageFiltered(
+                    imageFilter: ImageFilter.blur(
+                      sigmaX: settings.titleBarImageBlurSigma,
+                      sigmaY: settings.titleBarImageBlurSigma,
+                    ),
+                    child: image,
+                  )
+                else
+                  image,
+                ColoredBox(
+                  color: overlayColor.withValues(
+                    alpha: settings.titleBarImageOverlayOpacity,
+                  ),
+                ),
+              ],
+            );
+          },
         );
         break;
       default:

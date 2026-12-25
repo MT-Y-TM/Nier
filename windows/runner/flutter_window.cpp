@@ -15,6 +15,58 @@
 
 namespace {
 bool g_custom_title_bar = false;
+int g_corner_tl = 0;
+int g_corner_tr = 0;
+int g_corner_bl = 0;
+int g_corner_br = 0;
+
+void ApplyWindowCornerRegion(HWND hwnd) {
+  if (!g_custom_title_bar || IsZoomed(hwnd) ||
+      (g_corner_tl <= 0 && g_corner_tr <= 0 && g_corner_bl <= 0 &&
+       g_corner_br <= 0)) {
+    SetWindowRgn(hwnd, nullptr, TRUE);
+    return;
+  }
+  RECT rc{};
+  GetWindowRect(hwnd, &rc);
+  const int w = rc.right - rc.left;
+  const int h = rc.bottom - rc.top;
+  if (w <= 0 || h <= 0) return;
+
+  const UINT dpi = GetDpiForWindow(hwnd);
+  const int scale = static_cast<int>(dpi == 0 ? 96 : dpi);
+  auto scaled = [&](int logical) {
+    int r = MulDiv(logical, scale, 96);
+    const int max_r = (w < h ? w : h) / 2;
+    if (r < 0) r = 0;
+    if (r > max_r) r = max_r;
+    return r;
+  };
+  const int tl = scaled(g_corner_tl);
+  const int tr = scaled(g_corner_tr);
+  const int bl = scaled(g_corner_bl);
+  const int br = scaled(g_corner_br);
+
+  HRGN rgn = CreateRectRgn(0, 0, w + 1, h + 1);
+  auto carveCorner = [&](int cx, int cy, int r, int rx0, int ry0, int rx1,
+                         int ry1) {
+    if (r <= 0) return;
+    HRGN box = CreateRectRgn(rx0, ry0, rx1, ry1);
+    HRGN ellipse =
+        CreateEllipticRgn(cx - r, cy - r, cx + r + 1, cy + r + 1);
+    HRGN cut = CreateRectRgn(0, 0, 0, 0);
+    CombineRgn(cut, box, ellipse, RGN_DIFF);
+    CombineRgn(rgn, rgn, cut, RGN_DIFF);
+    DeleteObject(box);
+    DeleteObject(ellipse);
+    DeleteObject(cut);
+  };
+  carveCorner(tl, tl, tl, 0, 0, tl, tl);
+  carveCorner(w - tr, tr, tr, w - tr, 0, w + 1, tr);
+  carveCorner(bl, h - bl, bl, 0, h - bl, bl, h + 1);
+  carveCorner(w - br, h - br, br, w - br, h - br, w + 1, h + 1);
+  SetWindowRgn(hwnd, rgn, TRUE);
+}
 
 void CleanupWindowsCore() {
   wchar_t exe_path[MAX_PATH] = {0};
@@ -112,6 +164,27 @@ bool FlutterWindow::OnCreate() {
           SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER |
                            SWP_FRAMECHANGED);
+          ApplyWindowCornerRegion(hwnd);
+          result->Success();
+          return;
+        }
+        if (method == "setWindowCornerRadii") {
+          const auto* list =
+              std::get_if<flutter::EncodableList>(call.arguments());
+          if (list != nullptr && list->size() == 4) {
+            auto readInt = [&](size_t i) {
+              if (const auto* d = std::get_if<double>(&(*list)[i])) {
+                return static_cast<int>(*d + 0.5);
+              }
+              if (const auto* v = std::get_if<int>(&(*list)[i])) return *v;
+              return 0;
+            };
+            g_corner_tl = readInt(0);
+            g_corner_tr = readInt(1);
+            g_corner_bl = readInt(2);
+            g_corner_br = readInt(3);
+            ApplyWindowCornerRegion(hwnd);
+          }
           result->Success();
           return;
         }
@@ -219,6 +292,9 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   }
 
   switch (message) {
+    case WM_SIZE:
+      ApplyWindowCornerRegion(hwnd);
+      break;
     case WM_FONTCHANGE:
       flutter_controller_->engine()->ReloadSystemFonts();
       break;

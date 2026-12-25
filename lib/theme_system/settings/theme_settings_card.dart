@@ -687,6 +687,69 @@ class _ThemeSettingsCardBodyState
                     ),
                   ],
                 ),
+                const SizedBox(height: 16),
+                Text('窗口圆角', style: theme.textTheme.titleSmall),
+                const SizedBox(height: 6),
+                Text(
+                  '左上：${settings.titleBarRadiusTopLeft.round()} px',
+                  style: theme.textTheme.labelMedium,
+                ),
+                Slider(
+                  value: settings.titleBarRadiusTopLeft,
+                  min: 0,
+                  max: 24,
+                  divisions: 24,
+                  onChanged: enabled
+                      ? (v) => ref.read(themeSettingsProvider.notifier).update(
+                          (c) => c.copyWith(titleBarRadiusTopLeft: v),
+                        )
+                      : null,
+                ),
+                Text(
+                  '右上：${settings.titleBarRadiusTopRight.round()} px',
+                  style: theme.textTheme.labelMedium,
+                ),
+                Slider(
+                  value: settings.titleBarRadiusTopRight,
+                  min: 0,
+                  max: 24,
+                  divisions: 24,
+                  onChanged: enabled
+                      ? (v) => ref.read(themeSettingsProvider.notifier).update(
+                          (c) => c.copyWith(titleBarRadiusTopRight: v),
+                        )
+                      : null,
+                ),
+                Text(
+                  '左下：${settings.titleBarRadiusBottomLeft.round()} px',
+                  style: theme.textTheme.labelMedium,
+                ),
+                Slider(
+                  value: settings.titleBarRadiusBottomLeft,
+                  min: 0,
+                  max: 24,
+                  divisions: 24,
+                  onChanged: enabled
+                      ? (v) => ref.read(themeSettingsProvider.notifier).update(
+                          (c) => c.copyWith(titleBarRadiusBottomLeft: v),
+                        )
+                      : null,
+                ),
+                Text(
+                  '右下：${settings.titleBarRadiusBottomRight.round()} px',
+                  style: theme.textTheme.labelMedium,
+                ),
+                Slider(
+                  value: settings.titleBarRadiusBottomRight,
+                  min: 0,
+                  max: 24,
+                  divisions: 24,
+                  onChanged: enabled
+                      ? (v) => ref.read(themeSettingsProvider.notifier).update(
+                          (c) => c.copyWith(titleBarRadiusBottomRight: v),
+                        )
+                      : null,
+                ),
               ],
             ],
             if (show(ThemeSettingsSection.background) &&

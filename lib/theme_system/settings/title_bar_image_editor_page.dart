@@ -1,15 +1,17 @@
 import 'dart:io';
+import 'dart:math' as math;
+import 'dart:ui';
 
 import 'package:material_ui/material_ui.dart';
 
 import '../../ui/windows_title_bar.dart';
 import '../app_theme_settings.dart';
-import '../background.dart';
 
 /// 标题栏图片实时预览与编辑页。
 ///
-/// 顶部提供「完整原图取景框」（高亮标出标题栏实际截取的水平条带），
-/// 下方同步展示 1:1 真实高度的 `NierWindowTitleBar` 成品效果。
+/// - 上方「完整取景预览」完整显示原图（无黑边/无截断），高亮条带指示当前垂直偏移截取的区域；
+/// - 下方同步展示 1:1 真实高度的 `NierWindowTitleBar` 成品效果（不可误触窗口按钮）；
+/// - 拖拽采用增量偏移（修复反复回弹重置的问题）。
 class TitleBarImageEditorPage extends StatefulWidget {
   const TitleBarImageEditorPage({
     required this.initialSettings,
@@ -28,7 +30,6 @@ class _TitleBarImageEditorPageState extends State<TitleBarImageEditorPage> {
     titleBarStyleMode: TitleBarStyleMode.image,
   );
   double _dragStartScale = 1;
-  Offset _dragStartOffset = Offset.zero;
 
   void _reset() {
     setState(() {
@@ -57,13 +58,12 @@ class _TitleBarImageEditorPageState extends State<TitleBarImageEditorPage> {
         padding: const EdgeInsets.all(16),
         children: [
           Text(
-            '完整取景预览（拖拽 / 滚轮 / 双指缩放，高亮框为标题栏实际显示区域）',
+            '完整取景预览（拖拽调整取景位置，双指缩放）',
             style: theme.textTheme.bodySmall?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
             ),
           ),
           const SizedBox(height: 10),
-          // 完整原图取景框：不再把图片截成 34px 一条，方便看清整体构图。
           Container(
             height: 220,
             decoration: BoxDecoration(
@@ -74,79 +74,97 @@ class _TitleBarImageEditorPageState extends State<TitleBarImageEditorPage> {
             clipBehavior: Clip.hardEdge,
             child: !hasImage
                 ? const Center(child: Text('还没有选择标题栏图片'))
-                : ClipRect(
-                    child: LayoutBuilder(
+                : LayoutBuilder(
                     builder: (context, constraints) {
                       final boxW = constraints.maxWidth;
                       final boxH = constraints.maxHeight;
                       const bandHeight = NierWindowTitleBar.height;
-                      final imageSettings = _settings.copyWith(
-                        backgroundImagePath: path,
-                        imageFitMode: _settings.titleBarImageFitMode,
-                        imageScale: _settings.titleBarImageScale,
-                        imageOffsetX: _settings.titleBarImageOffsetX,
-                        imageOffsetY: _settings.titleBarImageOffsetY,
-                        imageRotationDegrees:
-                            _settings.titleBarImageRotationDegrees,
-                        imageBlurSigma: _settings.titleBarImageBlurSigma,
-                        imageOverlayOpacity:
-                            _settings.titleBarImageOverlayOpacity,
-                      );
-                      final bandTop = (boxH - bandHeight) / 2;
-                      final maskColor = Colors.black.withValues(alpha: 0.45);
+                      final maxTop = (boxH - bandHeight).clamp(0.0, boxH);
+                      // offsetY: -1 (顶) -> 0 (中) -> +1 (底)
+                      final bandTop =
+                          ((_settings.titleBarImageOffsetY + 1) / 2) * maxTop;
+                      final maskColor = Colors.black.withValues(alpha: 0.48);
                       final overlayColor = theme.brightness == Brightness.dark
                           ? Colors.black
                           : Colors.white;
+
+                      final previewImage = Transform.scale(
+                        scale: _settings.titleBarImageScale,
+                        child: Transform.rotate(
+                          angle: _settings.titleBarImageRotationDegrees *
+                              math.pi /
+                              180,
+                          child: Image.file(
+                            File(path),
+                            width: boxW,
+                            height: boxH,
+                            fit: BoxFit.contain,
+                            gaplessPlayback: true,
+                            errorBuilder: (_, _, _) =>
+                                const Center(child: Icon(Icons.broken_image)),
+                          ),
+                        ),
+                      );
+
+                      final blurredImage = _settings.titleBarImageBlurSigma > 0
+                          ? ImageFiltered(
+                              imageFilter: ImageFilter.blur(
+                                sigmaX: _settings.titleBarImageBlurSigma,
+                                sigmaY: _settings.titleBarImageBlurSigma,
+                              ),
+                              child: previewImage,
+                            )
+                          : previewImage;
 
                       return GestureDetector(
                         behavior: HitTestBehavior.opaque,
                         onScaleStart: (_) {
                           _dragStartScale = _settings.titleBarImageScale;
-                          _dragStartOffset = Offset(
-                            _settings.titleBarImageOffsetX,
-                            _settings.titleBarImageOffsetY,
-                          );
                         },
                         onScaleUpdate: (details) {
                           setState(() {
+                            // 使用当前偏移 + 本帧增量 focalPointDelta，避免反复重置回起点。
+                            final nextX = (_settings.titleBarImageOffsetX +
+                                    details.focalPointDelta.dx * 2 / boxW)
+                                .clamp(-1.0, 1.0);
+                            final nextY = (_settings.titleBarImageOffsetY +
+                                    details.focalPointDelta.dy * 2 / boxH)
+                                .clamp(-1.0, 1.0);
                             _settings = _settings.copyWith(
-                              titleBarImageScale:
-                                  (_dragStartScale * details.scale)
-                                      .clamp(0.5, 12),
-                              titleBarImageOffsetX: (_dragStartOffset.dx +
-                                      details.focalPointDelta.dx * 2 / boxW)
-                                  .clamp(-1, 1),
-                              titleBarImageOffsetY: (_dragStartOffset.dy +
-                                      details.focalPointDelta.dy * 2 / boxH)
-                                  .clamp(-1, 1),
+                              titleBarImageScale: details.scale == 1.0
+                                  ? _settings.titleBarImageScale
+                                  : (_dragStartScale * details.scale)
+                                      .clamp(0.5, 12.0),
+                              titleBarImageOffsetX: nextX,
+                              titleBarImageOffsetY: nextY,
                             );
                           });
                         },
                         child: Stack(
                           fit: StackFit.expand,
                           children: [
-                            // 与背景编辑页、实际标题栏完全共用 ThemeImageLayer。
-                            ThemeImageLayer(
-                              settings: imageSettings,
-                              imageProvider: FileImage(File(path)),
-                              baseColor: theme.colorScheme.surface,
-                              overlayColor: overlayColor,
+                            blurredImage,
+                            ColoredBox(
+                              color: overlayColor.withValues(
+                                alpha: _settings.titleBarImageOverlayOpacity,
+                              ),
                             ),
-                            // 上下暗遮罩，突出中间实际标题栏取景带。
-                            Positioned(
-                              left: 0,
-                              right: 0,
-                              top: 0,
-                              height: bandTop,
-                              child: ColoredBox(color: maskColor),
-                            ),
-                            Positioned(
-                              left: 0,
-                              right: 0,
-                              bottom: 0,
-                              height: bandTop,
-                              child: ColoredBox(color: maskColor),
-                            ),
+                            if (bandTop > 0)
+                              Positioned(
+                                left: 0,
+                                right: 0,
+                                top: 0,
+                                height: bandTop,
+                                child: ColoredBox(color: maskColor),
+                              ),
+                            if (boxH - bandTop - bandHeight > 0)
+                              Positioned(
+                                left: 0,
+                                right: 0,
+                                top: bandTop + bandHeight,
+                                bottom: 0,
+                                child: ColoredBox(color: maskColor),
+                              ),
                             Positioned(
                               left: 0,
                               right: 0,
@@ -168,7 +186,6 @@ class _TitleBarImageEditorPageState extends State<TitleBarImageEditorPage> {
                       );
                     },
                   ),
-                  ),
           ),
           const SizedBox(height: 12),
           Text(
@@ -185,12 +202,7 @@ class _TitleBarImageEditorPageState extends State<TitleBarImageEditorPage> {
             ),
             clipBehavior: Clip.hardEdge,
             child: hasImage
-                ? ClipRect(
-                    child: NierWindowTitleBar(
-                      settings: _settings,
-                      interactive: false,
-                    ),
-                  )
+                ? NierWindowTitleBar(settings: _settings, interactive: false)
                 : const SizedBox(height: NierWindowTitleBar.height),
           ),
           const SizedBox(height: 16),
