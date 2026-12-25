@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../providers.dart';
 import '../../services/health_check_controller.dart';
+import '../../services/mcp_service.dart';
 import '../../services/ui_motion_settings.dart';
 import '../../services/windows_integration.dart';
 import '../../ui/fancy_motion.dart';
@@ -272,6 +273,7 @@ class _MainShellState extends ConsumerState<MainShell> {
   @override
   Widget build(BuildContext context) {
     final index = ref.watch(shellTabProvider);
+    ref.watch(mcpServiceProvider);
     _registerClosePrompt();
     if (index != _lastActiveTab) {
       _lastActiveTab = index;

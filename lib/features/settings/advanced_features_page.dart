@@ -10,6 +10,7 @@ import '../../services/health_check_settings.dart';
 import '../../services/ui_motion_settings.dart';
 import '../../ui/app_layout.dart';
 import '../../ui/fancy_motion.dart';
+import 'mcp_settings_card.dart';
 
 /// 高级功能：测速并发、自动选节点、后台内存、定时任务。
 class AdvancedFeaturesPage extends ConsumerWidget {
@@ -134,9 +135,14 @@ class AdvancedFeaturesPage extends ConsumerWidget {
             ),
           ),
           const SizedBox(height: 12),
+          const FancyReveal(
+            index: 2,
+            child: McpSettingsCard(),
+          ),
           if (!Platform.isWindows) ...[
+            const SizedBox(height: 12),
             FancyReveal(
-              index: 2,
+              index: 3,
               child: Card(
                 child: SwitchListTile(
                   value: releaseMemory,
