@@ -24,6 +24,22 @@ class ProfilesPage extends ConsumerStatefulWidget {
 class _ProfilesPageState extends ConsumerState<ProfilesPage> {
   final Set<String> _refreshing = {};
 
+  Future<void> _useProfile(Profile profile) async {
+    final previousId = ref.read(currentProfileIdProvider);
+    await ref.read(currentProfileIdProvider.notifier).select(profile.id);
+    if (!mounted) return;
+    if (ref.read(coreControllerProvider).status.state != CoreState.running) {
+      return;
+    }
+    final ok =
+        await ref.read(coreControllerProvider.notifier).reloadConfig(profile);
+    if (ok || !mounted) return;
+    // 热加载失败时不能假装已经切换成功：恢复选择并提示真实错误。
+    await ref.read(currentProfileIdProvider.notifier).select(previousId);
+    if (!mounted) return;
+    _snack('切换订阅失败：${ref.read(coreControllerProvider).message ?? '热加载失败'}');
+  }
+
   Future<void> _refreshProfile(Profile profile) async {
     final url = profile.url?.trim();
     if (url == null || url.isEmpty) {
@@ -61,7 +77,15 @@ class _ProfilesPageState extends ConsumerState<ProfilesPage> {
 
       final currentId = ref.read(currentProfileIdProvider);
       if (currentId == profile.id && running) {
-        await ref.read(coreControllerProvider.notifier).reloadConfig(profile);
+        final ok = await ref
+            .read(coreControllerProvider.notifier)
+            .reloadConfig(profile);
+        if (!ok) {
+          _snack(
+            '订阅已刷新，但热加载失败：${ref.read(coreControllerProvider).message ?? '未知错误'}',
+          );
+          return;
+        }
       }
       _snack('订阅已刷新：${profile.name}');
     } catch (e) {
@@ -190,13 +214,7 @@ class _ProfilesPageState extends ConsumerState<ProfilesPage> {
                   profile: profile,
                   selected: profile.id == currentId,
                   refreshing: _refreshing.contains(profile.id),
-                  onUse: () async {
-                    await ref.read(currentProfileIdProvider.notifier).select(profile.id);
-                    final status = ref.read(coreControllerProvider).status;
-                    if (status.state == CoreState.running) {
-                      await ref.read(coreControllerProvider.notifier).reloadConfig(profile);
-                    }
-                  },
+                  onUse: () => _useProfile(profile),
                   onRefresh: () => _refreshProfile(profile),
                   onEdit: () => _editProfile(profile),
                   onDelete: () async {

@@ -563,9 +563,18 @@ final windowsIntegrationProvider = StateNotifierProvider<
     onQuickTest: () =>
         ref.read(healthCheckControllerProvider.notifier).run(showProgress: true),
     onSelectProfile: (profile) async {
+      final previousId = ref.read(currentProfileIdProvider);
       await ref.read(currentProfileIdProvider.notifier).select(profile.id);
       if (ref.read(coreControllerProvider).status.state == CoreState.running) {
-        await ref.read(coreControllerProvider.notifier).reloadConfig(profile);
+        final ok = await ref
+            .read(coreControllerProvider.notifier)
+            .reloadConfig(profile);
+        if (!ok) {
+          await ref.read(currentProfileIdProvider.notifier).select(previousId);
+          debugPrint(
+            '[WindowsIntegration] 切换订阅失败：${ref.read(coreControllerProvider).message ?? '热加载失败'}',
+          );
+        }
       }
     },
     onWindowHiddenChanged: (hidden) {

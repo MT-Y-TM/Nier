@@ -117,6 +117,11 @@ final StateNotifierProvider<CoreController, CoreRuntimeState>
   (ref) => CoreController(
     ref.watch(bridgeProvider),
     onProxiesChanged: () => ref.read(proxiesRefreshTickProvider.notifier).state++,
+    onConfigReloaded: () {
+      ref.invalidate(rulesProvider);
+      ref.invalidate(proxiesProvider);
+      ref.invalidate(connectionsProvider);
+    },
     runBackgroundHealthCheck: () =>
         ref.read(healthCheckControllerProvider.notifier).run(showProgress: false),
   ),
@@ -129,6 +134,7 @@ class CoreController extends StateNotifier<CoreRuntimeState> {
   CoreController(
     this._bridge, {
     this.onProxiesChanged,
+    this.onConfigReloaded,
     this.runBackgroundHealthCheck,
   }) : super(const CoreRuntimeState()) {
     _subscription = _bridge.events().listen(_onEvent);
@@ -139,6 +145,9 @@ class CoreController extends StateNotifier<CoreRuntimeState> {
 
   /// 后台自动切换节点后通知界面刷新代理列表。
   final void Function()? onProxiesChanged;
+
+  /// 配置热重载/切换完成后刷新代理组、规则与连接查询缓存。
+  final void Function()? onConfigReloaded;
 
   /// 复用全局单飞测速控制器，避免连接后后台测速与用户手动测速并发竞态。
   final Future<List<ProxyGroup>?> Function()? runBackgroundHealthCheck;
@@ -227,6 +236,7 @@ class CoreController extends StateNotifier<CoreRuntimeState> {
       state = state.copyWith(busy: false);
       await refresh();
       await _restoreProxySelections(profile);
+      onConfigReloaded?.call();
       unawaited(_quickLatencyCheck(profile));
       return true;
     } catch (e) {
@@ -405,7 +415,9 @@ class CoreController extends StateNotifier<CoreRuntimeState> {
       }
       state = state.copyWith(busy: false);
       await refresh();
+      onConfigReloaded?.call();
       await _restoreProxySelections(profile);
+      onConfigReloaded?.call();
       return true;
     } catch (e) {
       state = state.copyWith(busy: false, message: '重新加载失败: $e');

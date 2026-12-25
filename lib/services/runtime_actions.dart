@@ -1,7 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/models.dart';
-import '../features/proxies/proxies_providers.dart';
 import '../providers.dart';
 import 'profile_store.dart';
 
@@ -34,10 +33,7 @@ Future<String?> reloadCurrentProfileIfRunning(WidgetRef ref) async {
     if (!ok) {
       return ref.read(coreControllerProvider).message ?? '热重载失败';
     }
-    // 规则/代理/连接缓存必须失效，否则界面仍显示热加载前的数据。
-    ref.invalidate(rulesProvider);
-    ref.invalidate(proxiesProvider);
-    ref.invalidate(connectionsProvider);
+    // reloadConfig 成功后已统一失效规则、代理组与连接缓存。
     return null;
   } catch (error) {
     return '热重载异常: $error';
