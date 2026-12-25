@@ -147,19 +147,41 @@ bool ContainsCaseInsensitive(const std::wstring& hay, const std::wstring& needle
   return false;
 }
 
-bool FindTaskbarButtonRect(HWND target_hwnd, RECT* out) {
-  HWND taskbar = FindWindowW(L"Shell_TrayWnd", nullptr);
+HWND FindTaskbarOnMonitor(HMONITOR target_monitor) {
+  if (!target_monitor) return FindWindowW(L"Shell_TrayWnd", nullptr);
+
+  HWND primary = FindWindowW(L"Shell_TrayWnd", nullptr);
+  if (primary &&
+      MonitorFromWindow(primary, MONITOR_DEFAULTTONEAREST) == target_monitor) {
+    return primary;
+  }
+
+  HWND found = nullptr;
+  HWND secondary = nullptr;
+  while ((secondary = FindWindowExW(nullptr, secondary,
+                                    L"Shell_SecondaryTrayWnd", nullptr)) !=
+         nullptr) {
+    if (MonitorFromWindow(secondary, MONITOR_DEFAULTTONEAREST) ==
+        target_monitor) {
+      found = secondary;
+      break;
+    }
+  }
+  return found ? found : primary;
+}
+
+bool FindTaskbarButtonRect(HWND target_hwnd,
+                           HMONITOR preferred_monitor,
+                           RECT* out) {
+  HWND taskbar = FindTaskbarOnMonitor(preferred_monitor);
   if (!taskbar) return false;
 
-  // Locate TrayNotifyWnd so we strictly exclude system tray icons!
+  // Locate TrayNotifyWnd on primary taskbar so we strictly exclude tray icons.
   RECT tray_rc{};
   HWND tray = FindWindowExW(taskbar, nullptr, L"TrayNotifyWnd", nullptr);
   const bool has_tray = (tray != nullptr && GetWindowRect(tray, &tray_rc));
   const int max_x = has_tray ? tray_rc.left : (1 << 30);
 
-  // On Windows 11, taskbar buttons live inside a XAML Island under Shell_TrayWnd
-  // (NOT inside the legacy MSTaskSwWClass), so always search Shell_TrayWnd
-  // directly and exclude anything inside/right of TrayNotifyWnd.
   wchar_t title[256] = {0};
   GetWindowTextW(target_hwnd, title, 256);
   std::wstring needle = (title[0] != L'\0') ? title : L"Nier";
@@ -219,6 +241,21 @@ bool FindTaskbarButtonRect(HWND target_hwnd, RECT* out) {
   }
 
   if (need_uninit) CoUninitialize();
+
+  // If UIA couldn't match the button on this monitor's taskbar, fall back to
+  // the center of THAT monitor's taskbar (never jump to the primary monitor).
+  if (!found) {
+    RECT tb{};
+    if (GetWindowRect(taskbar, &tb)) {
+      const int cx = (tb.left + tb.right) / 2;
+      out->left = cx - 24;
+      out->right = cx + 24;
+      out->top = tb.top;
+      out->bottom = tb.bottom;
+      found = true;
+    }
+  }
+
   if (found) {
     g_last_taskbar_rect = *out;
     g_has_last_taskbar_rect = true;
@@ -246,7 +283,8 @@ void StartGenieMinimize(HWND hwnd) {
   }
   RECT anchor{};
   const RECT* anchor_ptr = nullptr;
-  if (FindTaskbarButtonRect(hwnd, &anchor)) {
+  HMONITOR win_mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+  if (FindTaskbarButtonRect(hwnd, win_mon, &anchor)) {
     anchor_ptr = &anchor;
   } else if (g_has_last_taskbar_rect) {
     anchor_ptr = &g_last_taskbar_rect;
@@ -375,7 +413,11 @@ void StartGenieRestore(HWND hwnd, GenieMode mode) {
   if (mode == GenieMode::kRestoreFromTray) {
     if (FindTrayRect(&anchor)) anchor_ptr = &anchor;
   } else {
-    if (FindTaskbarButtonRect(hwnd, &anchor)) {
+    POINT pt{};
+    HMONITOR click_mon = GetCursorPos(&pt)
+                             ? MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST)
+                             : MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+    if (FindTaskbarButtonRect(hwnd, click_mon, &anchor)) {
       anchor_ptr = &anchor;
     } else if (g_has_last_taskbar_rect) {
       anchor_ptr = &g_last_taskbar_rect;

@@ -246,16 +246,30 @@ bool GenieAnimator::Start(HWND target_hwnd,
       break;
   }
 
-  // Span full monitor down into taskbar, but leave 1px uncovered at the top so
-  // Windows 11 does NOT treat this overlay as a fullscreen app and trigger
-  // Do-Not-Disturb (the bell/zZz icon on the far right of the taskbar).
-  RECT overlay_bounds =
-      (mode == GenieMode::kMinimizeToTaskbar ||
-       mode == GenieMode::kRestoreFromTaskbar ||
-       mode == GenieMode::kCloseToTray ||
-       mode == GenieMode::kRestoreFromTray)
-          ? GetMonitorBounds(target_hwnd)
-          : work_area_;
+  // Build overlay bounds spanning both the source window and the anchor icon
+  // (so cross-monitor Genie animations to/from the primary tray never clip at
+  // a monitor bezel). Leave 1px uncovered at the top so Windows 11 does NOT
+  // treat this overlay as a fullscreen app and trigger Do-Not-Disturb.
+  RECT overlay_bounds = work_area_;
+  if (mode == GenieMode::kMinimizeToTaskbar ||
+      mode == GenieMode::kRestoreFromTaskbar ||
+      mode == GenieMode::kCloseToTray ||
+      mode == GenieMode::kRestoreFromTray) {
+    RECT src_mon = GetMonitorBounds(target_hwnd);
+    if (has_anchor_) {
+      HMONITOR anchor_mon_h =
+          MonitorFromRect(&anchor_rect_, MONITOR_DEFAULTTONEAREST);
+      MONITORINFO mi{};
+      mi.cbSize = sizeof(MONITORINFO);
+      if (GetMonitorInfo(anchor_mon_h, &mi)) {
+        UnionRect(&overlay_bounds, &src_mon, &mi.rcMonitor);
+      } else {
+        UnionRect(&overlay_bounds, &src_mon, &anchor_rect_);
+      }
+    } else {
+      overlay_bounds = src_mon;
+    }
+  }
   overlay_bounds.top += 1;
 
   if (!CreateOverlayWindow(overlay_bounds)) {
