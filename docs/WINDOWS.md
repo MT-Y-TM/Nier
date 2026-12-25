@@ -30,7 +30,7 @@ build\windows\x64\runner\Release\nier.exe
 ### 构建 Inno Setup 安装器
 
 ```powershell
-& "H:\Flutter_Project\inno_setup\ISCC.exe" "/DMyAppVersion=0.1.19" "/DReleaseDir=..\build\windows\x64\runner\Release" "/DOutputDir=..\build\installer" "installer\nier.iss"
+& "H:\Flutter_Project\inno_setup\ISCC.exe" "/DMyAppVersion=0.2.1" "/DReleaseDir=..\build\windows\x64\runner\Release" "/DOutputDir=..\build\installer" "installer\nier.iss"
 ```
 
 安装器特性（[`installer/nier.iss`](../installer/nier.iss)）：
@@ -100,9 +100,21 @@ Windows 端已支持：
 - 主题设置提供全局字体大小滑杆（40%～400%），影响应用内全部文字；
 - Windows 主页面、覆写编辑页等支持鼠标滚轮平滑滚动。
 
+## 内置 MCP 服务
+
+Windows 绿色版与安装版同样内置跨端 MCP 服务，无需额外下载 exe。入口为「设置 → 高级功能 → MCP 服务」：
+
+- 基于 Streamable HTTP，端点 `http://127.0.0.1:19780/mcp`（端口可在 `1024～65535` 内修改，默认端口 `19780`）；
+- 默认仅监听本机，可开启「允许局域网访问」监听 `0.0.0.0`，供手机等跨设备 MCP 客户端联调；
+- 使用随机 Bearer Token 鉴权，可在卡片中复制 URL、Authorization Header、JSON 与 TOML 客户端配置，也支持热轮换 Token；
+- 共 17 个工具，覆盖代理状态/启停/模式切换、订阅与节点选择、延迟测速、连接与近期日志排障、规则校验、覆写模块读写与热重载、`routing-templates` 自定义分流模板，以及 `nier_help` 使用指引；
+- 服务随设置启停，不依赖额外的后台进程；修改代理相关状态后会同步刷新客户端界面。
+
+架构与工具细节见 [`docs/ARCHITECTURE.md`](ARCHITECTURE.md)。
+
 ## Geo 数据
 
-- Windows 绿色版随包提供 core/geoip.metadb、core/GeoSite.dat 等 Geo 数据；	ool/fetch_windows_core.ps1 在构建时下载（GitHub 直连失败会尝试镜像）。
+- Windows 绿色版随包提供 core/geoip.metadb、core/GeoSite.dat 等 Geo 数据；`tool/fetch_windows_core.ps1` 在构建时下载（GitHub 直连失败会尝试镜像）。
 - 启动内核前会把 core 中的数据复制到 data/core-win，避免 mihomo 因网络受限尝试从 GitHub 下载 MMDB 而启动失败。
 - Windows 配置校验只做本地 YAML 结构校验；实际配置错误由内核启动阶段返回。
 

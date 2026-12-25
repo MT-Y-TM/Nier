@@ -18,6 +18,7 @@ Android 原生层负责 VPN/TUN 生命周期与进程内 Go 内核，Windows 端
 │  lib/providers.dart  CoreController / 当前配置 / 代理组       │
 │  config_composer · routing_templates · clash_rule_format     │
 │  automation_scheduler · app_routing_settings · auto_select   │
+│  mcp_server · mcp_service · mcp_settings                     │
 │  single_instance · app_update_service · atom_release_parser  │
 ├─────────────────────────────────────────────────────────────┤
 │ 桥接层 (lib/core/)                                           │
@@ -110,13 +111,15 @@ AppSupport/overrides/
 | --- | --- |
 | `dns` / `tun` | 段内深合并：Map 递归合并，列表整体替换（TUN 段目前仅 `stack` / `mtu` 会应用到实际 TUN 接口，其它字段由应用接管） |
 | `general` | 顶层同名键深合并，禁止 rules/dns/tun 等专用键 |
-| `rules.prepend/append/remove` | 删除指定原始规则后，前置 + 原始 + 后置（自动过滤 `#` 注释行） |
+| `rules.remove` + `rules.prepend/append` | 先从订阅原始规则中删除 `rules.remove` 命中的规则；最终顺序为：**分流模板规则 → 前置规则 → 追加规则 → 剩余订阅原始规则**（自动过滤 `#` 注释行） |
 | `proxy-groups` | 按 name 合并：同名深合并，新组追加 |
 | `proxy-groups-remove` | 按名称删除原始代理组 |
 | `custom` | 其它任意顶层字段深合并，禁止 proxies / proxy-providers |
 | `routing-templates` | 归属各自覆写模块的自定义分流模板；单目标直接前置规则，多目标自动生成 `url-test` 分组并在目标间自动切换；无效目标或非法规则容错忽略并给出提示，不阻断代理运行 |
 
 编辑器支持规则实时语法高亮校验、批量查找替换（支持区分大小写与撤销）、Clash Verge / Clash Party 规则双向导入导出（`lib/services/clash_rule_format.dart`），运行中保存且模块影响当前配置时自动热加载。
+
+运行中的订阅切换、订阅刷新或覆写热加载成功后，`CoreController` 会统一失效 `proxiesProvider`、`rulesProvider`、`connectionsProvider` 缓存，并重新应用目标订阅记住的节点选择；因此切换订阅不需要先断开连接。
 
 ### 5. 代理页与连接页展示
 
@@ -194,7 +197,18 @@ Android 13+ 在应用启动时申请 `POST_NOTIFICATIONS` 运行时权限。
 - **统一关闭行为与托盘菜单**：原生与自定义标题栏共用「本次关闭窗口想要如何做？」询问弹窗（`取消` / `停止程序` / `关闭窗口` + `记住并以后不再询问`）；托盘右键菜单提供订阅二级菜单、连接/断开、模式切换与快速测速；
 - **Inno Setup 安装器**（`installer/nier.iss`、`installer/Languages/ChineseSimplified.isl`）：简体中文向导、固定 `AppId` 记忆目录、保留 `Make New Folder` 按钮并自动补齐 `\Nier` 子目录、`DisableDirPage=no`、安装/卸载前自动终止 `nier.exe` / `mihomo.exe`、排除 `data\` 用户数据目录实现无损覆盖升级。
 
-### 13. 应用图标
+### 14. 内置 MCP 服务
+
+- `lib/services/mcp_server.dart` 实现轻量级 Streamable HTTP MCP Server（仅依赖 `dart:io`，无额外可执行文件），端点路径为 `/mcp`，无状态 JSON-RPC 模式，不提供独立 SSE 推送流；
+- `lib/services/mcp_service.dart` 管理服务生命周期与设置变更；`lib/services/mcp_settings.dart` 持久化端口、Bearer Token 与局域网访问开关；
+- 在「设置 → 高级功能 → MCP 服务」中启用：
+  - 默认监听 `127.0.0.1:19780`，端口可配置为 `1024～65535`；
+  - 默认仅本机访问；可开启「允许局域网访问」监听 `0.0.0.0`，用于跨设备/手机端联调，需注意 Token 保密；
+  - 使用随机 Bearer Token 鉴权（`Authorization: Bearer <token>`），支持热轮换；UI 可复制 URL、Header、JSON 与 TOML 配置；
+- 提供 17 个工具，覆盖状态/启停与模式切换、订阅与节点选择、延迟测速、连接与日志排障、规则校验、覆写模块读写热重载（`nier_save_override`、`nier_delete_override`）、`routing-templates` 自定义分流模板，以及 `nier_help` 自描述帮助；
+- MCP 变更代理相关状态后会刷新客户端 UI；UI 不可见时按可见性策略避免无意义重建。
+
+### 15. 应用图标
 
 应用图标由 `assests/app_logo.png` 生成，包含传统 mipmap 与自适应图标
 （`mipmap-anydpi-v26/ic_launcher.xml` + `ic_launcher_foreground.png`）。
