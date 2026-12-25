@@ -146,16 +146,31 @@ class _MainShellState extends ConsumerState<MainShell> {
             ),
             actions: [
               TextButton(
+                style: TextButton.styleFrom(
+                  fixedSize: const Size(96, 40),
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
                 onPressed: () => Navigator.of(dialogContext).pop(null),
                 child: const Text('取消'),
               ),
               OutlinedButton(
+                style: OutlinedButton.styleFrom(
+                  fixedSize: const Size(96, 40),
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
                 onPressed: () => Navigator.of(dialogContext).pop(
                   CloseWindowDecision(hideToTray: false, remember: remember),
                 ),
                 child: const Text('停止程序'),
               ),
               FilledButton(
+                style: FilledButton.styleFrom(
+                  fixedSize: const Size(96, 40),
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
                 onPressed: () => Navigator.of(dialogContext).pop(
                   CloseWindowDecision(hideToTray: true, remember: remember),
                 ),

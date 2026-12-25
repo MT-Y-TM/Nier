@@ -63,9 +63,10 @@ class AtomReleaseParser {
     );
   }
 
-  /// 由 tag 推导固定命名的 APK 资产。
+  /// 由 tag 推导固定命名的 APK / Windows 安装包资产。
   ///
-  /// 发布工作流始终生成 `nier-<version>-arm64.apk`，因此无需调用 API
+  /// 发布工作流始终生成 `nier-<version>-arm64.apk` 与
+  /// `nier-<version>-windows-x64-setup.exe`，因此无需调用 API
   /// 也能得到稳定的下载地址。
   static UpdateRelease synthesizeRelease({
     required String owner,
@@ -77,6 +78,7 @@ class AtomReleaseParser {
     final version = tag.replaceFirst(RegExp(r'^[vV]'), '');
     final encodedTag = Uri.encodeComponent(tag);
     final apkName = 'nier-$version-arm64.apk';
+    final winSetupName = 'nier-$version-windows-x64-setup.exe';
     return UpdateRelease(
       tagName: tag,
       version: version,
@@ -88,6 +90,11 @@ class AtomReleaseParser {
           name: apkName,
           browserDownloadUrl:
               'https://github.com/$owner/$repo/releases/download/$encodedTag/$apkName',
+        ),
+        UpdateAsset(
+          name: winSetupName,
+          browserDownloadUrl:
+              'https://github.com/$owner/$repo/releases/download/$encodedTag/$winSetupName',
         ),
       ],
     );

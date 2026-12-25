@@ -31,6 +31,13 @@ class UpdateAsset {
 
   bool get isApk => name.toLowerCase().endsWith('.apk');
 
+  bool get isWindowsInstaller => name.toLowerCase().endsWith('.exe');
+
+  bool get isWindowsSetup {
+    final lower = name.toLowerCase();
+    return lower.endsWith('-setup.exe') || lower.endsWith('_setup.exe');
+  }
+
   bool get isArm64 {
     final lower = name.toLowerCase();
     return lower.contains('arm64') || lower.contains('aarch64');
@@ -125,6 +132,32 @@ class UpdateRelease {
   }
 
   bool get hasAndroidApk => androidApkAsset != null;
+
+  /// 挑选最适合当前设备的 Windows 安装包资产。
+  ///
+  /// 优先 `*-windows-x64-setup.exe`，其次任意 `*-setup.exe`，最后任意 `.exe`。
+  UpdateAsset? get windowsSetupAsset {
+    UpdateAsset? best;
+    var bestScore = 1 << 30;
+    for (final asset in assets) {
+      if (!asset.isWindowsInstaller || asset.browserDownloadUrl.isEmpty) {
+        continue;
+      }
+      final lower = asset.name.toLowerCase();
+      final score = lower.contains('windows-x64-setup.exe')
+          ? 0
+          : asset.isWindowsSetup
+          ? 1
+          : 2;
+      if (score < bestScore) {
+        best = asset;
+        bestScore = score;
+      }
+    }
+    return best;
+  }
+
+  bool get hasWindowsSetup => windowsSetupAsset != null;
 
   factory UpdateRelease.fromJson(Map<String, dynamic> json) {
     final tagName = json['tag_name'] as String? ?? '';

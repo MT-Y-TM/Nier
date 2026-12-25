@@ -108,8 +108,7 @@ class AboutPage extends ConsumerWidget {
             ),
           ),
           const SizedBox(height: 14),
-          if (!Platform.isWindows)
-            const FancyReveal(index: 1, child: UpdateSettingsCard()),
+          const FancyReveal(index: 1, child: UpdateSettingsCard()),
         ],
       ),
     );

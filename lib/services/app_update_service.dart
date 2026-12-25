@@ -84,6 +84,7 @@ enum AppUpdateErrorType {
   networkUnavailable,
   serviceUnavailable,
   missingAndroidAsset,
+  missingWindowsAsset,
   downloadFailed,
   integrityMismatch,
   openReleasePageFailed,
@@ -98,8 +99,9 @@ extension AppUpdateErrorLabel on AppUpdateErrorType {
       AppUpdateErrorType.networkUnavailable => '网络不可用，请检查网络后重试',
       AppUpdateErrorType.serviceUnavailable => '更新服务暂时不可用，请稍后重试',
       AppUpdateErrorType.missingAndroidAsset => '该版本没有可用的 Android APK',
-      AppUpdateErrorType.downloadFailed => 'APK 下载失败，请重试',
-      AppUpdateErrorType.integrityMismatch => 'APK 下载不完整，请重试',
+      AppUpdateErrorType.missingWindowsAsset => '该版本没有可用的 Windows 安装包',
+      AppUpdateErrorType.downloadFailed => '安装包下载失败，请重试',
+      AppUpdateErrorType.integrityMismatch => '安装包下载不完整，请重试',
       AppUpdateErrorType.openReleasePageFailed => '无法打开 Release 页面',
       AppUpdateErrorType.unknown => '更新失败，请稍后重试',
     };
@@ -161,7 +163,8 @@ class GithubAppUpdateService implements AppUpdateService {
   }) : _client = client ?? http.Client(),
        _cacheDirectory = cacheDirectory;
 
-  static const String _userAgent = 'Nier-Android-Client';
+  static String get _userAgent =>
+      Platform.isWindows ? 'Nier-Windows-Client' : 'Nier-Android-Client';
 
   /// GitHub 仓库 owner，默认留空，由调用方（main/providers）注入。
   final String owner;
@@ -349,11 +352,17 @@ class GithubAppUpdateService implements AppUpdateService {
     if (!isConfigured) {
       throw const AppUpdateException(AppUpdateErrorType.notConfigured);
     }
-    final asset = release.androidApkAsset;
+    final isWindows = Platform.isWindows;
+    final asset =
+        isWindows ? release.windowsSetupAsset : release.androidApkAsset;
     if (asset == null) {
-      throw const AppUpdateException(
-        AppUpdateErrorType.missingAndroidAsset,
-        details: '未找到 arm64 / universal 的 .apk 资产',
+      throw AppUpdateException(
+        isWindows
+            ? AppUpdateErrorType.missingWindowsAsset
+            : AppUpdateErrorType.missingAndroidAsset,
+        details: isWindows
+            ? '未找到 windows-x64-setup.exe 安装包资产'
+            : '未找到 arm64 / universal 的 .apk 资产',
       );
     }
 
@@ -393,7 +402,7 @@ class GithubAppUpdateService implements AppUpdateService {
     }
 
     final request = http.Request('GET', Uri.parse(asset.browserDownloadUrl));
-    request.headers.addAll(const {
+    request.headers.addAll({
       'Accept': 'application/octet-stream',
       'User-Agent': _userAgent,
     });
@@ -557,7 +566,9 @@ class GithubAppUpdateService implements AppUpdateService {
         continue;
       }
       final name = p.basename(entity.path);
-      if (!name.endsWith('.apk') && !name.endsWith('.part')) {
+      if (!name.endsWith('.apk') &&
+          !name.endsWith('.exe') &&
+          !name.endsWith('.part')) {
         continue;
       }
       try {

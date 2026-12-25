@@ -219,11 +219,27 @@ jobs:
           Compress-Archive -Path "build/windows/x64/runner/Release/*" -DestinationPath $name -Force
           Get-Item $name | Format-List Name,Length
 
+      - name: Build Windows Inno Setup installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
+          if (-not (Test-Path $iscc)) {
+            $iscc = (Get-Command ISCC.exe -ErrorAction Stop).Source
+          }
+          $tag = "${{ github.ref_name }}".TrimStart("v")
+          & $iscc "/DMyAppVersion=$tag" "/DReleaseDir=..\build\windows\x64\runner\Release" "/DOutputDir=.." "installer\nier.iss"
+          Get-Item "nier-$tag-windows-x64-setup.exe" | Format-List Name,Length
+
       - name: Upload Windows artifact
         uses: actions/upload-artifact@v7
         with:
           name: windows-portable
-          path: nier-*-windows-x64.zip
+          path: |
+            nier-*-windows-x64.zip
+            nier-*-windows-x64-setup.exe
   release:
     name: Publish Release
     if: startsWith(github.ref, 'refs/tags/')
@@ -274,6 +290,12 @@ jobs:
           cp "$ZIP_SRC" "release-assets/$ZIP"
           sha256sum "release-assets/$APK" > "release-assets/$APK.sha256"
           sha256sum "release-assets/$ZIP" > "release-assets/$ZIP.sha256"
+          SETUP_SRC=$(find artifacts -maxdepth 1 -name '*windows-x64-setup.exe' | head -n 1)
+          if [ -n "$SETUP_SRC" ]; then
+            SETUP="nier-${TAG}-windows-x64-setup.exe"
+            cp "$SETUP_SRC" "release-assets/$SETUP"
+            sha256sum "release-assets/$SETUP" > "release-assets/$SETUP.sha256"
+          fi
           (
             cd release-assets
             sha256sum * > SHA256SUMS

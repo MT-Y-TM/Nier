@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -79,11 +81,17 @@ class UpdateSettingsCard extends ConsumerWidget {
               ],
               if (state.status == AppUpdateStatus.available &&
                   state.release != null &&
-                  !state.release!.hasAndroidApk) ...[
+                  !(Platform.isWindows
+                      ? state.release!.hasWindowsSetup
+                      : state.release!.hasAndroidApk)) ...[
                 const SizedBox(height: 10),
-                const _UpdateHint(
-                  icon: Icons.android_outlined,
-                  title: '该版本没有可用的 Android APK',
+                _UpdateHint(
+                  icon: Platform.isWindows
+                      ? Icons.desktop_windows_outlined
+                      : Icons.android_outlined,
+                  title: Platform.isWindows
+                      ? '该版本没有可用的 Windows 安装包'
+                      : '该版本没有可用的 Android APK',
                   detail: '可打开 Release 页面查看全部资产。',
                 ),
               ],
@@ -145,7 +153,9 @@ class UpdateSettingsCard extends ConsumerWidget {
                         const SizedBox(width: 6),
                         Expanded(
                           child: Text(
-                            '下载完成，可打开 Release 页面手动安装',
+                            Platform.isWindows
+                                ? '下载完成，点击「立即安装」启动安装向导'
+                                : '下载完成，可打开 Release 页面手动安装',
                             style: theme.textTheme.bodyMedium,
                           ),
                         ),
@@ -166,9 +176,15 @@ class UpdateSettingsCard extends ConsumerWidget {
             Wrap(
               spacing: 8,
               runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 FilledButton.tonalIcon(
                   key: const ValueKey('update-check-button'),
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size(156, 40),
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
                   onPressed: configured && !state.isBusy
                       ? () => controller.checkForUpdate(userInitiated: true)
                       : null,
@@ -181,15 +197,25 @@ class UpdateSettingsCard extends ConsumerWidget {
                     state.status != AppUpdateStatus.ready)
                   FilledButton.icon(
                     key: const ValueKey('update-download-button'),
+                    style: FilledButton.styleFrom(
+                      minimumSize: const Size(156, 40),
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
                     onPressed: state.isBusy
                         ? null
                         : () => _downloadAndPrompt(context, ref),
                     icon: const Icon(Icons.download_outlined, size: 18),
-                    label: const Text('下载 APK'),
+                    label: Text(Platform.isWindows ? '下载安装包' : '下载 APK'),
                   ),
                 if (state.release != null)
                   OutlinedButton.icon(
                     key: const ValueKey('update-open-release-button'),
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size(156, 40),
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
                     onPressed: () => controller.openReleasePage(),
                     icon: const Icon(Icons.open_in_new, size: 18),
                     label: const Text('打开 Release 页面'),
@@ -197,12 +223,22 @@ class UpdateSettingsCard extends ConsumerWidget {
                 if (state.filePath != null)
                   FilledButton.icon(
                     key: const ValueKey('update-install-button'),
+                    style: FilledButton.styleFrom(
+                      minimumSize: const Size(156, 40),
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
                     onPressed: state.isBusy ? null : () => _install(context, ref),
                     icon: const Icon(Icons.install_desktop_outlined, size: 18),
                     label: const Text('立即安装'),
                   ),
                 OutlinedButton.icon(
                   key: const ValueKey('update-clear-cache-button'),
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(156, 40),
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
                   onPressed: state.isBusy
                       ? null
                       : () async {
@@ -260,6 +296,23 @@ class UpdateSettingsCard extends ConsumerWidget {
     final path = ref.read(appUpdateControllerProvider).filePath;
     if (path == null || path.isEmpty) {
       _snack(context, '安装包不存在，请重新下载');
+      return;
+    }
+    if (Platform.isWindows) {
+      final file = File(path);
+      if (!await file.exists()) {
+        if (context.mounted) {
+          _snack(context, '安装包不存在，请重新下载');
+        }
+        return;
+      }
+      try {
+        await Process.start(path, const [], mode: ProcessStartMode.detached);
+      } catch (_) {
+        if (context.mounted) {
+          _snack(context, '无法启动安装程序，请稍后重试');
+        }
+      }
       return;
     }
     final installer = ref.read(apkInstallerProvider);

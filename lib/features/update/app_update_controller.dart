@@ -103,6 +103,9 @@ class AppUpdateController extends Notifier<AppUpdateState> {
         );
         return;
       }
+      final asset = Platform.isWindows
+          ? release.windowsSetupAsset
+          : release.androidApkAsset;
       _update(
         (current) => current.copyWith(
           status: AppUpdateStatus.available,
@@ -110,8 +113,8 @@ class AppUpdateController extends Notifier<AppUpdateState> {
           latestVersion: release.version,
           release: release,
           releaseNotes: release.notesSummary,
-          assetName: release.androidApkAsset?.name,
-          clearAssetName: release.androidApkAsset == null,
+          assetName: asset?.name,
+          clearAssetName: asset == null,
           clearFilePath: true,
           clearDownloadProgress: true,
           clearTotalBytes: true,
@@ -163,12 +166,15 @@ class AppUpdateController extends Notifier<AppUpdateState> {
           );
         },
       );
+      final asset = Platform.isWindows
+          ? release.windowsSetupAsset
+          : release.androidApkAsset;
       _update(
         (current) => current.copyWith(
           status: AppUpdateStatus.ready,
           filePath: result.filePath,
           clearFilePath: result.filePath == null,
-          assetName: release.androidApkAsset?.name,
+          assetName: asset?.name,
           downloadProgress: 1,
           releaseNotes: release.notesSummary,
           clearError: true,
