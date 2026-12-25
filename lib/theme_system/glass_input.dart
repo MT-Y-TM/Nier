@@ -165,6 +165,15 @@ class _WallpaperGlassBackdrop extends ChangeNotifier implements KyantBackdrop {
     });
   }
 
+  /// 强制触发一次几何重算，确保模态弹窗/底部抽屉滑动时玻璃折射实时跟随位置。
+  void markNeedsGeometrySync() {
+    if (!enabled || _disposed) return;
+    if (image == null && _boundary != null) {
+      _scheduleCapture();
+    }
+    notifyListeners();
+  }
+
   void invalidateGeometry() {
     // 滚动改变的是使用方变换而非壁纸像素，只需重绘使用方；
     // 整窗 GPU 回读只在焦点、尺寸或背景变化时进行。
@@ -257,28 +266,75 @@ class LiquidGlassInput extends StatelessWidget {
         selectionColor: foreground.withValues(alpha: 0.2),
       ),
     );
-    return KyantGlass(
-      radius: settings.radius,
-      blur: parameters.blur,
-      refractionHeight: parameters.refractionHeight,
-      refractionAmount: parameters.refractionAmount,
-      dispersion: parameters.dispersion,
-      highlight: parameters.highlight,
-      pipeline: KyantPipeline.explicit,
-      tint: tint,
-      child: Theme(
-        data: inputTheme,
-        child: DefaultTextStyle.merge(
-          style: TextStyle(color: foreground, shadows: const []),
-          // 浮动标签会超出输入框边框，这里保留内边距避免被玻璃裁切。
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(8, 14, 8, 8),
-            child: child,
+    return _ModalRouteGlassSync(
+      child: KyantGlass(
+        radius: settings.radius,
+        blur: parameters.blur,
+        refractionHeight: parameters.refractionHeight,
+        refractionAmount: parameters.refractionAmount,
+        dispersion: parameters.dispersion,
+        highlight: parameters.highlight,
+        pipeline: KyantGlass.supportsLiveRefraction
+            ? KyantPipeline.composed
+            : KyantPipeline.explicit,
+        tint: tint,
+        child: Theme(
+          data: inputTheme,
+          child: DefaultTextStyle.merge(
+            style: TextStyle(color: foreground, shadows: const []),
+            // 浮动标签会超出输入框边框，这里保留内边距避免被玻璃裁切。
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(8, 14, 8, 8),
+              child: child,
+            ),
           ),
         ),
       ),
     );
   }
+}
+
+/// 监听所属路由的进入/退出动画，让模态弹窗与底部抽屉里的液态玻璃
+/// 在滑动过程中逐帧同步几何位置并实时折射，避免先空后冻住。
+class _ModalRouteGlassSync extends StatefulWidget {
+  const _ModalRouteGlassSync({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_ModalRouteGlassSync> createState() => _ModalRouteGlassSyncState();
+}
+
+class _ModalRouteGlassSyncState extends State<_ModalRouteGlassSync> {
+  Animation<double>? _routeAnimation;
+  _WallpaperGlassBackdrop? _backdrop;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final nextAnim = ModalRoute.of(context)?.animation;
+    final scope = KyantBackdropScope.maybeOf(context);
+    _backdrop = scope is _WallpaperGlassBackdrop ? scope : null;
+    if (nextAnim != _routeAnimation) {
+      _routeAnimation?.removeListener(_onRouteTick);
+      _routeAnimation = nextAnim;
+      _routeAnimation?.addListener(_onRouteTick);
+    }
+    _onRouteTick();
+  }
+
+  void _onRouteTick() {
+    _backdrop?.markNeedsGeometrySync();
+  }
+
+  @override
+  void dispose() {
+    _routeAnimation?.removeListener(_onRouteTick);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }
 
 /// 应用内通用的液态玻璃输入框。

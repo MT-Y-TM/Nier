@@ -16,6 +16,7 @@ import '../../services/rule_search_replace.dart';
 import '../../services/rule_validator.dart';
 import '../../services/runtime_actions.dart';
 import '../../ui/app_layout.dart';
+import '../../ui/smooth_scroll.dart';
 import 'override_providers.dart';
 import 'rule_editing_controller.dart';
 
@@ -382,25 +383,31 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
               : TabBarView(
                   controller: _tabController,
                   children: [
-                    _buildRulesTab(),
-                    _buildYamlTab(
-                      title: 'DNS 覆写',
-                      controller: _dnsCtrl,
-                      template: 'nameserver:\n  - 8.8.8.8\nenhanced-mode: fake-ip\n',
+                    SmoothScrollScope(child: _buildRulesTab()),
+                    SmoothScrollScope(
+                      child: _buildYamlTab(
+                        title: 'DNS 覆写',
+                        controller: _dnsCtrl,
+                        template: 'nameserver:\n  - 8.8.8.8\nenhanced-mode: fake-ip\n',
+                      ),
                     ),
-                    _buildGroupsTab(),
-                    _buildTunTab(),
-                    _buildYamlTab(
-                      title: '通用参数覆写',
-                      controller: _generalCtrl,
-                      template: 'log-level: debug\nipv6: false\nunified-delay: true\n',
+                    SmoothScrollScope(child: _buildGroupsTab()),
+                    SmoothScrollScope(child: _buildTunTab()),
+                    SmoothScrollScope(
+                      child: _buildYamlTab(
+                        title: '通用参数覆写',
+                        controller: _generalCtrl,
+                        template: 'log-level: debug\nipv6: false\nunified-delay: true\n',
+                      ),
                     ),
-                    _buildYamlTab(
-                      title: '自定义字段',
-                      controller: _customCtrl,
-                      template: 'sniffer:\n  enable: true\n  sniff:\n    TLS:\n      ports: [443]\n',
+                    SmoothScrollScope(
+                      child: _buildYamlTab(
+                        title: '自定义字段',
+                        controller: _customCtrl,
+                        template: 'sniffer:\n  enable: true\n  sniff:\n    TLS:\n      ports: [443]\n',
+                      ),
                     ),
-                    _buildPreviewTab(),
+                    SmoothScrollScope(child: _buildPreviewTab()),
                   ],
                 ),
     );

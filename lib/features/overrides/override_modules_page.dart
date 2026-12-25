@@ -8,6 +8,7 @@ import '../../services/override_store.dart';
 import '../../services/profile_store.dart';
 import '../../services/runtime_actions.dart';
 import '../../ui/app_layout.dart';
+import '../../ui/fancy_motion.dart';
 import 'override_module_editor_page.dart';
 import 'override_providers.dart';
 
@@ -59,11 +60,17 @@ class OverrideModulesPage extends ConsumerWidget {
                   padding: AppLayout.pagePadding(context, top: 4),
                   children: [
                     for (var index = 0; index < modules.length; index++) ...[
-                      _ModuleCard(
-                        module: modules[index],
+                      FancyReveal(
                         index: index,
-                        total: modules.length,
-                        profiles: profiles,
+                        child: JellyTap(
+                          pressedScale: 0.98,
+                          child: _ModuleCard(
+                            module: modules[index],
+                            index: index,
+                            total: modules.length,
+                            profiles: profiles,
+                          ),
+                        ),
                       ),
                       const SizedBox(height: 10),
                     ],

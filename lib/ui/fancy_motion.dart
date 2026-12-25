@@ -33,23 +33,35 @@ class JellyMotion {
   );
 
   /// 通用空间弹簧曲线（用于 `AnimatedSize` / `AnimatedRotation` / 转场）。
-  static const Curve spatialCurve = SpringCurve(defaultSpatial);
+  /// 使用足够长的物理采样窗口避免末端 t=1 处产生突跳（顿挫）。
+  static const Curve spatialCurve = SpringCurve(
+    defaultSpatial,
+    durationSeconds: 0.75,
+  );
 
-  /// 果冻回弹弹簧曲线（用于弹窗/入场缩放等需要明显 Q 弹感的场景）。
-  static const Curve bouncyCurve = SpringCurve(bouncySpring);
+  /// 果冻回弹弹簧曲线（用于弹窗/按压等需要明显 Q 弹感的场景）。
+  static const Curve bouncyCurve = SpringCurve(
+    bouncySpring,
+    durationSeconds: 0.85,
+  );
 
   /// 无过冲效果曲线（用于淡入/淡出/颜色过渡）。
-  static const Curve effectsCurve = SpringCurve(effectsSpring);
+  static const Curve effectsCurve = SpringCurve(
+    effectsSpring,
+    durationSeconds: 0.6,
+  );
 
-  static const Duration spatialDuration = Duration(milliseconds: 460);
-  static const Duration tabDuration = Duration(milliseconds: 380);
-  static const Duration dialogDuration = Duration(milliseconds: 420);
-  static const Duration expandDuration = Duration(milliseconds: 420);
+  static const Duration spatialDuration = Duration(milliseconds: 300);
+  static const Duration tabDuration = Duration(milliseconds: 260);
+  static const Duration dialogDuration = Duration(milliseconds: 340);
+  static const Duration expandDuration = Duration(milliseconds: 320);
 }
 
 /// 将 [SpringDescription] 封装为 [Curve]，供任意隐式动画或 `CurvedAnimation` 使用。
+///
+/// 通过足够长的物理采样窗口并在末端 5% 平滑收敛到 `1.0`，避免 `t == 1.0` 时突然跳变产生顿挫。
 class SpringCurve extends Curve {
-  const SpringCurve(this.description, {this.durationSeconds = 0.5});
+  const SpringCurve(this.description, {this.durationSeconds = 0.75});
 
   final SpringDescription description;
   final double durationSeconds;
@@ -59,7 +71,12 @@ class SpringCurve extends Curve {
     if (t <= 0) return 0;
     if (t >= 1) return 1;
     final simulation = SpringSimulation(description, 0, 1, 0);
-    return simulation.x(t * durationSeconds);
+    final raw = simulation.x(t * durationSeconds);
+    if (t > 0.92) {
+      final settle = (t - 0.92) / 0.08;
+      return raw + (1.0 - raw) * settle;
+    }
+    return raw;
   }
 }
 
@@ -104,7 +121,7 @@ class FancyPageTransitionsBuilder extends PageTransitionsBuilder {
     }
     final spatial = CurvedAnimation(
       parent: animation,
-      curve: JellyMotion.spatialCurve,
+      curve: Curves.easeOutCubic,
       reverseCurve: Curves.easeInCubic,
     );
     final fade = CurvedAnimation(
@@ -116,13 +133,10 @@ class FancyPageTransitionsBuilder extends PageTransitionsBuilder {
       opacity: Tween<double>(begin: 0, end: 1).animate(fade),
       child: SlideTransition(
         position: Tween<Offset>(
-          begin: const Offset(0, 0.04),
+          begin: const Offset(0, 0.03),
           end: Offset.zero,
         ).animate(spatial),
-        child: ScaleTransition(
-          scale: Tween<double>(begin: 0.96, end: 1).animate(spatial),
-          child: child,
-        ),
+        child: child,
       ),
     );
   }
@@ -158,12 +172,8 @@ class _FancyRevealState extends ConsumerState<FancyReveal>
     curve: JellyMotion.spatialCurve,
   );
   late final Animation<Offset> _slide = Tween<Offset>(
-    begin: const Offset(0, 0.06),
+    begin: const Offset(0, 0.05),
     end: Offset.zero,
-  ).animate(_spatial);
-  late final Animation<double> _scale = Tween<double>(
-    begin: 0.96,
-    end: 1,
   ).animate(_spatial);
 
   @override
@@ -208,7 +218,7 @@ class _FancyRevealState extends ConsumerState<FancyReveal>
       opacity: _fade,
       child: SlideTransition(
         position: _slide,
-        child: ScaleTransition(scale: _scale, child: widget.child),
+        child: widget.child,
       ),
     );
   }
@@ -365,14 +375,10 @@ class _JellyTabTransitionState extends ConsumerState<JellyTabTransition>
                 opacity: _fade,
                 child: SlideTransition(
                   position: Tween<Offset>(
-                    begin: const Offset(0, 0.025),
+                    begin: const Offset(0, 0.02),
                     end: Offset.zero,
                   ).animate(_spatial),
-                  child: ScaleTransition(
-                    scale: Tween<double>(begin: 0.98, end: 1.0)
-                        .animate(_spatial),
-                    child: widget.child,
-                  ),
+                  child: widget.child,
                 ),
               ),
       ),

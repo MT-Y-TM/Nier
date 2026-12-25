@@ -96,55 +96,61 @@ class _ProxiesPageState extends ConsumerState<ProxiesPage> {
           return ListView(
             padding: AppLayout.pagePadding(context, top: 12),
             children: [
-              Row(
-                children: [
-                  Text(
-                    '代理组',
-                    style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700),
-                  ),
-                  const Spacer(),
-                  IconButton(
-                    tooltip: grid ? '切换为单列' : '切换为双列',
-                    onPressed: () => ref.read(proxyViewSettingsProvider.notifier).setGrid(!grid),
-                    icon: Icon(grid ? Icons.view_list_outlined : Icons.grid_view_outlined),
-                  ),
-                  PopupMenuButton<ProxyNodeSort>(
-                    tooltip: '节点排序',
-                    icon: const Icon(Icons.sort),
-                    initialValue: sort,
-                    onSelected: (value) => ref.read(proxyViewSettingsProvider.notifier).setSort(value),
-                    itemBuilder: (context) => [
-                      for (final value in ProxyNodeSort.values)
-                        PopupMenuItem<ProxyNodeSort>(
-                          value: value,
-                          child: Row(
-                            children: [
-                              Expanded(child: Text(value.label)),
-                              if (value == sort) const Icon(Icons.check, size: 18),
-                            ],
+              FancyReveal(
+                index: 0,
+                child: Row(
+                  children: [
+                    Text(
+                      '代理组',
+                      style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700),
+                    ),
+                    const Spacer(),
+                    IconButton(
+                      tooltip: grid ? '切换为单列' : '切换为多列',
+                      onPressed: () => ref.read(proxyViewSettingsProvider.notifier).setGrid(!grid),
+                      icon: Icon(grid ? Icons.view_list_outlined : Icons.grid_view_outlined),
+                    ),
+                    PopupMenuButton<ProxyNodeSort>(
+                      tooltip: '节点排序',
+                      icon: const Icon(Icons.sort),
+                      initialValue: sort,
+                      onSelected: (value) => ref.read(proxyViewSettingsProvider.notifier).setSort(value),
+                      itemBuilder: (context) => [
+                        for (final value in ProxyNodeSort.values)
+                          PopupMenuItem<ProxyNodeSort>(
+                            value: value,
+                            child: Row(
+                              children: [
+                                Expanded(child: Text(value.label)),
+                                if (value == sort) const Icon(Icons.check, size: 18),
+                              ],
+                            ),
                           ),
-                        ),
-                    ],
-                  ),
-                  TextButton.icon(
-                    onPressed: healthCheck.running
-                        ? null
-                        : () => ref
-                            .read(healthCheckControllerProvider.notifier)
-                            .run(initialGroups: groups),
-                    icon: testingAll
-                        ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
-                        : const Icon(Icons.speed, size: 18),
-                    label: Text(testingAll ? '测速中' : '测延迟'),
-                  ),
-                ],
+                      ],
+                    ),
+                    TextButton.icon(
+                      onPressed: healthCheck.running
+                          ? null
+                          : () => ref
+                              .read(healthCheckControllerProvider.notifier)
+                              .run(initialGroups: groups),
+                      icon: testingAll
+                          ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                          : const Icon(Icons.speed, size: 18),
+                      label: Text(testingAll ? '测速中' : '测延迟'),
+                    ),
+                  ],
+                ),
               ),
               const SizedBox(height: 6),
-              _ModeHint(mode: mode, matchTarget: matchTarget, effective: effective),
+              FancyReveal(
+                index: 1,
+                child: _ModeHint(mode: mode, matchTarget: matchTarget, effective: effective),
+              ),
               const SizedBox(height: 14),
               for (var i = 0; i < ordered.length; i++) ...[
                 FancyReveal(
-                  index: i,
+                  index: i + 2,
                   child: _GroupCard(
                     key: ValueKey(ordered[i].name),
                     group: ordered[i],
@@ -463,7 +469,8 @@ class _GroupCardState extends ConsumerState<_GroupCard> {
     return LayoutBuilder(
       builder: (context, constraints) {
         const spacing = 8.0;
-        final width = (constraints.maxWidth - spacing) / 2;
+        final cols = (constraints.maxWidth / 240).floor().clamp(2, 6);
+        final width = (constraints.maxWidth - spacing * (cols - 1)) / cols;
         return Wrap(
           spacing: spacing,
           runSpacing: spacing,

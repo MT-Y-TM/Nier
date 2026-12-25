@@ -5,6 +5,7 @@ import '../../core/models.dart';
 import '../../providers.dart';
 import '../../theme_system/theme_system.dart';
 import '../../ui/app_layout.dart';
+import '../../ui/fancy_motion.dart';
 
 /// 日志页：实时显示内核日志，支持级别过滤与关键字搜索。
 class LogsPage extends ConsumerStatefulWidget {
@@ -48,60 +49,69 @@ class _LogsPageState extends ConsumerState<LogsPage> {
 
     return Column(
       children: [
-        Padding(
-          padding: AppLayout.pagePadding(context, top: 16, bottom: 8),
-          child: Row(
-            children: [
-              Text('日志', style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700)),
-              const Spacer(),
-              IconButton(
-                onPressed: () => ref.read(coreControllerProvider.notifier).clearLogs(),
-                icon: const Icon(Icons.delete_sweep_outlined),
-                tooltip: '清空',
-              ),
-            ],
+        FancyReveal(
+          index: 0,
+          child: Padding(
+            padding: AppLayout.pagePadding(context, top: 16, bottom: 8),
+            child: Row(
+              children: [
+                Text('日志', style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700)),
+                const Spacer(),
+                IconButton(
+                  onPressed: () => ref.read(coreControllerProvider.notifier).clearLogs(),
+                  icon: const Icon(Icons.delete_sweep_outlined),
+                  tooltip: '清空',
+                ),
+              ],
+            ),
           ),
         ),
-        Padding(
-          padding: EdgeInsets.symmetric(horizontal: AppLayout.horizontalInset(context)),
-          child: GlassTextField(
-            controller: _searchCtrl,
-            onChanged: (value) => setState(() => _query = value),
-            textInputAction: TextInputAction.search,
-            decoration: InputDecoration(
-              isDense: true,
-              hintText: '搜索日志内容',
-              prefixIcon: const Icon(Icons.search, size: 20),
-              suffixIcon: _query.isEmpty
-                  ? null
-                  : IconButton(
-                      tooltip: '清除搜索',
-                      onPressed: () {
-                        _searchCtrl.clear();
-                        setState(() => _query = '');
-                      },
-                      icon: const Icon(Icons.close, size: 18),
-                    ),
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-                borderSide: BorderSide(color: theme.colorScheme.outlineVariant),
+        FancyReveal(
+          index: 1,
+          child: Padding(
+            padding: EdgeInsets.symmetric(horizontal: AppLayout.horizontalInset(context)),
+            child: GlassTextField(
+              controller: _searchCtrl,
+              onChanged: (value) => setState(() => _query = value),
+              textInputAction: TextInputAction.search,
+              decoration: InputDecoration(
+                isDense: true,
+                hintText: '搜索日志内容',
+                prefixIcon: const Icon(Icons.search, size: 20),
+                suffixIcon: _query.isEmpty
+                    ? null
+                    : IconButton(
+                        tooltip: '清除搜索',
+                        onPressed: () {
+                          _searchCtrl.clear();
+                          setState(() => _query = '');
+                        },
+                        icon: const Icon(Icons.close, size: 18),
+                      ),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: BorderSide(color: theme.colorScheme.outlineVariant),
+                ),
               ),
             ),
           ),
         ),
         const SizedBox(height: 8),
-        Padding(
-          padding: EdgeInsets.symmetric(horizontal: AppLayout.horizontalInset(context)),
-          child: Wrap(
-            spacing: 8,
-            children: [
-              for (var i = 0; i < 4; i++)
-                ChoiceChip(
-                  label: Text(const ['全部', '信息', '警告', '错误'][i]),
-                  selected: _filter == i,
-                  onSelected: (_) => setState(() => _filter = i),
-                ),
-            ],
+        FancyReveal(
+          index: 2,
+          child: Padding(
+            padding: EdgeInsets.symmetric(horizontal: AppLayout.horizontalInset(context)),
+            child: Wrap(
+              spacing: 8,
+              children: [
+                for (var i = 0; i < 4; i++)
+                  ChoiceChip(
+                    label: Text(const ['全部', '信息', '警告', '错误'][i]),
+                    selected: _filter == i,
+                    onSelected: (_) => setState(() => _filter = i),
+                  ),
+              ],
+            ),
           ),
         ),
         const SizedBox(height: 8),

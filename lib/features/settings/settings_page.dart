@@ -5,6 +5,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../services/app_routing_settings.dart';
 import '../../ui/app_layout.dart';
+import '../../ui/fancy_motion.dart';
+import '../../ui/smooth_scroll.dart';
 import 'about_page.dart';
 import 'advanced_features_page.dart';
 import 'app_routing_page.dart';
@@ -23,68 +25,83 @@ class SettingsPage extends ConsumerWidget {
     final routing = ref.watch(appRoutingSettingsProvider);
     final isWindows = Platform.isWindows;
 
+    final entries = <Widget>[
+      _SettingsEntryCard(
+        icon: Icons.palette_outlined,
+        title: '主题与外观',
+        onTap: () => _push(context, const ThemeSettingsPage()),
+      ),
+      if (!isWindows)
+        _SettingsEntryCard(
+          icon: Icons.apps,
+          title: '应用分流',
+          subtitle: routing.mode == AppRoutingMode.off
+              ? null
+              : '${routing.mode.label} · ${routing.packages.length} 个',
+          onTap: () => _push(context, const AppRoutingPage()),
+        ),
+      if (isWindows)
+        _SettingsEntryCard(
+          icon: Icons.desktop_windows_outlined,
+          title: '后台与启动',
+          subtitle: '后台运行、系统托盘与开机自启动',
+          onTap: () => _push(context, const WindowsIntegrationPage()),
+        ),
+      _SettingsEntryCard(
+        icon: Icons.memory,
+        title: '内核设置',
+        subtitle: '混合 / SOCKS / HTTP 端口',
+        onTap: () => _push(context, const KernelSettingsPage()),
+      ),
+      _SettingsEntryCard(
+        icon: Icons.folder_copy_outlined,
+        title: '外部资源',
+        subtitle: 'GeoSite / GeoIP 数据更新与恢复',
+        onTap: () => _push(context, const ExternalResourcesPage()),
+      ),
+      _SettingsEntryCard(
+        icon: Icons.tune,
+        title: '高级功能',
+        onTap: () => _push(context, const AdvancedFeaturesPage()),
+      ),
+      _SettingsEntryCard(
+        icon: Icons.info_outline,
+        title: '关于',
+        onTap: () => _push(context, const AboutPage()),
+      ),
+    ];
+
     return ListView(
       padding: AppLayout.pagePadding(context),
       children: [
-        Text('设置', style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700)),
+        FancyReveal(
+          index: 0,
+          child: Text(
+            '设置',
+            style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700),
+          ),
+        ),
         const SizedBox(height: 16),
-        _SettingsEntryCard(
-          icon: Icons.palette_outlined,
-          title: '主题与外观',
-          onTap: () => _push(context, const ThemeSettingsPage()),
-        ),
-        if (!isWindows) ...[
-          const SizedBox(height: 10),
-          _SettingsEntryCard(
-            icon: Icons.apps,
-            title: '应用分流',
-            subtitle: routing.mode == AppRoutingMode.off
-                ? null
-                : '${routing.mode.label} · ${routing.packages.length} 个',
-            onTap: () => _push(context, const AppRoutingPage()),
+        for (var i = 0; i < entries.length; i++) ...[
+          FancyReveal(
+            index: i + 1,
+            child: JellyTap(
+              pressedScale: 0.97,
+              child: entries[i],
+            ),
           ),
+          if (i < entries.length - 1) const SizedBox(height: 10),
         ],
-        if (isWindows) ...[
-          const SizedBox(height: 10),
-          _SettingsEntryCard(
-            icon: Icons.desktop_windows_outlined,
-            title: '后台与启动',
-            subtitle: '后台运行、系统托盘与开机自启动',
-            onTap: () => _push(context, const WindowsIntegrationPage()),
-          ),
-        ],
-        const SizedBox(height: 10),
-        _SettingsEntryCard(
-          icon: Icons.memory,
-          title: '内核设置',
-          subtitle: '混合 / SOCKS / HTTP 端口',
-          onTap: () => _push(context, const KernelSettingsPage()),
-        ),
-        const SizedBox(height: 10),
-        _SettingsEntryCard(
-          icon: Icons.folder_copy_outlined,
-          title: '外部资源',
-          subtitle: 'GeoSite / GeoIP 数据更新与恢复',
-          onTap: () => _push(context, const ExternalResourcesPage()),
-        ),
-        const SizedBox(height: 10),
-        _SettingsEntryCard(
-          icon: Icons.tune,
-          title: '高级功能',
-          onTap: () => _push(context, const AdvancedFeaturesPage()),
-        ),
-        const SizedBox(height: 10),
-        _SettingsEntryCard(
-          icon: Icons.info_outline,
-          title: '关于',
-          onTap: () => _push(context, const AboutPage()),
-        ),
       ],
     );
   }
 
   static void _push(BuildContext context, Widget page) {
-    Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => SmoothScrollScope(child: page),
+      ),
+    );
   }
 }
 

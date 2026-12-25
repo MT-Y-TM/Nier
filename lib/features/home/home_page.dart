@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:kyant_glass/kyant_glass.dart';
 
 import '../../core/effective_node.dart';
 import '../../core/models.dart';
@@ -503,12 +504,46 @@ class _ModeSelector extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return SegmentedButton<ProxyMode>(
-      segments: ProxyMode.values
-          .map((m) => ButtonSegment<ProxyMode>(value: m, label: Text(m.label)))
-          .toList(),
-      selected: {mode},
-      onSelectionChanged: enabled ? (values) => onChanged(values.first) : null,
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final dark = theme.brightness == Brightness.dark;
+    final selectedIndex = ProxyMode.values.indexOf(mode).clamp(0, ProxyMode.values.length - 1);
+    final tint = (dark ? const Color(0xFF172028) : Colors.white)
+        .withValues(alpha: dark ? 0.42 : 0.62);
+
+    return IgnorePointer(
+      ignoring: !enabled,
+      child: Opacity(
+        opacity: enabled ? 1.0 : 0.55,
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final width = constraints.maxWidth.isFinite
+                ? constraints.maxWidth
+                : 320.0;
+            return Center(
+              child: LiquidBottomTabs(
+                width: width.clamp(220.0, 520.0),
+                height: 46,
+                fontSize: 13.5,
+                selected: selectedIndex,
+                tint: tint,
+                accent: scheme.primary,
+                foreground: scheme.onSurface,
+                backdrop: KyantBackdropScope.maybeOf(context),
+                tabs: [
+                  for (final m in ProxyMode.values)
+                    KyantTab(label: m.label),
+                ],
+                onChanged: (index) {
+                  if (index >= 0 && index < ProxyMode.values.length) {
+                    onChanged(ProxyMode.values[index]);
+                  }
+                },
+              ),
+            );
+          },
+        ),
+      ),
     );
   }
 }

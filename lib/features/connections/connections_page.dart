@@ -7,6 +7,7 @@ import '../../core/models.dart';
 import '../../providers.dart';
 import '../../theme_system/theme_system.dart';
 import '../../ui/app_layout.dart';
+import '../../ui/fancy_motion.dart';
 
 /// 连接排序字段。
 enum ConnectionSortField {
@@ -140,141 +141,157 @@ class _ConnectionsPageState extends ConsumerState<ConnectionsPage> {
     final connections = _sorted(
       allConnections.where((conn) => conn.matchesSearch(_query)).toList(),
     );
-    return RefreshIndicator(
-      onRefresh: _refresh,
-      child: ListView(
-        padding: AppLayout.pagePadding(context),
-        children: [
-          Row(
+    return Column(
+      children: [
+        Padding(
+          padding: AppLayout.pagePadding(context, top: 16, bottom: 8),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('连接', style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700)),
-              const SizedBox(width: 8),
-              Text('${connections.length}', style: theme.textTheme.bodyMedium),
-              const Spacer(),
-              TextButton.icon(
-                onPressed: () async {
-                  await ref.read(bridgeProvider).closeAllConnections();
-                  await _refresh();
-                },
-                icon: const Icon(Icons.clear_all, size: 18),
-                label: const Text('全部断开'),
+              Row(
+                children: [
+                  Text('连接', style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700)),
+                  const SizedBox(width: 8),
+                  Text('${connections.length}', style: theme.textTheme.bodyMedium),
+                  const Spacer(),
+                  TextButton.icon(
+                    onPressed: () async {
+                      await ref.read(bridgeProvider).closeAllConnections();
+                      await _refresh();
+                    },
+                    icon: const Icon(Icons.clear_all, size: 18),
+                    label: const Text('全部断开'),
+                  ),
+                ],
               ),
-            ],
-          ),
-          const SizedBox(height: 4),
-          Text(
-            '上传 ${TrafficInfo.formatBytes(_snapshot.uploadTotal)} · 下载 ${TrafficInfo.formatBytes(_snapshot.downloadTotal)} · 内存 ${TrafficInfo.formatBytes(_snapshot.memory)}',
-            style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-          ),
-          const SizedBox(height: 8),
-          GlassTextField(
-            controller: _searchCtrl,
-            onChanged: (value) => setState(() => _query = value),
-            textInputAction: TextInputAction.search,
-            decoration: InputDecoration(
-              isDense: true,
-              hintText: '搜索连接（域名 / IP / 规则 / 链路）',
-              prefixIcon: const Icon(Icons.search, size: 20),
-              suffixIcon: _query.isEmpty
-                  ? null
-                  : IconButton(
-                      tooltip: '清除搜索',
-                      onPressed: () {
-                        _searchCtrl.clear();
-                        setState(() => _query = '');
-                      },
-                      icon: const Icon(Icons.close, size: 18),
-                    ),
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-                borderSide: BorderSide(color: theme.colorScheme.outlineVariant),
+              const SizedBox(height: 4),
+              Text(
+                '上传 ${TrafficInfo.formatBytes(_snapshot.uploadTotal)} · 下载 ${TrafficInfo.formatBytes(_snapshot.downloadTotal)} · 内存 ${TrafficInfo.formatBytes(_snapshot.memory)}',
+                style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
               ),
-            ),
-          ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              PopupMenuButton<ConnectionSortField>(
-                tooltip: '排序条件',
-                initialValue: _sortField,
-                onSelected: (value) => setState(() => _sortField = value),
-                itemBuilder: (context) => [
-                  for (final value in ConnectionSortField.values)
-                    PopupMenuItem<ConnectionSortField>(
-                      value: value,
+              const SizedBox(height: 8),
+              GlassTextField(
+                controller: _searchCtrl,
+                onChanged: (value) => setState(() => _query = value),
+                textInputAction: TextInputAction.search,
+                decoration: InputDecoration(
+                  isDense: true,
+                  hintText: '搜索连接（域名 / IP / 规则 / 链路）',
+                  prefixIcon: const Icon(Icons.search, size: 20),
+                  suffixIcon: _query.isEmpty
+                      ? null
+                      : IconButton(
+                          tooltip: '清除搜索',
+                          onPressed: () {
+                            _searchCtrl.clear();
+                            setState(() => _query = '');
+                          },
+                          icon: const Icon(Icons.close, size: 18),
+                        ),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: BorderSide(color: theme.colorScheme.outlineVariant),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  PopupMenuButton<ConnectionSortField>(
+                    tooltip: '排序条件',
+                    initialValue: _sortField,
+                    onSelected: (value) => setState(() => _sortField = value),
+                    itemBuilder: (context) => [
+                      for (final value in ConnectionSortField.values)
+                        PopupMenuItem<ConnectionSortField>(
+                          value: value,
+                          child: Row(
+                            children: [
+                              Expanded(child: Text(value.label)),
+                              if (value == _sortField) const Icon(Icons.check, size: 18),
+                            ],
+                          ),
+                        ),
+                    ],
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.6),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
                       child: Row(
+                        mainAxisSize: MainAxisSize.min,
                         children: [
-                          Expanded(child: Text(value.label)),
-                          if (value == _sortField) const Icon(Icons.check, size: 18),
+                          const Icon(Icons.sort, size: 18),
+                          const SizedBox(width: 6),
+                          Text('按 ${_sortField.label}', style: theme.textTheme.bodySmall),
+                          const Icon(Icons.arrow_drop_down, size: 18),
                         ],
                       ),
                     ),
+                  ),
+                  const SizedBox(width: 8),
+                  InkWell(
+                    borderRadius: BorderRadius.circular(10),
+                    onTap: () => setState(() => _sortAscending = !_sortAscending),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.6),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            _sortAscending ? Icons.arrow_upward : Icons.arrow_downward,
+                            size: 16,
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            _sortAscending ? '升序' : '降序',
+                            style: theme.textTheme.bodySmall,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
                 ],
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                  decoration: BoxDecoration(
-                    color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.6),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(Icons.sort, size: 18),
-                      const SizedBox(width: 6),
-                      Text('按 ${_sortField.label}', style: theme.textTheme.bodySmall),
-                      const Icon(Icons.arrow_drop_down, size: 18),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              InkWell(
-                borderRadius: BorderRadius.circular(10),
-                onTap: () => setState(() => _sortAscending = !_sortAscending),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                  decoration: BoxDecoration(
-                    color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.6),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        _sortAscending ? Icons.arrow_upward : Icons.arrow_downward,
-                        size: 16,
-                      ),
-                      const SizedBox(width: 4),
-                      Text(
-                        _sortAscending ? '升序' : '降序',
-                        style: theme.textTheme.bodySmall,
-                      ),
-                    ],
-                  ),
-                ),
               ),
             ],
           ),
-          const SizedBox(height: 12),
-          if (allConnections.isEmpty)
-            _hint(theme, '暂无连接', '有流量经过内核时会出现连接记录')
-          else if (connections.isEmpty)
-            _hint(theme, '没有匹配的连接', '换个关键词试试，支持域名、IP、规则、链路与网络类型')
-          else
-            for (final conn in connections) ...[
-              _ConnectionTile(
-                conn: conn,
-                upSpeed: _speedUp(conn),
-                downSpeed: _speedDown(conn),
-                onClose: () async {
-                  await ref.read(bridgeProvider).closeConnection(conn.id);
-                  await _refresh();
-                },
-              ),
-              const SizedBox(height: 10),
-            ],
-        ],
-      ),
+        ),
+        Expanded(
+          child: RefreshIndicator(
+            onRefresh: _refresh,
+            child: ListView(
+              padding: AppLayout.pagePadding(context, top: 4),
+              children: [
+                if (allConnections.isEmpty)
+                  _hint(theme, '暂无连接', '有流量经过内核时会出现连接记录')
+                else if (connections.isEmpty)
+                  _hint(theme, '没有匹配的连接', '换个关键词试试，支持域名、IP、规则、链路与网络类型')
+                else
+                  for (var i = 0; i < connections.length; i++) ...[
+                    FancyReveal(
+                      index: i,
+                      child: _ConnectionTile(
+                        conn: connections[i],
+                        upSpeed: _speedUp(connections[i]),
+                        downSpeed: _speedDown(connections[i]),
+                        onClose: () async {
+                          await ref.read(bridgeProvider).closeConnection(connections[i].id);
+                          await _refresh();
+                        },
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                  ],
+              ],
+            ),
+          ),
+        ),
+      ],
     );
   }
 
