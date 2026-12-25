@@ -16,6 +16,7 @@ class McpSettingsCard extends ConsumerStatefulWidget {
 class _McpSettingsCardState extends ConsumerState<McpSettingsCard> {
   late final TextEditingController _portController;
   bool _portFocused = false;
+  bool _showHeaderValue = false;
 
   @override
   void initState() {
@@ -147,16 +148,52 @@ class _McpSettingsCardState extends ConsumerState<McpSettingsCard> {
                   ),
                   const SizedBox(height: 6),
                   Text(
-                    'Bearer Token',
+                    '连接参数（流式 HTTP / Streamable HTTP）',
                     style: theme.textTheme.labelMedium?.copyWith(
                       color: theme.colorScheme.onSurfaceVariant,
                     ),
                   ),
-                  const SizedBox(height: 4),
-                  SelectableText(
-                    settings.token,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      fontFamily: 'monospace',
+                  const SizedBox(height: 6),
+                  _CopyFieldRow(
+                    label: 'URL',
+                    value: settings.endpointUrl,
+                    onCopy: () => _copy(
+                      context,
+                      settings.endpointUrl,
+                      '已复制 MCP URL',
+                    ),
+                  ),
+                  _CopyFieldRow(
+                    label: 'Header 键',
+                    value: 'Authorization',
+                    onCopy: () => _copy(
+                      context,
+                      'Authorization',
+                      '已复制 Header 键',
+                    ),
+                  ),
+                  _CopyFieldRow(
+                    label: 'Header 值',
+                    value: _showHeaderValue
+                        ? 'Bearer ${settings.token}'
+                        : 'Bearer ••••••••••••••••',
+                    trailing: IconButton(
+                      visualDensity: VisualDensity.compact,
+                      tooltip: _showHeaderValue ? '隐藏' : '显示',
+                      onPressed: () => setState(
+                        () => _showHeaderValue = !_showHeaderValue,
+                      ),
+                      icon: Icon(
+                        _showHeaderValue
+                            ? Icons.visibility_off_outlined
+                            : Icons.visibility_outlined,
+                        size: 16,
+                      ),
+                    ),
+                    onCopy: () => _copy(
+                      context,
+                      'Bearer ${settings.token}',
+                      '已复制 Header 值（Bearer Token）',
                     ),
                   ),
                   const SizedBox(height: 12),
@@ -174,10 +211,10 @@ class _McpSettingsCardState extends ConsumerState<McpSettingsCard> {
                         onPressed: () => _copy(
                           context,
                           settings.clientConfigJson,
-                          '已复制 MCP 配置 JSON',
+                          '已复制 JSON 配置',
                         ),
                         icon: const Icon(Icons.copy, size: 18),
-                        label: const Text('复制配置'),
+                        label: const Text('复制 JSON'),
                       ),
                       OutlinedButton.icon(
                         style: OutlinedButton.styleFrom(
@@ -187,11 +224,11 @@ class _McpSettingsCardState extends ConsumerState<McpSettingsCard> {
                         ),
                         onPressed: () => _copy(
                           context,
-                          settings.token,
-                          '已复制 Bearer Token',
+                          settings.clientConfigToml,
+                          '已复制 TOML 配置',
                         ),
-                        icon: const Icon(Icons.key_outlined, size: 18),
-                        label: const Text('复制 Token'),
+                        icon: const Icon(Icons.code, size: 18),
+                        label: const Text('复制 TOML'),
                       ),
                       OutlinedButton.icon(
                         style: OutlinedButton.styleFrom(
@@ -205,7 +242,7 @@ class _McpSettingsCardState extends ConsumerState<McpSettingsCard> {
                           ScaffoldMessenger.of(context).showSnackBar(
                             const SnackBar(
                               duration: Duration(seconds: 3),
-                              content: Text('已重置 Bearer Token，请同步更新 Agent 配置'),
+                              content: Text('已重置 Bearer Token，请同步更新客户端配置'),
                             ),
                           );
                         },
@@ -225,6 +262,56 @@ class _McpSettingsCardState extends ConsumerState<McpSettingsCard> {
               ),
             ),
           ],
+        ],
+      ),
+    );
+  }
+}
+
+class _CopyFieldRow extends StatelessWidget {
+  const _CopyFieldRow({
+    required this.label,
+    required this.value,
+    required this.onCopy,
+    this.trailing,
+  });
+
+  final String label;
+  final String value;
+  final VoidCallback onCopy;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 72,
+            child: Text(
+              label,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+          Expanded(
+            child: SelectableText(
+              value,
+              style: theme.textTheme.bodySmall?.copyWith(
+                fontFamily: 'monospace',
+              ),
+            ),
+          ),
+          ?trailing,
+          IconButton(
+            visualDensity: VisualDensity.compact,
+            tooltip: '复制$label',
+            onPressed: onCopy,
+            icon: const Icon(Icons.copy_rounded, size: 16),
+          ),
         ],
       ),
     );

@@ -6,8 +6,10 @@ import 'package:package_info_plus/package_info_plus.dart';
 
 import '../core/effective_node.dart';
 import '../core/models.dart';
+import '../features/overrides/override_providers.dart';
 import '../features/proxies/proxies_providers.dart';
 import '../providers.dart';
+import 'app_performance_settings.dart';
 import 'config_composer.dart';
 import 'health_check_controller.dart';
 import 'health_check_settings.dart';
@@ -17,6 +19,7 @@ import 'mcp_settings.dart';
 import 'override_store.dart';
 import 'profile_store.dart';
 import 'proxy_selection_store.dart';
+import 'routing_templates.dart';
 import 'rule_validator.dart';
 
 /// 内置 MCP 服务运行状态。
@@ -40,6 +43,11 @@ final mcpServiceProvider =
       ref.listen<McpSettings>(mcpSettingsProvider, (previous, next) {
         unawaited(controller.syncWithSettings(previous, next));
       });
+      ref.listen<bool>(appBackgroundedProvider, (previous, next) {
+        if (previous == true && !next) {
+          controller.flushDirtyUi();
+        }
+      });
       unawaited(controller.syncWithSettings(null, ref.read(mcpSettingsProvider)));
       return controller;
     });
@@ -52,6 +60,62 @@ class McpServiceController extends StateNotifier<McpRuntimeState> {
   final Ref _ref;
   late final NierMcpServer _server;
   String? _version;
+
+  bool _dirtyOverrides = false;
+  bool _dirtyProfiles = false;
+  bool _dirtyTargets = false;
+  bool _dirtyRules = false;
+  bool _dirtyProxies = false;
+  bool _dirtyConnections = false;
+
+  void _markUiDirty({
+    bool overrides = false,
+    bool profiles = false,
+    bool targets = false,
+    bool rules = false,
+    bool proxies = false,
+    bool connections = false,
+  }) {
+    if (overrides) _dirtyOverrides = true;
+    if (profiles) _dirtyProfiles = true;
+    if (targets) _dirtyTargets = true;
+    if (rules) _dirtyRules = true;
+    if (proxies) _dirtyProxies = true;
+    if (connections) _dirtyConnections = true;
+    // UI 可见时立即刷新；后台/最小化时仅记录脏标记，恢复前台后自动补刷。
+    if (!_ref.read(appBackgroundedProvider)) {
+      flushDirtyUi();
+    }
+  }
+
+  /// 将后台期间积累的脏状态一次性同步到界面 Provider。
+  void flushDirtyUi() {
+    if (_dirtyOverrides) {
+      _dirtyOverrides = false;
+      _ref.invalidate(overrideModulesProvider);
+    }
+    if (_dirtyProfiles) {
+      _dirtyProfiles = false;
+      _ref.invalidate(profilesProvider);
+    }
+    if (_dirtyTargets) {
+      _dirtyTargets = false;
+      _ref.invalidate(ruleActionTargetsProvider);
+    }
+    if (_dirtyRules) {
+      _dirtyRules = false;
+      _ref.invalidate(rulesProvider);
+    }
+    if (_dirtyProxies) {
+      _dirtyProxies = false;
+      _ref.invalidate(proxiesProvider);
+      _ref.read(proxiesRefreshTickProvider.notifier).state++;
+    }
+    if (_dirtyConnections) {
+      _dirtyConnections = false;
+      _ref.invalidate(connectionsProvider);
+    }
+  }
 
   Future<void> syncWithSettings(McpSettings? previous, McpSettings next) async {
     if (!next.enabled) {
@@ -75,6 +139,7 @@ class McpServiceController extends StateNotifier<McpRuntimeState> {
 
     try {
       _version ??= await _readVersion();
+      _server.updateVersion(_version!);
       await _server.start(
         host: next.host,
         port: next.safePort,
@@ -102,7 +167,7 @@ class McpServiceController extends StateNotifier<McpRuntimeState> {
       final info = await PackageInfo.fromPlatform();
       return info.version;
     } catch (_) {
-      return '0.1.19';
+      return '';
     }
   }
 
@@ -320,7 +385,7 @@ class McpServiceController extends StateNotifier<McpRuntimeState> {
       return McpToolResult.error('未找到订阅 ID: $id');
     }
     await _ref.read(currentProfileIdProvider.notifier).select(target.id);
-    _ref.invalidate(profilesProvider);
+    _markUiDirty(profiles: true);
 
     final status = await _ref.read(bridgeProvider).status();
     var reloaded = false;
@@ -333,9 +398,7 @@ class McpServiceController extends StateNotifier<McpRuntimeState> {
           _ref.read(coreControllerProvider).message ?? '热重载新订阅失败',
         );
       }
-      _ref.invalidate(rulesProvider);
-      _ref.invalidate(proxiesProvider);
-      _ref.invalidate(connectionsProvider);
+      _markUiDirty(rules: true, proxies: true, connections: true, targets: true);
       reloaded = true;
     }
     return McpToolResult.ok({
@@ -387,7 +450,7 @@ class McpServiceController extends StateNotifier<McpRuntimeState> {
       final store = await ProxySelectionStore.instance();
       await store.save(profileId, group, node);
     }
-    _ref.read(proxiesRefreshTickProvider.notifier).state++;
+    _markUiDirty(proxies: true);
     return McpToolResult.ok({'ok': true, 'group': group, 'node': node});
   }
 
@@ -396,7 +459,7 @@ class McpServiceController extends StateNotifier<McpRuntimeState> {
     final group = (args['group'] as String?)?.trim() ?? '';
     if (node.isNotEmpty) {
       final delay = await _ref.read(bridgeProvider).testNodeDelay(node);
-      _ref.read(proxiesRefreshTickProvider.notifier).state++;
+      _markUiDirty(proxies: true);
       return McpToolResult.ok({
         'node': node,
         'delay': delay,
@@ -418,7 +481,7 @@ class McpServiceController extends StateNotifier<McpRuntimeState> {
     if (groups == null) {
       return const McpToolResult.error('当前已有测速任务正在进行或代理未运行');
     }
-    _ref.read(proxiesRefreshTickProvider.notifier).state++;
+    _markUiDirty(proxies: true);
     final list = group.isEmpty
         ? groups
         : groups.where((g) => g.name == group).toList();
@@ -473,9 +536,11 @@ class McpServiceController extends StateNotifier<McpRuntimeState> {
     final bridge = _ref.read(bridgeProvider);
     if (id.isNotEmpty) {
       final ok = await bridge.closeConnection(id);
+      _markUiDirty(connections: true);
       return McpToolResult.ok({'ok': ok, 'closed_id': id});
     }
     await bridge.closeAllConnections();
+    _markUiDirty(connections: true);
     return const McpToolResult.ok({'ok': true, 'closed_all': true});
   }
 
@@ -598,18 +663,22 @@ class McpServiceController extends StateNotifier<McpRuntimeState> {
     return McpToolResult.ok({
       'overrides': [
         for (final m in modules)
-          {
-            'id': m.id,
-            'name': m.name,
-            'enabled': m.enabled,
-            'global': m.global,
-            'profile_ids': [
+          () {
+            final mounted = [
               for (final p in profiles)
-                if (p.overrideIds.contains(m.id)) p.id,
-            ],
-            'updated_at': m.updatedAt.toIso8601String(),
-            if (includeContent) 'content': m.content,
-          },
+                if (p.overrideIds.contains(m.id)) p,
+            ];
+            return {
+              'id': m.id,
+              'name': m.name,
+              'enabled': m.enabled,
+              'global': m.global,
+              'profile_ids': [for (final p in mounted) p.id],
+              'profile_names': [for (final p in mounted) p.name],
+              'updated_at': m.updatedAt.toIso8601String(),
+              if (includeContent) 'content': m.content,
+            };
+          }(),
       ],
     });
   }
@@ -685,12 +754,38 @@ class McpServiceController extends StateNotifier<McpRuntimeState> {
       );
     }
 
+    final templateResult = composeTemplatesSafe(parsed.routingTemplates);
+    final generatedGroups = [
+      for (final g in templateResult.proxyGroups)
+        if (g['name'] is String) g['name'] as String,
+    ];
+
     final reloadError = apply ? await _reloadIfRunning() : null;
+    _markUiDirty(
+      overrides: true,
+      profiles: hasProfileIds,
+      targets: true,
+      rules: apply,
+      proxies: apply,
+      connections: apply,
+    );
+
+    final profileStore = await ProfileStore.instance();
+    final mountedProfiles = [
+      for (final p in await profileStore.list())
+        if (p.overrideIds.contains(module.id)) p,
+    ];
+
     if (reloadError != null) {
       return McpToolResult.error({
         'saved': true,
         'id': module.id,
         'name': module.name,
+        'profile_ids': [for (final p in mountedProfiles) p.id],
+        'profile_names': [for (final p in mountedProfiles) p.name],
+        'generated_groups': generatedGroups,
+        if (templateResult.warnings.isNotEmpty)
+          'template_warnings': templateResult.warnings,
         'reloaded': false,
         'error': reloadError,
       });
@@ -701,6 +796,11 @@ class McpServiceController extends StateNotifier<McpRuntimeState> {
       'name': module.name,
       'enabled': module.enabled,
       'global': module.global,
+      'profile_ids': [for (final p in mountedProfiles) p.id],
+      'profile_names': [for (final p in mountedProfiles) p.name],
+      'generated_groups': generatedGroups,
+      if (templateResult.warnings.isNotEmpty)
+        'template_warnings': templateResult.warnings,
       'reloaded': apply,
     });
   }
@@ -717,6 +817,14 @@ class McpServiceController extends StateNotifier<McpRuntimeState> {
     await store.remove(id);
     final apply = args['apply'] is bool ? args['apply'] as bool : true;
     final reloadError = apply ? await _reloadIfRunning() : null;
+    _markUiDirty(
+      overrides: true,
+      profiles: true,
+      targets: true,
+      rules: apply,
+      proxies: apply,
+      connections: apply,
+    );
     if (reloadError != null) {
       return McpToolResult.error({
         'deleted': true,
@@ -750,9 +858,6 @@ class McpServiceController extends StateNotifier<McpRuntimeState> {
     if (!ok) {
       return _ref.read(coreControllerProvider).message ?? '热重载失败';
     }
-    _ref.invalidate(rulesProvider);
-    _ref.invalidate(proxiesProvider);
-    _ref.invalidate(connectionsProvider);
     return null;
   }
 

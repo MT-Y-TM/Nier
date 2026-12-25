@@ -36,13 +36,19 @@ typedef McpToolHandler = Future<McpToolResult> Function(
 class NierMcpServer {
   NierMcpServer({
     required this.onCallTool,
-    this.serverVersion = '0.1.19',
-  });
+    String serverVersion = '',
+  }) : _serverVersion = serverVersion;
 
   static const String protocolVersion = '2025-03-26';
 
   final McpToolHandler onCallTool;
-  final String serverVersion;
+  String _serverVersion;
+
+  String get serverVersion => _serverVersion;
+
+  void updateVersion(String version) {
+    _serverVersion = version.trim();
+  }
 
   HttpServer? _server;
   String _token = '';
@@ -517,7 +523,7 @@ class NierMcpServer {
             },
             'serverInfo': {
               'name': 'nier',
-              'version': serverVersion,
+              'version': _serverVersion,
             },
             'instructions': mcpServerInstructions.trim(),
           });

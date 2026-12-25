@@ -67,6 +67,7 @@ void main() {
     });
 
     test('initialize returns serverInfo and built-in instructions', () async {
+      server.updateVersion('0.2.1');
       final reply = await postRpc(
         {'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {}},
         authHeader: 'Bearer $token',
@@ -74,7 +75,9 @@ void main() {
       expect(reply.status, HttpStatus.ok);
       final result = reply.json['result'] as Map<String, dynamic>;
       expect(result['protocolVersion'], NierMcpServer.protocolVersion);
-      expect((result['serverInfo'] as Map)['name'], 'nier');
+      final info = result['serverInfo'] as Map;
+      expect(info['name'], 'nier');
+      expect(info['version'], '0.2.1');
       expect(result['instructions'], isA<String>());
       expect((result['instructions'] as String).contains('nier_help'), isTrue);
     });

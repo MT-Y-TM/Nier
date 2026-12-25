@@ -51,6 +51,13 @@ class McpSettings {
     return const JsonEncoder.withIndent('  ').convert(map);
   }
 
+  /// 供支持 TOML 格式的 MCP 客户端直接粘贴的配置片段。
+  String get clientConfigToml => '''
+[mcp_servers.nier]
+url = "$endpointUrl"
+http_headers = { Authorization = "Bearer $token" }
+'''.trim();
+
   McpSettings copyWith({
     bool? enabled,
     int? port,
