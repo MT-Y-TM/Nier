@@ -101,6 +101,17 @@ class NierBridge {
     return await _method.invokeMethod<bool>('selectProxy', {'group': group, 'name': name}) ?? false;
   }
 
+  /// 对单个节点测延迟；返回测得的延迟（ms），超时返回 65535，不支持或失败返回 0。
+  Future<int> testNodeDelay(String name) async {
+    final groups = await healthCheck(group: name, concurrency: 1);
+    for (final g in groups) {
+      for (final node in g.proxies) {
+        if (node.name == name) return node.delay;
+      }
+    }
+    return 0;
+  }
+
   /// 对代理组或全部节点测延迟；返回刷新后的代理组列表。
   Future<List<ProxyGroup>> healthCheck({String group = '', int concurrency = 20}) async {
     final json = await _method.invokeMethod<String>('healthCheck', {

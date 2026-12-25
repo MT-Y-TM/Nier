@@ -292,6 +292,49 @@ class _GroupCard extends ConsumerStatefulWidget {
 
 class _GroupCardState extends ConsumerState<_GroupCard> {
   String? _localSelected;
+  final Set<String> _testingNodes = {};
+  final Map<String, GlobalKey> _nodeKeys = {};
+
+  GlobalKey _keyForNode(String name) =>
+      _nodeKeys.putIfAbsent(name, GlobalKey.new);
+
+  Future<void> _testSingleNode(ProxyNode node) async {
+    if (_testingNodes.contains(node.name)) return;
+    setState(() => _testingNodes.add(node.name));
+    try {
+      await ref.read(bridgeProvider).testNodeDelay(node.name);
+      if (mounted) {
+        ref.read(proxiesRefreshTickProvider.notifier).state++;
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _testingNodes.remove(node.name));
+      }
+    }
+  }
+
+  Future<void> _locateActiveNode() async {
+    final target = _selectedName;
+    if (target.isEmpty) return;
+    final expanded = ref.read(proxyExpandedProvider)[widget.group.name] ?? false;
+    if (!expanded) {
+      _toggleExpanded(true);
+      await Future<void>.delayed(JellyMotion.expandDuration);
+    }
+    if (!mounted) return;
+    final key = _nodeKeys[target];
+    final ctx = key?.currentContext;
+    if (ctx != null && ctx.mounted) {
+      await Scrollable.ensureVisible(
+        ctx,
+        alignment: 0.5,
+        duration: const Duration(milliseconds: 380),
+        curve: Curves.easeOutCubic,
+      );
+    } else {
+      _snack('未在当前分组中找到「$target」');
+    }
+  }
 
   String get _selectedName => _localSelected ?? widget.group.now;
 
@@ -387,6 +430,11 @@ class _GroupCardState extends ConsumerState<_GroupCard> {
                     ),
                   ),
                   IconButton(
+                    tooltip: '定位当前节点',
+                    onPressed: _selectedName.isEmpty ? null : _locateActiveNode,
+                    icon: const Icon(Icons.my_location, size: 19),
+                  ),
+                  IconButton(
                     tooltip: '测延迟',
                     onPressed: healthCheck.running
                         ? null
@@ -456,13 +504,18 @@ class _GroupCardState extends ConsumerState<_GroupCard> {
     return Column(
       children: [
         for (final node in _sortedNodes)
-          JellyTap(
-            pressedScale: 0.97,
-            child: _NodeTile(
-              node: node,
-              selected: node.name == _selectedName,
-              selectable: _selectable,
-              onTap: () => _onNodeTap(node),
+          KeyedSubtree(
+            key: _keyForNode(node.name),
+            child: JellyTap(
+              pressedScale: 0.97,
+              child: _NodeTile(
+                node: node,
+                selected: node.name == _selectedName,
+                selectable: _selectable,
+                testing: _testingNodes.contains(node.name),
+                onTestDelay: () => _testSingleNode(node),
+                onTap: () => _onNodeTap(node),
+              ),
             ),
           ),
       ],
@@ -482,6 +535,7 @@ class _GroupCardState extends ConsumerState<_GroupCard> {
           children: [
             for (final node in nodes)
               SizedBox(
+                key: _keyForNode(node.name),
                 width: width,
                 child: JellyTap(
                   pressedScale: 0.94,
@@ -489,6 +543,8 @@ class _GroupCardState extends ConsumerState<_GroupCard> {
                     node: node,
                     selected: node.name == _selectedName,
                     selectable: _selectable,
+                    testing: _testingNodes.contains(node.name),
+                    onTestDelay: () => _testSingleNode(node),
                     onTap: () => _onNodeTap(node),
                   ),
                 ),
@@ -588,12 +644,16 @@ class _NodeTile extends StatelessWidget {
     required this.node,
     required this.selected,
     required this.selectable,
+    required this.testing,
+    required this.onTestDelay,
     required this.onTap,
   });
 
   final ProxyNode node;
   final bool selected;
   final bool selectable;
+  final bool testing;
+  final VoidCallback onTestDelay;
   final VoidCallback onTap;
 
   @override
@@ -632,9 +692,23 @@ class _NodeTile extends StatelessWidget {
               style: theme.textTheme.labelSmall?.copyWith(color: scheme.onSurfaceVariant),
             ),
             const SizedBox(width: 8),
-            Text(
-              _delayLabel(node),
-              style: theme.textTheme.labelSmall?.copyWith(color: _delayColor(theme, node)),
+            InkWell(
+              borderRadius: BorderRadius.circular(6),
+              onTap: node.isGroup || testing ? null : onTestDelay,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                child: testing
+                    ? const SizedBox(
+                        width: 12,
+                        height: 12,
+                        child: CircularProgressIndicator(strokeWidth: 1.8),
+                      )
+                    : Text(
+                        _delayLabel(node),
+                        style: theme.textTheme.labelSmall
+                            ?.copyWith(color: _delayColor(theme, node)),
+                      ),
+              ),
             ),
           ],
         ),
@@ -648,12 +722,16 @@ class _GridNodeTile extends StatelessWidget {
     required this.node,
     required this.selected,
     required this.selectable,
+    required this.testing,
+    required this.onTestDelay,
     required this.onTap,
   });
 
   final ProxyNode node;
   final bool selected;
   final bool selectable;
+  final bool testing;
+  final VoidCallback onTestDelay;
   final VoidCallback onTap;
 
   @override

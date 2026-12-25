@@ -638,6 +638,28 @@ class WindowsNierBridge implements NierBridge {
     } catch (_) {}
   }
 
+  @override
+  Future<int> testNodeDelay(String name) async {
+    try {
+      final response = await _http
+          .get(Uri.parse(
+            '$_baseUrl/proxies/${Uri.encodeComponent(name)}/delay'
+            '?url=${Uri.encodeQueryComponent(_defaultTestUrl)}&timeout=5000',
+          ))
+          .timeout(const Duration(seconds: 8));
+      if (response.statusCode == 200) {
+        final decoded = jsonDecode(response.body);
+        if (decoded is Map && decoded['delay'] is num) {
+          final delay = (decoded['delay'] as num).toInt();
+          return delay > 0 ? delay : 65535;
+        }
+      }
+      return 65535;
+    } catch (_) {
+      return 65535;
+    }
+  }
+
   Future<void> _testProxyDelay(String name) async {
     try {
       await _http
