@@ -258,6 +258,29 @@ class _EditorControls extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            Row(
+              children: [
+                const Expanded(child: Text('填充方式')),
+                SegmentedButton<BackgroundImageFitMode>(
+                  showSelectedIcon: false,
+                  segments: const [
+                    ButtonSegment(
+                      value: BackgroundImageFitMode.contain,
+                      label: Text('适应'),
+                    ),
+                    ButtonSegment(
+                      value: BackgroundImageFitMode.cover,
+                      label: Text('铺满'),
+                    ),
+                  ],
+                  selected: {settings.imageFitMode},
+                  onSelectionChanged: (selection) => onChanged(
+                    settings.copyWith(imageFitMode: selection.first),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
             _LabeledSlider(
               label: '缩放倍数',
               value: settings.imageScale,

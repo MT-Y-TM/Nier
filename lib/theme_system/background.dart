@@ -5,6 +5,7 @@ import 'dart:ui';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'adaptive_cover_image.dart';
 import 'app_theme_settings.dart';
 import 'glass_input.dart';
 import 'theme_controller.dart';
@@ -127,8 +128,10 @@ class _ImageBackground extends StatefulWidget {
 
 /// 背景图片渲染层：实际背景与编辑预览共用，保证「所见即所得」。
 ///
-/// 图片按原始比例（BoxFit.contain）铺在屏幕内，再由缩放/旋转/偏移参数变换；
-/// 预览与最终背景使用完全相同的布局，避免出现预览正常、应用后被强行拉伸的情况。
+/// 支持两种填充模式：
+/// - [BackgroundImageFitMode.contain]：按原图比例完整展示（默认）。
+/// - [BackgroundImageFitMode.cover]：铺满容器，并使用 [AdaptiveCoverImage] 按最小覆盖尺寸
+///   自适应解码（对齐 Flutter PR #194665 `ResizeImagePolicy.cover`）。
 class ThemeImageLayer extends StatelessWidget {
   const ThemeImageLayer({
     required this.settings,
@@ -154,6 +157,16 @@ class ThemeImageLayer extends StatelessWidget {
       builder: (context, constraints) {
         final width = constraints.maxWidth;
         final height = constraints.maxHeight;
+        final isCover = settings.imageFitMode == BackgroundImageFitMode.cover;
+        final effectiveProvider = isCover
+            ? _coverProviderFor(
+                context,
+                imageProvider,
+                width: width,
+                height: height,
+                scale: settings.imageScale,
+              )
+            : imageProvider;
         final image = Transform.translate(
           offset: Offset(
             settings.imageOffsetX * width / 2,
@@ -164,9 +177,8 @@ class ThemeImageLayer extends StatelessWidget {
             child: Transform.rotate(
               angle: settings.imageRotationDegrees * math.pi / 180,
               child: Image(
-                image: imageProvider,
-                // 关键：预览与背景都用 contain，不把原图强行拉伸到屏幕尺寸。
-                fit: BoxFit.contain,
+                image: effectiveProvider,
+                fit: isCover ? BoxFit.cover : BoxFit.contain,
                 width: width,
                 height: height,
                 filterQuality: FilterQuality.medium,
@@ -198,6 +210,24 @@ class ThemeImageLayer extends StatelessWidget {
           ],
         );
       },
+    );
+  }
+  ImageProvider<Object> _coverProviderFor(
+    BuildContext context,
+    ImageProvider<Object> base, {
+    required double width,
+    required double height,
+    required double scale,
+  }) {
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    final decodeScale = scale > 1.0 ? scale : 1.0;
+    final targetWidth = quantizeCoverDimension(width * dpr * decodeScale);
+    final targetHeight = quantizeCoverDimension(height * dpr * decodeScale);
+    if (targetWidth <= 0 || targetHeight <= 0) return base;
+    return AdaptiveCoverImage(
+      base,
+      width: targetWidth,
+      height: targetHeight,
     );
   }
 }

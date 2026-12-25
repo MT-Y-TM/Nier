@@ -6,6 +6,7 @@ import 'package:flutter_smooth_wheel_scroll/flutter_smooth_wheel_scroll.dart';
 
 import '../../providers.dart';
 import '../../services/health_check_controller.dart';
+import '../../ui/fancy_motion.dart';
 import '../../ui/responsive_layout.dart';
 import '../connections/connections_page.dart';
 import '../home/home_page.dart';
@@ -181,14 +182,11 @@ class _MainShellState extends ConsumerState<MainShell> {
                   children: [
                     for (var i = 0; i < _pages.length; i++)
                       Positioned.fill(
-                        child: Offstage(
-                          offstage: index != i,
-                          child: TickerMode(
-                            enabled: index == i,
-                            child: _builtPages.contains(i)
-                                ? _pageFor(i)
-                                : const SizedBox.shrink(),
-                          ),
+                        child: JellyTabTransition(
+                          active: index == i,
+                          child: _builtPages.contains(i)
+                              ? _pageFor(i)
+                              : const SizedBox.shrink(),
                         ),
                       ),
                   ],

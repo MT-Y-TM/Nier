@@ -209,9 +209,11 @@ class _ConnectCard extends ConsumerWidget {
         padding: const EdgeInsets.symmetric(vertical: 28, horizontal: 20),
         child: Column(
           children: [
-            GestureDetector(
-              onTap: busy ? null : onToggle,
-              child: _FancyConnectOrb(
+            JellyTap(
+              pressedScale: 0.92,
+              child: GestureDetector(
+                onTap: busy ? null : onToggle,
+                child: _FancyConnectOrb(
                 enabled: fancy,
                 active: active || starting,
                 child: AnimatedContainer(
@@ -243,6 +245,7 @@ class _ConnectCard extends ConsumerWidget {
                             size: 52,
                             color: active ? scheme.onPrimary : scheme.onSurfaceVariant,
                           ),
+                    ),
                   ),
                 ),
               ),
@@ -250,12 +253,12 @@ class _ConnectCard extends ConsumerWidget {
             const SizedBox(height: 18),
             AnimatedSwitcher(
               duration: fancy
-                  ? const Duration(milliseconds: 280)
+                  ? const Duration(milliseconds: 360)
                   : Duration.zero,
               transitionBuilder: (child, animation) {
                 final curved = CurvedAnimation(
                   parent: animation,
-                  curve: Curves.easeOutCubic,
+                  curve: JellyMotion.spatialCurve,
                 );
                 return FadeTransition(
                   opacity: curved,

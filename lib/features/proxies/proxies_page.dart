@@ -9,7 +9,9 @@ import '../../providers.dart';
 import '../../services/health_check_controller.dart';
 import '../../services/proxy_view_settings.dart';
 import '../../services/proxy_selection_store.dart';
+import '../../services/ui_motion_settings.dart';
 import '../../ui/app_layout.dart';
+import '../../ui/fancy_motion.dart';
 import 'proxies_providers.dart';
 
 /// 代理页：按当前模式展示分组、查看/切换节点、测延迟。
@@ -140,14 +142,17 @@ class _ProxiesPageState extends ConsumerState<ProxiesPage> {
               const SizedBox(height: 6),
               _ModeHint(mode: mode, matchTarget: matchTarget, effective: effective),
               const SizedBox(height: 14),
-              for (final group in ordered) ...[
-                _GroupCard(
-                  key: ValueKey(group.name),
-                  group: group,
-                  mode: mode,
-                  matchTarget: matchTarget,
-                  sort: sort,
-                  grid: grid,
+              for (var i = 0; i < ordered.length; i++) ...[
+                FancyReveal(
+                  index: i,
+                  child: _GroupCard(
+                    key: ValueKey(ordered[i].name),
+                    group: ordered[i],
+                    mode: mode,
+                    matchTarget: matchTarget,
+                    sort: sort,
+                    grid: grid,
+                  ),
                 ),
                 const SizedBox(height: 12),
               ],
@@ -327,6 +332,7 @@ class _GroupCardState extends ConsumerState<_GroupCard> {
     final isMatchTarget = widget.matchTarget != null && group.name == widget.matchTarget;
     final globalInactive = _isGlobal && widget.mode != ProxyMode.global;
     final expanded = ref.watch(proxyExpandedProvider)[group.name] ?? false;
+    final fancy = ref.watch(fancyAnimationsProvider);
     final healthCheck = ref.watch(healthCheckControllerProvider);
     final busyThisGroup =
         healthCheck.running && healthCheck.groupName == group.name;
@@ -383,7 +389,14 @@ class _GroupCardState extends ConsumerState<_GroupCard> {
                         ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
                         : const Icon(Icons.speed, size: 20),
                   ),
-                  Icon(expanded ? Icons.expand_less : Icons.expand_more),
+                  AnimatedRotation(
+                    turns: expanded ? 0.5 : 0.0,
+                    duration: fancy
+                        ? JellyMotion.expandDuration
+                        : Duration.zero,
+                    curve: JellyMotion.spatialCurve,
+                    child: const Icon(Icons.expand_more),
+                  ),
                 ],
               ),
             ),
@@ -394,20 +407,34 @@ class _GroupCardState extends ConsumerState<_GroupCard> {
                 style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.outline),
               ),
             ],
-            if (expanded) ...[
-              const SizedBox(height: 8),
-              const Divider(height: 1),
-              const SizedBox(height: 6),
-              if (!_selectable && !_isGlobal)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 4),
-                  child: Text(
-                    '该分组由内核按延迟/可用性自动选择，不能手动指定；如需固定节点，请在上层 Selector 分组中选择。',
-                    style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-                  ),
-                ),
-              if (widget.grid) _buildGrid() else _buildList(),
-            ],
+            ClipRect(
+              child: AnimatedSize(
+                duration: fancy ? JellyMotion.expandDuration : Duration.zero,
+                curve: JellyMotion.spatialCurve,
+                alignment: Alignment.topCenter,
+                child: expanded
+                    ? Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const SizedBox(height: 8),
+                          const Divider(height: 1),
+                          const SizedBox(height: 6),
+                          if (!_selectable && !_isGlobal)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 4),
+                              child: Text(
+                                '该分组由内核按延迟/可用性自动选择，不能手动指定；如需固定节点，请在上层 Selector 分组中选择。',
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: theme.colorScheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ),
+                          if (widget.grid) _buildGrid() else _buildList(),
+                        ],
+                      )
+                    : const SizedBox(width: double.infinity, height: 0),
+              ),
+            ),
           ],
         ),
       ),
@@ -418,11 +445,14 @@ class _GroupCardState extends ConsumerState<_GroupCard> {
     return Column(
       children: [
         for (final node in _sortedNodes)
-          _NodeTile(
-            node: node,
-            selected: node.name == _selectedName,
-            selectable: _selectable,
-            onTap: () => _onNodeTap(node),
+          JellyTap(
+            pressedScale: 0.97,
+            child: _NodeTile(
+              node: node,
+              selected: node.name == _selectedName,
+              selectable: _selectable,
+              onTap: () => _onNodeTap(node),
+            ),
           ),
       ],
     );
@@ -441,11 +471,14 @@ class _GroupCardState extends ConsumerState<_GroupCard> {
             for (final node in nodes)
               SizedBox(
                 width: width,
-                child: _GridNodeTile(
-                  node: node,
-                  selected: node.name == _selectedName,
-                  selectable: _selectable,
-                  onTap: () => _onNodeTap(node),
+                child: JellyTap(
+                  pressedScale: 0.94,
+                  child: _GridNodeTile(
+                    node: node,
+                    selected: node.name == _selectedName,
+                    selectable: _selectable,
+                    onTap: () => _onNodeTap(node),
+                  ),
                 ),
               ),
           ],

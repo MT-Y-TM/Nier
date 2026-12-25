@@ -18,6 +18,27 @@ enum ThemeBackgroundMode {
   }
 }
 
+/// 背景图片填充模式。
+///
+/// - [contain]：按原图比例完整展示（默认，避免裁剪）。
+/// - [cover]：铺满容器并按最小覆盖尺寸自适应解码（对齐 Flutter PR #194665
+///   `ResizeImagePolicy.cover` 语义）。
+enum BackgroundImageFitMode {
+  contain('contain'),
+  cover('cover');
+
+  const BackgroundImageFitMode(this.value);
+
+  final String value;
+
+  static BackgroundImageFitMode fromValue(String? value) {
+    return BackgroundImageFitMode.values.firstWhere(
+      (item) => item.value == value,
+      orElse: () => BackgroundImageFitMode.contain,
+    );
+  }
+}
+
 /// 主题设置快照。所有字段都可 JSON 序列化，便于持久化到 SharedPreferences。
 class AppThemeSettings {
   const AppThemeSettings({
@@ -31,6 +52,7 @@ class AppThemeSettings {
     this.gradientStartColorValue = 0xFFF4F7F8,
     this.gradientEndColorValue = 0xFFE0F2FE,
     this.backgroundImagePath,
+    this.imageFitMode = BackgroundImageFitMode.contain,
     this.imageScale = 1,
     this.imageOffsetX = 0,
     this.imageOffsetY = 0,
@@ -53,6 +75,7 @@ class AppThemeSettings {
   final int gradientStartColorValue;
   final int gradientEndColorValue;
   final String? backgroundImagePath;
+  final BackgroundImageFitMode imageFitMode;
   final double imageScale;
   final double imageOffsetX;
   final double imageOffsetY;
@@ -122,6 +145,7 @@ class AppThemeSettings {
     int? gradientStartColorValue,
     int? gradientEndColorValue,
     Object? backgroundImagePath = _unset,
+    BackgroundImageFitMode? imageFitMode,
     double? imageScale,
     double? imageOffsetX,
     double? imageOffsetY,
@@ -157,6 +181,7 @@ class AppThemeSettings {
       backgroundImagePath: identical(backgroundImagePath, _unset)
           ? this.backgroundImagePath
           : backgroundImagePath as String?,
+      imageFitMode: imageFitMode ?? this.imageFitMode,
       imageScale: (imageScale ?? this.imageScale).clamp(0.5, 12).toDouble(),
       imageOffsetX: (imageOffsetX ?? this.imageOffsetX).clamp(-1, 1).toDouble(),
       imageOffsetY: (imageOffsetY ?? this.imageOffsetY).clamp(-1, 1).toDouble(),
@@ -186,6 +211,7 @@ class AppThemeSettings {
     'gradientStartColorValue': gradientStartColorValue,
     'gradientEndColorValue': gradientEndColorValue,
     'backgroundImagePath': backgroundImagePath,
+    'imageFitMode': imageFitMode.value,
     'imageScale': imageScale,
     'imageOffsetX': imageOffsetX,
     'imageOffsetY': imageOffsetY,
@@ -256,6 +282,9 @@ class AppThemeSettings {
           (json['gradientEndColorValue'] as num?)?.toInt() ??
           defaults.gradientEndColorValue,
       backgroundImagePath: json['backgroundImagePath'] as String?,
+      imageFitMode: BackgroundImageFitMode.fromValue(
+        json['imageFitMode'] as String?,
+      ),
       imageScale:
           ((json['imageScale'] as num?)?.toDouble() ?? defaults.imageScale)
               .clamp(0.5, 3)
@@ -303,6 +332,7 @@ class BackgroundImagePreset {
   AppThemeSettings applyTo(AppThemeSettings current) => current.copyWith(
     backgroundMode: ThemeBackgroundMode.image,
     backgroundImagePath: path,
+    imageFitMode: settings.imageFitMode,
     imageScale: settings.imageScale,
     imageOffsetX: settings.imageOffsetX,
     imageOffsetY: settings.imageOffsetY,
@@ -317,6 +347,7 @@ class BackgroundImagePreset {
 
   Map<String, dynamic> toJson() => {
     'backgroundImagePath': path,
+    'imageFitMode': settings.imageFitMode.value,
     'imageScale': settings.imageScale,
     'imageOffsetX': settings.imageOffsetX,
     'imageOffsetY': settings.imageOffsetY,
