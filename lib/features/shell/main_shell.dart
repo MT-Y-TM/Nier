@@ -33,6 +33,8 @@ class _MainShellState extends ConsumerState<MainShell> {
   ];
 
   final Set<int> _builtPages = {0};
+  final List<int> _tabVisits = [1, 0, 0, 0, 0, 0];
+  int _lastActiveTab = 0;
   final PageController _mobilePageController = PageController();
   final List<SmoothScrollController?> _smoothScrollControllers = [
     for (var i = 0; i < 6; i++)
@@ -62,12 +64,16 @@ class _MainShellState extends ConsumerState<MainShell> {
   }
 
   Widget _pageFor(int index) {
+    final content = TabVisitScope(
+      visitCount: _tabVisits[index],
+      child: _pages[index],
+    );
     final smooth = _smoothScrollControllers[index];
-    if (smooth == null) return _pages[index];
+    if (smooth == null) return content;
     return PrimaryScrollController(
       controller: smooth,
       automaticallyInheritForPlatforms: const {TargetPlatform.windows},
-      child: _pages[index],
+      child: content,
     );
   }
 
@@ -134,6 +140,10 @@ class _MainShellState extends ConsumerState<MainShell> {
   @override
   Widget build(BuildContext context) {
     final index = ref.watch(shellTabProvider);
+    if (index != _lastActiveTab) {
+      _lastActiveTab = index;
+      _tabVisits[index]++;
+    }
     _builtPages.add(index);
     ref.listen<int>(shellTabProvider, (previous, next) {
       if (!Platform.isAndroid || !_mobilePageController.hasClients) return;

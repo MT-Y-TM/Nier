@@ -118,10 +118,13 @@ class _LogsPageState extends ConsumerState<LogsPage> {
         Expanded(
           child: filtered.isEmpty
               ? Center(
-                  child: Text(
-                    logs.isEmpty ? '暂无日志' : '没有匹配的日志',
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
+                  child: FancyReveal(
+                    index: 3,
+                    child: Text(
+                      logs.isEmpty ? '暂无日志' : '没有匹配的日志',
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
                     ),
                   ),
                 )

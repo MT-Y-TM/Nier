@@ -32,19 +32,22 @@ class OverrideModulesPage extends ConsumerWidget {
               AppLayout.horizontalInset(context),
               8,
             ),
-            child: Row(
-              children: [
-                Text(
-                  '覆写',
-                  style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700),
-                ),
-                const Spacer(),
-                IconButton(
-                  tooltip: '新建覆写',
-                  onPressed: () => _create(context, ref),
-                  icon: const Icon(Icons.add),
-                ),
-              ],
+            child: FancyReveal(
+              index: 0,
+              child: Row(
+                children: [
+                  Text(
+                    '覆写',
+                    style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700),
+                  ),
+                  const Spacer(),
+                  IconButton(
+                    tooltip: '新建覆写',
+                    onPressed: () => _create(context, ref),
+                    icon: const Icon(Icons.add),
+                  ),
+                ],
+              ),
             ),
           ),
           Expanded(
@@ -107,14 +110,26 @@ class _EmptyState extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.tune, size: 56, color: theme.colorScheme.onSurfaceVariant),
+            FancyReveal(
+              index: 1,
+              child: Icon(Icons.tune, size: 56, color: theme.colorScheme.onSurfaceVariant),
+            ),
             const SizedBox(height: 16),
-            Text('还没有覆写模块', style: theme.textTheme.titleMedium),
+            FancyReveal(
+              index: 2,
+              child: Text('还没有覆写模块', style: theme.textTheme.titleMedium),
+            ),
             const SizedBox(height: 20),
-            FilledButton.icon(
-              onPressed: onCreate,
-              icon: const Icon(Icons.add),
-              label: const Text('新建覆写'),
+            FancyReveal(
+              index: 3,
+              child: JellyTap(
+                pressedScale: 0.94,
+                child: FilledButton.icon(
+                  onPressed: onCreate,
+                  icon: const Icon(Icons.add),
+                  label: const Text('新建覆写'),
+                ),
+              ),
             ),
           ],
         ),

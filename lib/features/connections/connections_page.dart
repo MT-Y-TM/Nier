@@ -302,9 +302,15 @@ class _ConnectionsPageState extends ConsumerState<ConnectionsPage> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.swap_vert, size: 56, color: theme.colorScheme.onSurfaceVariant),
+            FancyReveal(
+              index: 0,
+              child: Icon(Icons.swap_vert, size: 56, color: theme.colorScheme.onSurfaceVariant),
+            ),
             const SizedBox(height: 16),
-            Text(title, style: theme.textTheme.titleMedium),
+            FancyReveal(
+              index: 1,
+              child: Text(title, style: theme.textTheme.titleMedium),
+            ),
             const SizedBox(height: 8),
             Text(
               description,

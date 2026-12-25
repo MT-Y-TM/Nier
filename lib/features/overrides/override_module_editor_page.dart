@@ -16,6 +16,7 @@ import '../../services/rule_search_replace.dart';
 import '../../services/rule_validator.dart';
 import '../../services/runtime_actions.dart';
 import '../../ui/app_layout.dart';
+import '../../ui/fancy_motion.dart';
 import '../../ui/smooth_scroll.dart';
 import 'override_providers.dart';
 import 'rule_editing_controller.dart';
@@ -420,38 +421,47 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
     return ListView(
       padding: AppLayout.pagePadding(context, top: 16, bottom: 32),
       children: [
-        _buildTargetCheckCard(),
+        FancyReveal(index: 0, child: _buildTargetCheckCard()),
         const SizedBox(height: 12),
-        _buildRoutingTemplatesCard(),
+        FancyReveal(index: 1, child: _buildRoutingTemplatesCard()),
         const SizedBox(height: 12),
-        _buildQuickFill(),
+        FancyReveal(index: 2, child: _buildQuickFill()),
         const SizedBox(height: 12),
-        _buildClashInteropCard(),
+        FancyReveal(index: 3, child: _buildClashInteropCard()),
         const SizedBox(height: 12),
-        _buildRuleSearchCard(),
+        FancyReveal(index: 4, child: _buildRuleSearchCard()),
         const SizedBox(height: 16),
-        _RuleBatchField(
-          title: '前置规则',
-          section: '前置规则',
-          controller: _rulesPrependCtrl,
-          hint: 'DOMAIN-SUFFIX,example.com,REJECT',
-          knownTargets: knownTargets,
+        FancyReveal(
+          index: 5,
+          child: _RuleBatchField(
+            title: '前置规则',
+            section: '前置规则',
+            controller: _rulesPrependCtrl,
+            hint: 'DOMAIN-SUFFIX,example.com,REJECT',
+            knownTargets: knownTargets,
+          ),
         ),
         const SizedBox(height: 14),
-        _RuleBatchField(
-          title: '追加规则',
-          section: '追加规则',
-          controller: _rulesAppendCtrl,
-          hint: 'DOMAIN-KEYWORD,google,节点选择',
-          knownTargets: knownTargets,
+        FancyReveal(
+          index: 6,
+          child: _RuleBatchField(
+            title: '追加规则',
+            section: '追加规则',
+            controller: _rulesAppendCtrl,
+            hint: 'DOMAIN-KEYWORD,google,节点选择',
+            knownTargets: knownTargets,
+          ),
         ),
         const SizedBox(height: 14),
-        _RuleBatchField(
-          title: '删除原始规则',
-          section: '删除规则',
-          controller: _rulesRemoveCtrl,
-          hint: 'MATCH,DIRECT',
-          knownTargets: knownTargets,
+        FancyReveal(
+          index: 7,
+          child: _RuleBatchField(
+            title: '删除原始规则',
+            section: '删除规则',
+            controller: _rulesRemoveCtrl,
+            hint: 'MATCH,DIRECT',
+            knownTargets: knownTargets,
+          ),
         ),
       ],
     );

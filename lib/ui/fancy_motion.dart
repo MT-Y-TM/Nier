@@ -142,7 +142,25 @@ class FancyPageTransitionsBuilder extends PageTransitionsBuilder {
   }
 }
 
-/// 页面卡片依次淡入并带果冻弹簧上浮缩放，模仿 FlClash + M3E 的列表入场动效。
+/// 通知子树当前 Tab 被重新激活的计数，供 [FancyReveal] 在每次切回页面时重播入场动画。
+class TabVisitScope extends InheritedWidget {
+  const TabVisitScope({
+    required this.visitCount,
+    required super.child,
+    super.key,
+  });
+
+  final int visitCount;
+
+  static int? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<TabVisitScope>()?.visitCount;
+
+  @override
+  bool updateShouldNotify(TabVisitScope oldWidget) =>
+      oldWidget.visitCount != visitCount;
+}
+
+/// 页面卡片依次淡入并带果冻弹簧上浮，模仿 FlClash + M3E 的列表入场动效。
 class FancyReveal extends ConsumerStatefulWidget {
   const FancyReveal({
     required this.child,
@@ -176,21 +194,41 @@ class _FancyRevealState extends ConsumerState<FancyReveal>
     end: Offset.zero,
   ).animate(_spatial);
 
+  int? _lastVisitCount;
+  int _playGeneration = 0;
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) => _play());
   }
 
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final visit = TabVisitScope.maybeOf(context);
+    if (visit != null && visit != _lastVisitCount) {
+      final isRevisit = _lastVisitCount != null;
+      _lastVisitCount = visit;
+      if (isRevisit) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => _play());
+      }
+    }
+  }
+
   Future<void> _play() async {
     if (!mounted) return;
     if (!ref.read(fancyAnimationsProvider)) return;
+    final gen = ++_playGeneration;
+    _controller.stop();
     _controller.value = 0;
     final delayMs = (45 * widget.index).clamp(0, 360);
     if (delayMs > 0) {
       await Future<void>.delayed(Duration(milliseconds: delayMs));
     }
-    if (!mounted || !ref.read(fancyAnimationsProvider)) return;
+    if (!mounted || gen != _playGeneration || !ref.read(fancyAnimationsProvider)) {
+      return;
+    }
     await _controller.forward().orCancel.catchError((_) {});
   }
 

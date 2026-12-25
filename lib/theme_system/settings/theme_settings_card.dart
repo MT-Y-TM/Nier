@@ -14,17 +14,30 @@ import 'background_image_editor_page.dart';
 import 'font_picker.dart';
 import 'liquid_glass_controls.dart';
 
-/// 主题设置卡片，可直接嵌入任意设置页。
+/// 主题设置分区：用于在二级页面单独展示某一项设置。
+enum ThemeSettingsSection {
+  brightness,
+  glass,
+  font,
+  background,
+  radius,
+}
+
+/// 主题设置卡片，可直接嵌入任意设置页；传入 [section] 时仅显示对应分区。
 class ThemeSettingsCard extends ConsumerWidget {
-  const ThemeSettingsCard({super.key});
+  const ThemeSettingsCard({this.section, super.key});
+
+  final ThemeSettingsSection? section;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) =>
-      const _ThemeSettingsCardBody();
+      _ThemeSettingsCardBody(section: section);
 }
 
 class _ThemeSettingsCardBody extends ConsumerStatefulWidget {
-  const _ThemeSettingsCardBody();
+  const _ThemeSettingsCardBody({this.section});
+
+  final ThemeSettingsSection? section;
 
   @override
   ConsumerState<_ThemeSettingsCardBody> createState() =>
@@ -47,6 +60,32 @@ class _ThemeSettingsCardBodyState
     final followWallpaper = ref.watch(followWallpaperBrightnessProvider);
     final selectedMode = followWallpaper ? themeModeWallpaperValue : mode.name;
     final theme = Theme.of(context);
+    final section = widget.section;
+    bool show(ThemeSettingsSection target) =>
+        section == null || section == target;
+    final (headerIcon, headerTitle) = switch (section) {
+      ThemeSettingsSection.brightness => (
+          Icons.brightness_6_outlined,
+          '亮暗模式',
+        ),
+      ThemeSettingsSection.glass => (
+          Icons.blur_on_outlined,
+          '液态玻璃',
+        ),
+      ThemeSettingsSection.font => (
+          Icons.font_download_outlined,
+          '字体',
+        ),
+      ThemeSettingsSection.background => (
+          Icons.wallpaper_outlined,
+          '背景设置',
+        ),
+      ThemeSettingsSection.radius => (
+          Icons.rounded_corner,
+          '控件圆角',
+        ),
+      null => (Icons.palette_outlined, '主题设置'),
+    };
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(16),
@@ -55,16 +94,19 @@ class _ThemeSettingsCardBodyState
           children: [
             Row(
               children: [
-                const Icon(Icons.palette_outlined),
+                Icon(headerIcon),
                 const SizedBox(width: 12),
                 Expanded(
-                  child: Text('主题设置', style: theme.textTheme.titleMedium),
+                  child: Text(headerTitle, style: theme.textTheme.titleMedium),
                 ),
               ],
             ),
+            if (show(ThemeSettingsSection.brightness)) ...[
             const SizedBox(height: 12),
-            Text('亮暗模式', style: theme.textTheme.titleSmall),
-            const SizedBox(height: 8),
+            if (section == null) ...[
+              Text('亮暗模式', style: theme.textTheme.titleSmall),
+              const SizedBox(height: 8),
+            ],
             // 窄屏下允许横向滚动，避免分段按钮溢出。
             SingleChildScrollView(
               scrollDirection: Axis.horizontal,
@@ -109,6 +151,8 @@ class _ThemeSettingsCardBodyState
                     : null,
               ),
             ),
+            ],
+            if (show(ThemeSettingsSection.glass)) ...[
             const SizedBox(height: 4),
             SwitchListTile(
               key: const ValueKey('theme-liquid-glass-inputs'),
@@ -151,6 +195,8 @@ class _ThemeSettingsCardBodyState
                       ),
                 ),
               ),
+            ],
+            if (show(ThemeSettingsSection.font)) ...[
             const SizedBox(height: 12),
             Row(
               children: [
@@ -202,6 +248,8 @@ class _ThemeSettingsCardBodyState
                     }
                   : null,
             ),
+            ],
+            if (show(ThemeSettingsSection.background)) ...[
             const SizedBox(height: 8),
             Wrap(
               spacing: 8,
@@ -247,6 +295,8 @@ class _ThemeSettingsCardBodyState
                 ),
               ],
             ),
+            ],
+            if (show(ThemeSettingsSection.radius)) ...[
             const SizedBox(height: 16),
             Text('控件圆角：${(_radiusPreview ?? settings.cornerRadius).round()}'),
             Slider(
@@ -272,6 +322,8 @@ class _ThemeSettingsCardBodyState
                     }
                   : null,
             ),
+            ],
+            if (show(ThemeSettingsSection.background)) ...[
             const SizedBox(height: 8),
             SingleChildScrollView(
               scrollDirection: Axis.horizontal,
@@ -439,6 +491,7 @@ class _ThemeSettingsCardBodyState
                   },
                 ),
               ),
+            ],
             ],
           ],
         ),
