@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../ui/app_layout.dart';
+import '../../ui/fancy_motion.dart';
 import '../easter_egg/easter_egg.dart';
 import '../update/app_update_controller.dart';
 import '../update/update_settings_card.dart';
@@ -23,88 +24,92 @@ class AboutPage extends ConsumerWidget {
       body: ListView(
         padding: AppLayout.pagePadding(context, bottom: 32),
         children: [
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      EasterEggSlot(
-                        slot: EasterEggRegistry.slotAboutLogo,
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(18),
-                          child: Image.asset(
-                            'assests/app_logo.png',
-                            width: 68,
-                            height: 68,
-                            fit: BoxFit.cover,
+          FancyReveal(
+            index: 0,
+            child: Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        EasterEggSlot(
+                          slot: EasterEggRegistry.slotAboutLogo,
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(18),
+                            child: Image.asset(
+                              'assests/app_logo.png',
+                              width: 68,
+                              height: 68,
+                              fit: BoxFit.cover,
+                            ),
                           ),
                         ),
-                      ),
-                      const SizedBox(width: 14),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              crossAxisAlignment: CrossAxisAlignment.baseline,
-                              textBaseline: TextBaseline.alphabetic,
-                              children: [
-                                Text(
-                                  'Nier',
-                                  style: theme.textTheme.headlineSmall
-                                      ?.copyWith(fontWeight: FontWeight.w700),
-                                ),
-                                const Spacer(),
-                                Text(
-                                  'v$appVersion',
-                                  style: theme.textTheme.bodyMedium?.copyWith(
-                                    color: theme.colorScheme.onSurfaceVariant,
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                crossAxisAlignment: CrossAxisAlignment.baseline,
+                                textBaseline: TextBaseline.alphabetic,
+                                children: [
+                                  Text(
+                                    'Nier',
+                                    style: theme.textTheme.headlineSmall
+                                        ?.copyWith(fontWeight: FontWeight.w700),
                                   ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              Platform.isWindows
-                                  ? 'Windows 代理客户端'
-                                  : 'Android 代理客户端',
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: theme.colorScheme.onSurfaceVariant,
+                                  const Spacer(),
+                                  Text(
+                                    'v$appVersion',
+                                    style: theme.textTheme.bodyMedium?.copyWith(
+                                      color: theme.colorScheme.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ],
                               ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  OutlinedButton.icon(
-                    onPressed: () async {
-                      final ok = await launchUrl(
-                        Uri.parse('https://github.com/MT-Y-TM/Nier'),
-                        mode: LaunchMode.externalApplication,
-                      );
-                      if (!ok && context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            duration: Duration(seconds: 3),
-                            content: Text('无法打开链接，请稍后重试'),
+                              const SizedBox(height: 4),
+                              Text(
+                                Platform.isWindows
+                                    ? 'Windows 代理客户端'
+                                    : 'Android 代理客户端',
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: theme.colorScheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ],
                           ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    OutlinedButton.icon(
+                      onPressed: () async {
+                        final ok = await launchUrl(
+                          Uri.parse('https://github.com/MT-Y-TM/Nier'),
+                          mode: LaunchMode.externalApplication,
                         );
-                      }
-                    },
-                    icon: const Icon(Icons.code, size: 18),
-                    label: const Text('GitHub 仓库'),
-                  ),
-                ],
+                        if (!ok && context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              duration: Duration(seconds: 3),
+                              content: Text('无法打开链接，请稍后重试'),
+                            ),
+                          );
+                        }
+                      },
+                      icon: const Icon(Icons.code, size: 18),
+                      label: const Text('GitHub 仓库'),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
           const SizedBox(height: 14),
-          if (!Platform.isWindows) const UpdateSettingsCard(),
+          if (!Platform.isWindows)
+            const FancyReveal(index: 1, child: UpdateSettingsCard()),
         ],
       ),
     );

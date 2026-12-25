@@ -8,6 +8,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:tray_manager/tray_manager.dart';
 import 'package:window_manager/window_manager.dart';
 
+import '../core/models.dart';
+import '../providers.dart';
+import 'health_check_controller.dart';
+import 'single_instance.dart';
+
 /// Windows 后台运行相关设置。
 class WindowsIntegrationSettings {
   const WindowsIntegrationSettings({
@@ -43,11 +48,25 @@ class WindowsIntegrationSettings {
 /// 只在 Windows 上执行原生操作；其它平台保持空实现，避免影响 Android。
 class WindowsIntegrationController
     extends StateNotifier<WindowsIntegrationSettings> {
-  WindowsIntegrationController({this.launchedByAutostart = false})
-      : super(const WindowsIntegrationSettings());
+  WindowsIntegrationController({
+    this.launchedByAutostart = false,
+    this.onSetMode,
+    this.onQuickTest,
+    this.onToggleConnect,
+    this.readMode,
+    this.readRunning,
+    this.readCurrentProfileName,
+  }) : super(const WindowsIntegrationSettings());
 
   /// 本次是否由开机启动项带着 --autostart 参数启动。
   final bool launchedByAutostart;
+
+  final Future<void> Function(ProxyMode mode)? onSetMode;
+  final Future<void> Function()? onQuickTest;
+  final Future<void> Function()? onToggleConnect;
+  final ProxyMode Function()? readMode;
+  final bool Function()? readRunning;
+  final String? Function()? readCurrentProfileName;
 
   static const _backgroundKey = 'nier.windows.background';
   static const _trayKey = 'nier.windows.tray';
@@ -80,6 +99,7 @@ class WindowsIntegrationController
 
     _window = await _currentWindow();
     _window?.addListener(_onWindowEvent);
+    SingleInstanceGuard.onActivate = () => unawaited(_showWindow());
 
     if (state.tray) {
       try {
@@ -176,29 +196,6 @@ class WindowsIntegrationController
     try {
       icon.icon = ImageAsset.fromAsset('assests/tray_icon.ico');
       icon.setTooltip('Nier');
-      final menu = Menu.create();
-      if (menu == null) throw StateError('无法创建托盘菜单');
-      final showItem = MenuItem.createWithLabelAndType(
-        '显示 Nier',
-        MenuItemType.normal,
-      );
-      final exitItem = MenuItem.createWithLabelAndType(
-        '退出 Nier',
-        MenuItemType.normal,
-      );
-      if (showItem == null || exitItem == null) {
-        throw StateError('无法创建托盘菜单项');
-      }
-      showItem.addListener((event) {
-        if (event is MenuItemClickedEvent) unawaited(_showWindow());
-      });
-      exitItem.addListener((event) {
-        if (event is MenuItemClickedEvent) unawaited(_quit());
-      });
-      menu.addItem(showItem);
-      menu.addSeparator();
-      menu.addItem(exitItem);
-      icon.setContextMenu(menu);
       icon.setContextMenuTrigger(ContextMenuTrigger.rightClicked);
       icon.addListener((event) {
         if (event is TrayIconClickedEvent ||
@@ -206,15 +203,74 @@ class WindowsIntegrationController
           unawaited(_showWindow());
         }
       });
+      _trayIcon = icon;
+      rebuildTrayMenu();
       if (!icon.setVisible(true)) {
+        _trayIcon = null;
         throw StateError('系统托盘图标无法显示');
       }
-      _trayIcon = icon;
-      _trayMenu = menu;
     } catch (error) {
       icon.dispose();
       rethrow;
     }
+  }
+
+  /// 按当前代理模式、运行状态与配置名称重建托盘右键菜单。
+  void rebuildTrayMenu() {
+    final icon = _trayIcon;
+    if (icon == null) return;
+    final menu = Menu.create();
+    if (menu == null) return;
+
+    MenuItem? addAction(String label, VoidCallback onClick) {
+      final item = MenuItem.createWithLabelAndType(label, MenuItemType.normal);
+      if (item == null) return null;
+      item.addListener((event) {
+        if (event is MenuItemClickedEvent) onClick();
+      });
+      menu.addItem(item);
+      return item;
+    }
+
+    addAction('显示 Nier', () => unawaited(_showWindow()));
+    menu.addSeparator();
+
+    final currentMode = readMode?.call() ?? ProxyMode.rule;
+    for (final mode in ProxyMode.values) {
+      final prefix = mode == currentMode ? '✓ ' : '   ';
+      addAction('$prefix${mode.label}模式', () {
+        final handler = onSetMode;
+        if (handler != null) {
+          unawaited(handler(mode).then((_) => rebuildTrayMenu()));
+        }
+      });
+    }
+
+    menu.addSeparator();
+
+    final running = readRunning?.call() ?? false;
+    final profileName = readCurrentProfileName?.call();
+    final connectLabel = running
+        ? '断开连接${profileName != null ? '（$profileName）' : ''}'
+        : '连接${profileName != null ? '（$profileName）' : ''}';
+    addAction(connectLabel, () {
+      final handler = onToggleConnect;
+      if (handler != null) {
+        unawaited(handler().then((_) => rebuildTrayMenu()));
+      }
+    });
+    addAction('快速测速', () {
+      final handler = onQuickTest;
+      if (handler != null) unawaited(handler());
+    });
+
+    menu.addSeparator();
+    addAction('退出 Nier', () => unawaited(_quit()));
+
+    final previousMenu = _trayMenu;
+    icon.setContextMenu(menu);
+    _trayMenu = menu;
+    previousMenu?.dispose();
   }
 
   Future<void> _hideTray() async {
@@ -240,6 +296,7 @@ class WindowsIntegrationController
       icon.dispose();
     }
     menu?.dispose();
+    unawaited(SingleInstanceGuard.dispose());
     _window?.close();
   }
 
@@ -334,9 +391,53 @@ final windowsIntegrationProvider = StateNotifierProvider<
   final controller = WindowsIntegrationController(
     launchedByAutostart:
         ref.read(appLaunchArgumentsProvider).contains('--autostart'),
+    readMode: () => ref.read(coreControllerProvider).status.mode,
+    readRunning: () =>
+        ref.read(coreControllerProvider).status.state == CoreState.running,
+    readCurrentProfileName: () {
+      final id = ref.read(currentProfileIdProvider);
+      final list = ref.read(profilesProvider).valueOrNull;
+      if (list == null || list.isEmpty) return null;
+      if (id == null) return list.first.name;
+      for (final p in list) {
+        if (p.id == id) return p.name;
+      }
+      return list.first.name;
+    },
+    onSetMode: (mode) => ref.read(coreControllerProvider.notifier).setMode(mode),
+    onQuickTest: () =>
+        ref.read(healthCheckControllerProvider.notifier).run(showProgress: true),
+    onToggleConnect: () async {
+      final core = ref.read(coreControllerProvider);
+      final notifier = ref.read(coreControllerProvider.notifier);
+      if (core.status.state == CoreState.running) {
+        await notifier.disconnect();
+        return;
+      }
+      final profiles = await ref.read(profilesProvider.future);
+      if (profiles.isEmpty) return;
+      final id = ref.read(currentProfileIdProvider);
+      final target = profiles.firstWhere(
+        (p) => p.id == id,
+        orElse: () => profiles.first,
+      );
+      await notifier.connect(target);
+    },
   );
   if (Platform.isWindows) {
     unawaited(controller.initialize());
+    ref.listen<ProxyMode>(
+      coreControllerProvider.select((s) => s.status.mode),
+      (_, _) => controller.rebuildTrayMenu(),
+    );
+    ref.listen<CoreState>(
+      coreControllerProvider.select((s) => s.status.state),
+      (_, _) => controller.rebuildTrayMenu(),
+    );
+    ref.listen<String?>(
+      currentProfileIdProvider,
+      (_, _) => controller.rebuildTrayMenu(),
+    );
   }
   return controller;
 });

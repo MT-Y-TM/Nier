@@ -305,8 +305,8 @@ class _GroupCardState extends ConsumerState<_GroupCard> {
 
   bool get _isGlobal => widget.group.name.toUpperCase() == 'GLOBAL';
 
-  /// mihomo 中只有 Selector 分组支持手动指定节点；URLTest/Fallback 等是自动策略。
-  bool get _selectable => widget.group.type.toLowerCase() == 'selector';
+  /// 所有分组均允许尝试手动指定节点（不再限制自动策略分组）。
+  bool get _selectable => true;
 
   List<ProxyNode> get _sortedNodes {
     final nodes = [...widget.group.proxies];
@@ -336,6 +336,7 @@ class _GroupCardState extends ConsumerState<_GroupCard> {
     final theme = Theme.of(context);
     final group = widget.group;
     final isMatchTarget = widget.matchTarget != null && group.name == widget.matchTarget;
+    final isAutoGroup = group.type.toLowerCase() != 'selector';
     final globalInactive = _isGlobal && widget.mode != ProxyMode.global;
     final expanded = ref.watch(proxyExpandedProvider)[group.name] ?? false;
     final fancy = ref.watch(fancyAnimationsProvider);
@@ -369,7 +370,7 @@ class _GroupCardState extends ConsumerState<_GroupCard> {
                             if (isMatchTarget)
                               _Tag(text: '默认规则', color: theme.colorScheme.primary),
                             if (globalInactive) _Tag(text: '仅全局模式', color: theme.colorScheme.outline),
-                            if (!_selectable && !_isGlobal)
+                            if (isAutoGroup && !_isGlobal)
                               _Tag(text: '自动策略', color: theme.colorScheme.tertiary),
                           ],
                         ),
@@ -425,11 +426,11 @@ class _GroupCardState extends ConsumerState<_GroupCard> {
                           const SizedBox(height: 8),
                           const Divider(height: 1),
                           const SizedBox(height: 6),
-                          if (!_selectable && !_isGlobal)
+                          if (isAutoGroup && !_isGlobal)
                             Padding(
                               padding: const EdgeInsets.only(bottom: 4),
                               child: Text(
-                                '该分组由内核按延迟/可用性自动选择，不能手动指定；如需固定节点，请在上层 Selector 分组中选择。',
+                                '该分组默认由内核自动选择，也可手动点击指定节点。',
                                 style: theme.textTheme.labelSmall?.copyWith(
                                   color: theme.colorScheme.onSurfaceVariant,
                                 ),

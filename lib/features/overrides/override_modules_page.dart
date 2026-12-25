@@ -157,6 +157,7 @@ class _ModuleCard extends ConsumerWidget {
     final mountedProfiles = profiles.where((p) => p.overrideIds.contains(module.id)).toList();
 
     return Card(
+      clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: () async {
           await Navigator.of(context).push(
@@ -166,7 +167,6 @@ class _ModuleCard extends ConsumerWidget {
           );
           ref.invalidate(overrideModulesProvider);
         },
-        borderRadius: BorderRadius.circular(20),
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
           child: Column(

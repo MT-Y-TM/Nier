@@ -9,6 +9,7 @@ import '../../services/automation_settings.dart';
 import '../../services/health_check_settings.dart';
 import '../../services/ui_motion_settings.dart';
 import '../../ui/app_layout.dart';
+import '../../ui/fancy_motion.dart';
 
 /// 高级功能：测速并发、自动选节点、后台内存、定时任务。
 class AdvancedFeaturesPage extends ConsumerWidget {
@@ -31,23 +32,28 @@ class AdvancedFeaturesPage extends ConsumerWidget {
       body: ListView(
         padding: AppLayout.pagePadding(context, bottom: 32),
         children: [
-          Card(
-            child: SwitchListTile(
-              value: fancyAnimations,
-              onChanged: (value) => ref
-                  .read(fancyAnimationsProvider.notifier)
-                  .setEnabled(value),
-              secondary: Icon(
-                Icons.auto_awesome,
-                color: theme.colorScheme.primary,
+          FancyReveal(
+            index: 0,
+            child: Card(
+              child: SwitchListTile(
+                value: fancyAnimations,
+                onChanged: (value) => ref
+                    .read(fancyAnimationsProvider.notifier)
+                    .setEnabled(value),
+                secondary: Icon(
+                  Icons.auto_awesome,
+                  color: theme.colorScheme.primary,
+                ),
+                title: const Text('更好看的动画！'),
+                subtitle: const Text('页面转场、连接光晕、卡片依次入场等动效'),
               ),
-              title: const Text('更好看的动画！'),
-              subtitle: const Text('页面转场、连接光晕、卡片依次入场等动效'),
             ),
           ),
           const SizedBox(height: 12),
-          Card(
-            child: Column(
+          FancyReveal(
+            index: 1,
+            child: Card(
+              child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Padding(
@@ -125,17 +131,21 @@ class AdvancedFeaturesPage extends ConsumerWidget {
                   ),
               ],
             ),
+            ),
           ),
           const SizedBox(height: 12),
           if (!Platform.isWindows) ...[
-            Card(
-              child: SwitchListTile(
-                value: releaseMemory,
-                onChanged: (value) => ref
-                    .read(releaseMemoryInBackgroundProvider.notifier)
-                    .setReleaseMemoryInBackground(value),
-                secondary: Icon(Icons.memory_outlined, color: theme.colorScheme.primary),
-                title: const Text('后台释放界面内存'),
+            FancyReveal(
+              index: 2,
+              child: Card(
+                child: SwitchListTile(
+                  value: releaseMemory,
+                  onChanged: (value) => ref
+                      .read(releaseMemoryInBackgroundProvider.notifier)
+                      .setReleaseMemoryInBackground(value),
+                  secondary: Icon(Icons.memory_outlined, color: theme.colorScheme.primary),
+                  title: const Text('后台释放界面内存'),
+                ),
               ),
             ),
           ],

@@ -144,6 +144,11 @@ class CoreController extends StateNotifier<CoreRuntimeState> {
   final Future<List<ProxyGroup>?> Function()? runBackgroundHealthCheck;
   StreamSubscription<Map<String, dynamic>>? _subscription;
 
+  /// 连接失败自动测速切换的冷却时间（20 秒内不重复触发，防止死循环）。
+  static const Duration autoFailoverCooldown = Duration(seconds: 20);
+  DateTime? _lastAutoFailoverAt;
+  bool _autoFailoverInFlight = false;
+
   Future<void> refresh() async {
     try {
       final status = await _bridge.status();
@@ -176,6 +181,10 @@ class CoreController extends StateNotifier<CoreRuntimeState> {
           logs.removeRange(0, logs.length - 500);
         }
         state = state.copyWith(logs: logs);
+        if (state.status.state == CoreState.running &&
+            _isRecoverableConnectionError(entry)) {
+          unawaited(_tryAutoFailover());
+        }
         break;
     }
   }
@@ -299,6 +308,53 @@ class CoreController extends StateNotifier<CoreRuntimeState> {
       onProxiesChanged?.call();
     } catch (_) {
       // 自动测速/选择失败不影响连接
+    }
+  }
+
+  /// 判断日志是否属于可尝试切换节点恢复的连接错误。
+  static bool _isRecoverableConnectionError(LogEntry entry) {
+    final msg = entry.message.toLowerCase();
+    if (!entry.isError && !entry.isWarning) return false;
+    if (msg.contains('healthcheck') || msg.contains('urltest')) return false;
+    const patterns = [
+      'dial tcp',
+      'dial udp',
+      'connect error',
+      'context deadline exceeded',
+      'connection refused',
+      'connection reset by peer',
+      'network is unreachable',
+      'i/o timeout',
+      'proxy error',
+    ];
+    return patterns.any(msg.contains);
+  }
+
+  /// 遇到连接错误时自动重新测速并切换到延迟最低的可用节点（严格 20 秒冷却）。
+  Future<void> _tryAutoFailover() async {
+    if (_autoFailoverInFlight) return;
+    final now = DateTime.now();
+    final last = _lastAutoFailoverAt;
+    if (last != null && now.difference(last) < autoFailoverCooldown) return;
+    _lastAutoFailoverAt = now;
+    _autoFailoverInFlight = true;
+    try {
+      final groups = runBackgroundHealthCheck != null
+          ? await runBackgroundHealthCheck!()
+          : await _bridge.healthCheck(
+              concurrency: await healthCheckConcurrencyFromPrefs(),
+            );
+      if (groups == null || groups.isEmpty) return;
+      final plan = planLowestDelaySelections(groups);
+      if (plan.isEmpty) return;
+      for (final entry in plan.entries) {
+        await _bridge.selectProxy(entry.key, entry.value);
+      }
+      onProxiesChanged?.call();
+    } catch (_) {
+      // 自动容错失败不影响当前运行状态
+    } finally {
+      _autoFailoverInFlight = false;
     }
   }
 

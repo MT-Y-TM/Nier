@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../services/kernel_settings.dart';
 import '../../ui/app_layout.dart';
+import '../../ui/fancy_motion.dart';
 
 /// 内核设置：Clash 系默认端口与 IPv6。监听地址由应用内部固定。
 class KernelSettingsPage extends ConsumerStatefulWidget {
@@ -103,8 +104,10 @@ class _KernelSettingsPageState extends ConsumerState<KernelSettingsPage> {
       body: ListView(
         padding: AppLayout.pagePadding(context, bottom: 32),
         children: [
-          Card(
-            child: Column(
+          FancyReveal(
+            index: 0,
+            child: Card(
+              child: Column(
               children: [
                 SwitchListTile(
                   value: settings.mixedEnabled,
@@ -157,32 +160,42 @@ class _KernelSettingsPageState extends ConsumerState<KernelSettingsPage> {
               ],
             ),
           ),
+          ),
           const SizedBox(height: 12),
-          Card(
-            child: SwitchListTile(
-              value: settings.ipv6,
-              onChanged: (value) => notifier.update(
-                (current) => current.copyWith(ipv6: value),
+          FancyReveal(
+            index: 1,
+            child: Card(
+              child: SwitchListTile(
+                value: settings.ipv6,
+                onChanged: (value) => notifier.update(
+                  (current) => current.copyWith(ipv6: value),
+                ),
+                secondary: Icon(
+                  Icons.lan_outlined,
+                  color: theme.colorScheme.primary,
+                ),
+                title: const Text('IPv6'),
+                subtitle: const Text('允许内核使用 IPv6 网络'),
               ),
-              secondary: Icon(
-                Icons.lan_outlined,
-                color: theme.colorScheme.primary,
-              ),
-              title: const Text('IPv6'),
-              subtitle: const Text('允许内核使用 IPv6 网络'),
             ),
           ),
           const SizedBox(height: 16),
-          FilledButton.icon(
-            onPressed: _save,
-            icon: const Icon(Icons.save_outlined),
-            label: const Text('保存端口设置'),
+          FancyReveal(
+            index: 2,
+            child: FilledButton.icon(
+              onPressed: _save,
+              icon: const Icon(Icons.save_outlined),
+              label: const Text('保存端口设置'),
+            ),
           ),
           const SizedBox(height: 8),
-          Text(
-            'Clash 默认：混合 7890 / SOCKS 7891 / HTTP 7892。修改后需重新连接生效。',
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
+          FancyReveal(
+            index: 3,
+            child: Text(
+              'Clash 默认：混合 7890 / SOCKS 7891 / HTTP 7892。修改后需重新连接生效。',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
             ),
           ),
         ],

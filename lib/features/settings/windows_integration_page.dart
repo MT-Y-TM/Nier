@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../services/windows_integration.dart';
 import '../../ui/app_layout.dart';
+import '../../ui/fancy_motion.dart';
 
 /// Windows 后台运行、系统托盘与开机自启动设置。
 class WindowsIntegrationPage extends ConsumerWidget {
@@ -31,80 +32,89 @@ class WindowsIntegrationPage extends ConsumerWidget {
       body: ListView(
         padding: AppLayout.pagePadding(context, bottom: 32),
         children: [
-          Text(
-            'Windows 集成',
-            style: theme.textTheme.titleSmall?.copyWith(
-              color: theme.colorScheme.primary,
-              fontWeight: FontWeight.w600,
+          FancyReveal(
+            index: 0,
+            child: Text(
+              'Windows 集成',
+              style: theme.textTheme.titleSmall?.copyWith(
+                color: theme.colorScheme.primary,
+                fontWeight: FontWeight.w600,
+              ),
             ),
           ),
           const SizedBox(height: 10),
-          Card(
-            clipBehavior: Clip.antiAlias,
-            child: Column(
-              children: [
-                SwitchListTile(
-                  value: settings.background,
-                  onChanged: (value) =>
-                      update(() => controller.setBackground(value)),
-                  secondary: Icon(
-                    Icons.power_settings_new,
-                    color: theme.colorScheme.primary,
+          FancyReveal(
+            index: 1,
+            child: Card(
+              clipBehavior: Clip.antiAlias,
+              child: Column(
+                children: [
+                  SwitchListTile(
+                    value: settings.background,
+                    onChanged: (value) =>
+                        update(() => controller.setBackground(value)),
+                    secondary: Icon(
+                      Icons.power_settings_new,
+                      color: theme.colorScheme.primary,
+                    ),
+                    title: const Text('关闭窗口时后台运行'),
+                    subtitle: const Text('关闭主窗口后隐藏到系统托盘，代理与定时任务继续运行'),
                   ),
-                  title: const Text('关闭窗口时后台运行'),
-                  subtitle: const Text('关闭主窗口后隐藏到系统托盘，代理与定时任务继续运行'),
-                ),
-                const Divider(height: 1),
-                SwitchListTile(
-                  value: settings.tray,
-                  onChanged: (value) =>
-                      update(() => controller.setTray(value)),
-                  secondary: Icon(
-                    Icons.notifications_active_outlined,
-                    color: theme.colorScheme.primary,
+                  const Divider(height: 1),
+                  SwitchListTile(
+                    value: settings.tray,
+                    onChanged: (value) =>
+                        update(() => controller.setTray(value)),
+                    secondary: Icon(
+                      Icons.notifications_active_outlined,
+                      color: theme.colorScheme.primary,
+                    ),
+                    title: const Text('显示系统托盘图标'),
+                    subtitle: const Text('可从托盘恢复窗口或退出 Nier；关闭托盘会同时关闭后台运行'),
                   ),
-                  title: const Text('显示系统托盘图标'),
-                  subtitle: const Text('可从托盘恢复窗口或退出 Nier；关闭托盘会同时关闭后台运行'),
-                ),
-                const Divider(height: 1),
-                SwitchListTile(
-                  value: settings.startup,
-                  onChanged: (value) =>
-                      update(() => controller.setStartup(value)),
-                  secondary: Icon(
-                    Icons.rocket_launch_outlined,
-                    color: theme.colorScheme.primary,
+                  const Divider(height: 1),
+                  SwitchListTile(
+                    value: settings.startup,
+                    onChanged: (value) =>
+                        update(() => controller.setStartup(value)),
+                    secondary: Icon(
+                      Icons.rocket_launch_outlined,
+                      color: theme.colorScheme.primary,
+                    ),
+                    title: const Text('开机自动启动'),
+                    subtitle: const Text('登录 Windows 后自动启动；开启后台运行时静默进入托盘'),
                   ),
-                  title: const Text('开机自动启动'),
-                  subtitle: const Text('登录 Windows 后自动启动；开启后台运行时静默进入托盘'),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
           const SizedBox(height: 12),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Icon(
-                    Icons.info_outline,
-                    size: 20,
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      settings.background
-                          ? '后台运行时请从系统托盘菜单选择「退出 Nier」完全退出应用。'
-                          : '关闭主窗口将直接退出 Nier。',
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
+          FancyReveal(
+            index: 2,
+            child: Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(
+                      Icons.info_outline,
+                      size: 20,
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        settings.background
+                            ? '后台运行时请从系统托盘菜单选择「退出 Nier」完全退出应用。'
+                            : '关闭主窗口将直接退出 Nier。',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
                       ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),
