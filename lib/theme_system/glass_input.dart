@@ -247,9 +247,8 @@ class LiquidGlassInput extends StatelessWidget {
         filled: false,
         border: border,
         enabledBorder: border,
-        focusedBorder: border.copyWith(
-          borderSide: BorderSide(color: theme.colorScheme.primary, width: 1.5),
-        ),
+        // 焦点描边统一画在外层 KyantGlass 容器上，与玻璃边缘尺寸和圆角完全一致。
+        focusedBorder: border,
         labelStyle: TextStyle(color: foreground, shadows: const []),
         floatingLabelStyle: TextStyle(color: foreground, shadows: const []),
         hintStyle: TextStyle(
@@ -267,28 +266,75 @@ class LiquidGlassInput extends StatelessWidget {
       ),
     );
     return _ModalRouteGlassSync(
-      child: KyantGlass(
+      child: _GlassFocusFrame(
         radius: settings.radius,
-        blur: parameters.blur,
-        refractionHeight: parameters.refractionHeight,
-        refractionAmount: parameters.refractionAmount,
-        dispersion: parameters.dispersion,
-        highlight: parameters.highlight,
-        pipeline: KyantGlass.supportsLiveRefraction
-            ? KyantPipeline.composed
-            : KyantPipeline.explicit,
-        tint: tint,
-        child: Theme(
-          data: inputTheme,
-          child: DefaultTextStyle.merge(
-            style: TextStyle(color: foreground, shadows: const []),
-            // 浮动标签会超出输入框边框，这里保留内边距避免被玻璃裁切。
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(8, 14, 8, 8),
-              child: child,
+        focusColor: theme.colorScheme.primary,
+        child: KyantGlass(
+          radius: settings.radius,
+          blur: parameters.blur,
+          refractionHeight: parameters.refractionHeight,
+          refractionAmount: parameters.refractionAmount,
+          dispersion: parameters.dispersion,
+          highlight: parameters.highlight,
+          pipeline: KyantGlass.supportsLiveRefraction
+              ? KyantPipeline.composed
+              : KyantPipeline.explicit,
+          tint: tint,
+          child: Theme(
+            data: inputTheme,
+            child: DefaultTextStyle.merge(
+              style: TextStyle(color: foreground, shadows: const []),
+              // 浮动标签会超出输入框边框，这里保留内边距避免被玻璃裁切。
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(8, 14, 8, 8),
+                child: child,
+              ),
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// 监听子树焦点变化，在玻璃容器外框上绘制与容器圆角/宽高严格一致的焦点线。
+class _GlassFocusFrame extends StatefulWidget {
+  const _GlassFocusFrame({
+    required this.radius,
+    required this.focusColor,
+    required this.child,
+  });
+
+  final double radius;
+  final Color focusColor;
+  final Widget child;
+
+  @override
+  State<_GlassFocusFrame> createState() => _GlassFocusFrameState();
+}
+
+class _GlassFocusFrameState extends State<_GlassFocusFrame> {
+  bool _focused = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return Focus(
+      skipTraversal: true,
+      canRequestFocus: false,
+      onFocusChange: (focused) {
+        if (_focused != focused) setState(() => _focused = focused);
+      },
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 160),
+        curve: Curves.easeOutCubic,
+        foregroundDecoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(widget.radius),
+          border: Border.all(
+            color: _focused ? widget.focusColor : Colors.transparent,
+            width: _focused ? 1.5 : 0,
+          ),
+        ),
+        child: widget.child,
       ),
     );
   }

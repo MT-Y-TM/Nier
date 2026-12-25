@@ -10,6 +10,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'features/shell/main_shell.dart';
 import 'providers.dart';
 import 'ui/global_font.dart';
+import 'ui/windows_title_bar.dart';
 import 'services/app_performance_settings.dart';
 import 'services/ui_motion_settings.dart';
 import 'core/windows_bridge.dart';
@@ -104,11 +105,31 @@ class _NierAppState extends ConsumerState<NierApp> with WidgetsBindingObserver {
           : kThemeAnimationDuration,
       themeAnimationCurve:
           fancyAnimations ? Curves.easeOutCubic : Curves.easeInOut,
-      builder: (context, child) => NierThemeAppShell(
-        child: NierGlobalFont(
-          child: child ?? const SizedBox.shrink(),
-        ),
-      ),
+      builder: (context, child) {
+        final effectiveDark = Theme.of(context).brightness == Brightness.dark;
+        final isCustomBar = Platform.isWindows &&
+            settings.titleBarStyleMode == TitleBarStyleMode.custom;
+        if (Platform.isWindows) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            unawaited(
+              WindowsTitleBarBridge.sync(
+                dark: effectiveDark,
+                custom: isCustomBar,
+              ),
+            );
+          });
+        }
+        return NierThemeAppShell(
+          child: NierGlobalFont(
+            child: Column(
+              children: [
+                if (isCustomBar) NierWindowTitleBar(settings: settings),
+                Expanded(child: child ?? const SizedBox.shrink()),
+              ],
+            ),
+          ),
+        );
+      },
       home: const MainShell(),
     );
   }

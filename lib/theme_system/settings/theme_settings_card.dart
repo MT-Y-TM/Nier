@@ -413,6 +413,40 @@ class _ThemeSettingsCardBodyState
                 style: theme.textTheme.bodySmall,
               ),
             ],
+            if (Platform.isWindows) ...[
+              const SizedBox(height: 16),
+              Text('窗口标题栏', style: theme.textTheme.titleSmall),
+              const SizedBox(height: 8),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: SegmentedButton<TitleBarStyleMode>(
+                  segments: const [
+                    ButtonSegment(
+                      value: TitleBarStyleMode.native,
+                      label: Text('Windows 原生'),
+                      icon: Icon(Icons.window_outlined),
+                    ),
+                    ButtonSegment(
+                      value: TitleBarStyleMode.custom,
+                      label: Text('自定义样式'),
+                      icon: Icon(Icons.auto_awesome_outlined),
+                    ),
+                  ],
+                  selected: {settings.titleBarStyleMode},
+                  onSelectionChanged: enabled
+                      ? (values) => _run(
+                          () => ref
+                              .read(themeSettingsProvider.notifier)
+                              .update(
+                                (current) => current.copyWith(
+                                  titleBarStyleMode: values.single,
+                                ),
+                              ),
+                        )
+                      : null,
+                ),
+              ),
+            ],
             if (settings.backgroundImageHistory.isNotEmpty) ...[
               const SizedBox(height: 16),
               Text('最近使用的背景', style: theme.textTheme.titleSmall),

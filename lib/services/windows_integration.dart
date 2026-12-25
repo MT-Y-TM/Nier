@@ -11,6 +11,7 @@ import 'package:window_manager/window_manager.dart';
 import '../core/models.dart';
 import '../providers.dart';
 import 'health_check_controller.dart';
+import 'profile_store.dart';
 import 'single_instance.dart';
 
 /// Windows 后台运行相关设置。
@@ -53,9 +54,11 @@ class WindowsIntegrationController
     this.onSetMode,
     this.onQuickTest,
     this.onToggleConnect,
+    this.onSelectProfile,
     this.readMode,
     this.readRunning,
-    this.readCurrentProfileName,
+    this.readCurrentProfileId,
+    this.readProfiles,
   }) : super(const WindowsIntegrationSettings());
 
   /// 本次是否由开机启动项带着 --autostart 参数启动。
@@ -64,17 +67,28 @@ class WindowsIntegrationController
   final Future<void> Function(ProxyMode mode)? onSetMode;
   final Future<void> Function()? onQuickTest;
   final Future<void> Function()? onToggleConnect;
+  final Future<void> Function(Profile profile)? onSelectProfile;
   final ProxyMode Function()? readMode;
   final bool Function()? readRunning;
-  final String? Function()? readCurrentProfileName;
+  final String? Function()? readCurrentProfileId;
+  final List<Profile> Function()? readProfiles;
 
   static const _backgroundKey = 'nier.windows.background';
   static const _trayKey = 'nier.windows.tray';
   static const _startupKey = 'nier.windows.startup';
+  static const _closePromptedKey = 'nier.windows.closePrompted';
+
+  bool _closePrompted = false;
+  bool _askingCloseBehavior = false;
+
+  /// 由 UI 层注册的首次关闭窗口询问回调。
+  /// 返回 `true` 表示隐藏到托盘后台，`false` 表示直接退出，`null` 表示取消关闭。
+  Future<bool?> Function()? onAskCloseBehavior;
 
   Window? _window;
   TrayIcon? _trayIcon;
   Menu? _trayMenu;
+  final List<Menu> _traySubmenus = [];
   LaunchAtLogin? _launchAtLogin;
   bool _ready = false;
   bool _quitting = false;
@@ -86,6 +100,7 @@ class WindowsIntegrationController
     if (!Platform.isWindows) return;
 
     final prefs = await SharedPreferences.getInstance();
+    _closePrompted = prefs.getBool(_closePromptedKey) ?? false;
     var loaded = WindowsIntegrationSettings(
       background: prefs.getBool(_backgroundKey) ?? true,
       tray: prefs.getBool(_trayKey) ?? true,
@@ -150,6 +165,34 @@ class WindowsIntegrationController
   void _onWindowEvent(WindowEvent event) {
     if (event is! WindowCloseRequestedEvent) return;
     if (_quitting) return;
+
+    // 首次关闭窗口时询问用户默认行为并持久化。
+    if (!_closePrompted && onAskCloseBehavior != null) {
+      event.request.cancel();
+      if (_askingCloseBehavior) return;
+      _askingCloseBehavior = true;
+      unawaited(() async {
+        try {
+          await _showWindow();
+          final hideToTray = await onAskCloseBehavior?.call();
+          if (hideToTray == null) return;
+          _closePrompted = true;
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setBool(_closePromptedKey, true);
+          if (hideToTray) {
+            await setBackground(true);
+            await _hideWindow();
+          } else {
+            await setBackground(false);
+            await _quit();
+          }
+        } finally {
+          _askingCloseBehavior = false;
+        }
+      }());
+      return;
+    }
+
     if (!state.background || _trayIcon == null) return;
 
     // 主动取消关闭请求，再把窗口隐藏到后台；内核、VPN 与定时任务继续运行。
@@ -248,17 +291,67 @@ class WindowsIntegrationController
 
     menu.addSeparator();
 
+    final profiles = readProfiles?.call() ?? const <Profile>[];
+    final currentId = readCurrentProfileId?.call();
+    final activeProfile = profiles.isEmpty
+        ? null
+        : profiles.firstWhere(
+            (p) => p.id == currentId,
+            orElse: () => profiles.first,
+          );
+    final submenuTitle = activeProfile != null
+        ? '订阅配置：${activeProfile.name}'
+        : '订阅配置：无';
+    final profileSubmenu = Menu.create();
+    final profileMenuItem = MenuItem.createWithLabelAndType(
+      submenuTitle,
+      MenuItemType.submenu,
+    );
+    final newSubmenus = <Menu>[];
+    if (profileSubmenu != null && profileMenuItem != null) {
+      newSubmenus.add(profileSubmenu);
+      if (profiles.isEmpty) {
+        final emptyItem = MenuItem.createWithLabelAndType(
+          '暂无订阅配置',
+          MenuItemType.normal,
+        );
+        if (emptyItem != null) {
+          emptyItem.isEnabled = false;
+          profileSubmenu.addItem(emptyItem);
+        }
+      } else {
+        for (final profile in profiles) {
+          final isCurrent = activeProfile != null && profile.id == activeProfile.id;
+          final label = '${isCurrent ? '✓ ' : '   '}${profile.name}';
+          final item = MenuItem.createWithLabelAndType(
+            label,
+            MenuItemType.normal,
+          );
+          if (item != null) {
+            item.addListener((event) {
+              if (event is MenuItemClickedEvent) {
+                final handler = onSelectProfile;
+                if (handler != null) {
+                  unawaited(handler(profile).then((_) => rebuildTrayMenu()));
+                }
+              }
+            });
+            profileSubmenu.addItem(item);
+          }
+        }
+      }
+      profileMenuItem.submenu = profileSubmenu;
+      menu.addItem(profileMenuItem);
+    }
+
     final running = readRunning?.call() ?? false;
-    final profileName = readCurrentProfileName?.call();
-    final connectLabel = running
-        ? '断开连接${profileName != null ? '（$profileName）' : ''}'
-        : '连接${profileName != null ? '（$profileName）' : ''}';
-    addAction(connectLabel, () {
+    addAction(running ? '停止连接' : '启动连接', () {
       final handler = onToggleConnect;
       if (handler != null) {
         unawaited(handler().then((_) => rebuildTrayMenu()));
       }
     });
+
     addAction('快速测速', () {
       final handler = onQuickTest;
       if (handler != null) unawaited(handler());
@@ -268,9 +361,16 @@ class WindowsIntegrationController
     addAction('退出 Nier', () => unawaited(_quit()));
 
     final previousMenu = _trayMenu;
+    final previousSubmenus = List<Menu>.from(_traySubmenus);
+    _traySubmenus
+      ..clear()
+      ..addAll(newSubmenus);
     icon.setContextMenu(menu);
     _trayMenu = menu;
     previousMenu?.dispose();
+    for (final sub in previousSubmenus) {
+      sub.dispose();
+    }
   }
 
   Future<void> _hideTray() async {
@@ -394,19 +494,18 @@ final windowsIntegrationProvider = StateNotifierProvider<
     readMode: () => ref.read(coreControllerProvider).status.mode,
     readRunning: () =>
         ref.read(coreControllerProvider).status.state == CoreState.running,
-    readCurrentProfileName: () {
-      final id = ref.read(currentProfileIdProvider);
-      final list = ref.read(profilesProvider).valueOrNull;
-      if (list == null || list.isEmpty) return null;
-      if (id == null) return list.first.name;
-      for (final p in list) {
-        if (p.id == id) return p.name;
-      }
-      return list.first.name;
-    },
+    readCurrentProfileId: () => ref.read(currentProfileIdProvider),
+    readProfiles: () =>
+        ref.read(profilesProvider).valueOrNull ?? const <Profile>[],
     onSetMode: (mode) => ref.read(coreControllerProvider.notifier).setMode(mode),
     onQuickTest: () =>
         ref.read(healthCheckControllerProvider.notifier).run(showProgress: true),
+    onSelectProfile: (profile) async {
+      await ref.read(currentProfileIdProvider.notifier).select(profile.id);
+      if (ref.read(coreControllerProvider).status.state == CoreState.running) {
+        await ref.read(coreControllerProvider.notifier).reloadConfig(profile);
+      }
+    },
     onToggleConnect: () async {
       final core = ref.read(coreControllerProvider);
       final notifier = ref.read(coreControllerProvider.notifier);
@@ -425,7 +524,12 @@ final windowsIntegrationProvider = StateNotifierProvider<
     },
   );
   if (Platform.isWindows) {
-    unawaited(controller.initialize());
+    unawaited(controller.initialize().then((_) async {
+      try {
+        await ref.read(profilesProvider.future);
+      } catch (_) {}
+      controller.rebuildTrayMenu();
+    }));
     ref.listen<ProxyMode>(
       coreControllerProvider.select((s) => s.status.mode),
       (_, _) => controller.rebuildTrayMenu(),
@@ -436,6 +540,10 @@ final windowsIntegrationProvider = StateNotifierProvider<
     );
     ref.listen<String?>(
       currentProfileIdProvider,
+      (_, _) => controller.rebuildTrayMenu(),
+    );
+    ref.listen<AsyncValue<List<Profile>>>(
+      profilesProvider,
       (_, _) => controller.rebuildTrayMenu(),
     );
   }

@@ -39,6 +39,23 @@ enum BackgroundImageFitMode {
   }
 }
 
+/// Windows 窗口标题栏样式：原生（跟随系统/应用亮暗）或自定义（融入主题背景）。
+enum TitleBarStyleMode {
+  native('native'),
+  custom('custom');
+
+  const TitleBarStyleMode(this.value);
+
+  final String value;
+
+  static TitleBarStyleMode fromValue(String? value) {
+    return TitleBarStyleMode.values.firstWhere(
+      (item) => item.value == value,
+      orElse: () => TitleBarStyleMode.native,
+    );
+  }
+}
+
 /// 主题设置快照。所有字段都可 JSON 序列化，便于持久化到 SharedPreferences。
 class AppThemeSettings {
   const AppThemeSettings({
@@ -48,6 +65,7 @@ class AppThemeSettings {
     this.liquidGlassInputsEnabled = false,
     this.liquidGlassSettings = const LiquidGlassSettings(),
     this.backgroundMode = ThemeBackgroundMode.solid,
+    this.titleBarStyleMode = TitleBarStyleMode.native,
     this.solidBackgroundColorValue = 0xFFF4F7F8,
     this.gradientStartColorValue = 0xFFF4F7F8,
     this.gradientEndColorValue = 0xFFE0F2FE,
@@ -71,6 +89,7 @@ class AppThemeSettings {
   final bool liquidGlassInputsEnabled;
   final LiquidGlassSettings liquidGlassSettings;
   final ThemeBackgroundMode backgroundMode;
+  final TitleBarStyleMode titleBarStyleMode;
   final int solidBackgroundColorValue;
   final int gradientStartColorValue;
   final int gradientEndColorValue;
@@ -141,6 +160,7 @@ class AppThemeSettings {
     bool? liquidGlassInputsEnabled,
     LiquidGlassSettings? liquidGlassSettings,
     ThemeBackgroundMode? backgroundMode,
+    TitleBarStyleMode? titleBarStyleMode,
     int? solidBackgroundColorValue,
     int? gradientStartColorValue,
     int? gradientEndColorValue,
@@ -172,6 +192,7 @@ class AppThemeSettings {
           liquidGlassInputsEnabled ?? this.liquidGlassInputsEnabled,
       liquidGlassSettings: liquidGlassSettings ?? this.liquidGlassSettings,
       backgroundMode: backgroundMode ?? this.backgroundMode,
+      titleBarStyleMode: titleBarStyleMode ?? this.titleBarStyleMode,
       solidBackgroundColorValue:
           solidBackgroundColorValue ?? this.solidBackgroundColorValue,
       gradientStartColorValue:
@@ -207,6 +228,7 @@ class AppThemeSettings {
     'liquidGlassInputsEnabled': liquidGlassInputsEnabled,
     'liquidGlassSettings': liquidGlassSettings.toJson(),
     'backgroundMode': backgroundMode.value,
+    'titleBarStyleMode': titleBarStyleMode.value,
     'solidBackgroundColorValue': solidBackgroundColorValue,
     'gradientStartColorValue': gradientStartColorValue,
     'gradientEndColorValue': gradientEndColorValue,
@@ -271,6 +293,9 @@ class AppThemeSettings {
               .toDouble(),
       backgroundMode: ThemeBackgroundMode.fromValue(
         json['backgroundMode'] as String?,
+      ),
+      titleBarStyleMode: TitleBarStyleMode.fromValue(
+        json['titleBarStyleMode'] as String?,
       ),
       solidBackgroundColorValue:
           (json['solidBackgroundColorValue'] as num?)?.toInt() ??

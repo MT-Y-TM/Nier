@@ -1,8 +1,13 @@
 #include "flutter_window.h"
 
+#include <dwmapi.h>
 #include <optional>
 
 #include "flutter/generated_plugin_registrant.h"
+#include <flutter/method_channel.h>
+#include <flutter/standard_method_codec.h>
+
+#pragma comment(lib, "dwmapi.lib")
 
 #include <cstdlib>
 #include <fstream>
@@ -70,6 +75,69 @@ bool FlutterWindow::OnCreate() {
   }
   RegisterPlugins(flutter_controller_->engine());
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
+
+  // Custom channel for native Windows title bar theme & frameless toggle.
+  static auto window_channel =
+      std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+          flutter_controller_->engine()->messenger(), "nier/window",
+          &flutter::StandardMethodCodec::GetInstance());
+  HWND hwnd = GetHandle();
+  window_channel->SetMethodCallHandler(
+      [hwnd](const flutter::MethodCall<flutter::EncodableValue>& call,
+             std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>>
+                 result) {
+        const auto& method = call.method_name();
+        if (method == "setDarkTitleBar") {
+          const auto* args = std::get_if<bool>(call.arguments());
+          BOOL dark = (args != nullptr && *args) ? TRUE : FALSE;
+          DwmSetWindowAttribute(hwnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */,
+                                &dark, sizeof(dark));
+          result->Success();
+          return;
+        }
+        if (method == "setCustomTitleBar") {
+          const auto* args = std::get_if<bool>(call.arguments());
+          const bool custom = (args != nullptr && *args);
+          LONG_PTR style = GetWindowLongPtr(hwnd, GWL_STYLE);
+          if (custom) {
+            style &= ~WS_CAPTION;
+          } else {
+            style |= WS_CAPTION;
+          }
+          SetWindowLongPtr(hwnd, GWL_STYLE, style);
+          SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
+                       SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER |
+                           SWP_FRAMECHANGED);
+          result->Success();
+          return;
+        }
+        if (method == "startDrag") {
+          ReleaseCapture();
+          SendMessage(hwnd, WM_NCLBUTTONDOWN, HTCAPTION, 0);
+          result->Success();
+          return;
+        }
+        if (method == "minimize") {
+          ShowWindow(hwnd, SW_MINIMIZE);
+          result->Success();
+          return;
+        }
+        if (method == "toggleMaximize") {
+          WINDOWPLACEMENT wp{};
+          wp.length = sizeof(WINDOWPLACEMENT);
+          GetWindowPlacement(hwnd, &wp);
+          ShowWindow(hwnd, wp.showCmd == SW_SHOWMAXIMIZED ? SW_RESTORE
+                                                          : SW_MAXIMIZE);
+          result->Success();
+          return;
+        }
+        if (method == "close") {
+          PostMessage(hwnd, WM_CLOSE, 0, 0);
+          result->Success();
+          return;
+        }
+        result->NotImplemented();
+      });
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
     this->Show();
