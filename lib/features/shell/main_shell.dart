@@ -98,26 +98,48 @@ class _MainShellState extends ConsumerState<MainShell> {
     final controller = ref.read(windowsIntegrationProvider.notifier);
     controller.onAskCloseBehavior = () async {
       if (!mounted) return null;
-      return showJellyDialog<bool>(
+      var remember = false;
+      return showJellyDialog<CloseWindowDecision>(
         context: context,
         barrierDismissible: true,
-        builder: (dialogContext) => AlertDialog(
-          title: const Text('关闭窗口时'),
-          content: const Text('请选择关闭主窗口时的默认行为，后续可在「设置 → 后台与启动」中随时修改。'),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(null),
-              child: const Text('取消'),
+        builder: (dialogContext) => StatefulBuilder(
+          builder: (context, setDialogState) => AlertDialog(
+            title: const Text('本次关闭窗口想要如何做？'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('选择「关闭窗口」会隐藏到系统托盘、释放界面内存并保持代理运行。'),
+                const SizedBox(height: 12),
+                CheckboxListTile(
+                  value: remember,
+                  onChanged: (value) =>
+                      setDialogState(() => remember = value ?? false),
+                  contentPadding: EdgeInsets.zero,
+                  controlAffinity: ListTileControlAffinity.leading,
+                  title: const Text('记住并以后不再询问'),
+                ),
+              ],
             ),
-            OutlinedButton(
-              onPressed: () => Navigator.of(dialogContext).pop(false),
-              child: const Text('直接退出'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(dialogContext).pop(true),
-              child: const Text('隐藏到托盘'),
-            ),
-          ],
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(null),
+                child: const Text('取消'),
+              ),
+              OutlinedButton(
+                onPressed: () => Navigator.of(dialogContext).pop(
+                  CloseWindowDecision(hideToTray: false, remember: remember),
+                ),
+                child: const Text('停止程序'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(dialogContext).pop(
+                  CloseWindowDecision(hideToTray: true, remember: remember),
+                ),
+                child: const Text('关闭窗口'),
+              ),
+            ],
+          ),
         ),
       );
     };

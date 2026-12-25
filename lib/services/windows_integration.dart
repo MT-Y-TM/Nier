@@ -16,6 +16,20 @@ import 'health_check_controller.dart';
 import 'profile_store.dart';
 import 'single_instance.dart';
 
+/// 关闭窗口弹窗的选择结果。
+class CloseWindowDecision {
+  const CloseWindowDecision({
+    required this.hideToTray,
+    required this.remember,
+  });
+
+  /// true = 关闭窗口（隐藏到托盘后台并释放内存）；false = 停止程序（彻底退出）。
+  final bool hideToTray;
+
+  /// 是否记住本次选择，以后不再询问。
+  final bool remember;
+}
+
 /// Windows 后台运行相关设置。
 class WindowsIntegrationSettings {
   const WindowsIntegrationSettings({
@@ -85,9 +99,9 @@ class WindowsIntegrationController
   bool _closePrompted = false;
   bool _askingCloseBehavior = false;
 
-  /// 由 UI 层注册的首次关闭窗口询问回调。
-  /// 返回 `true` 表示隐藏到托盘后台，`false` 表示直接退出，`null` 表示取消关闭。
-  Future<bool?> Function()? onAskCloseBehavior;
+  /// 由 UI 层注册的关闭窗口询问回调。
+  /// 返回 null 表示取消（不执行、不记录）；返回 [CloseWindowDecision] 表示用户已做选择。
+  Future<CloseWindowDecision?> Function()? onAskCloseBehavior;
 
   Window? _window;
   TrayIcon? _trayIcon;
@@ -172,39 +186,8 @@ class WindowsIntegrationController
   void _onWindowEvent(WindowEvent event) {
     if (event is! WindowCloseRequestedEvent) return;
     if (_quitting) return;
-
-    // 首次关闭窗口时询问用户默认行为并持久化。
-    if (!_closePrompted && onAskCloseBehavior != null) {
-      event.request.cancel();
-      if (_askingCloseBehavior) return;
-      _askingCloseBehavior = true;
-      unawaited(() async {
-        try {
-          await _showWindow();
-          final hideToTray = await onAskCloseBehavior?.call();
-          if (hideToTray == null) return;
-          _closePrompted = true;
-          final prefs = await SharedPreferences.getInstance();
-          await prefs.setBool(_closePromptedKey, true);
-          if (hideToTray) {
-            await setBackground(true);
-            await _hideWindow();
-          } else {
-            await setBackground(false);
-            await _quit();
-          }
-        } finally {
-          _askingCloseBehavior = false;
-        }
-      }());
-      return;
-    }
-
-    if (!state.background || _trayIcon == null) return;
-
-    // 主动取消关闭请求，再把窗口隐藏到后台；内核、VPN 与定时任务继续运行。
     event.request.cancel();
-    unawaited(_hideWindow());
+    unawaited(requestClose());
   }
 
   Future<void> _hideWindow() async {
@@ -425,7 +408,12 @@ class WindowsIntegrationController
     }
   }
 
-  /// 由自定义标题栏关闭按钮直接调用：确保始终遵循后台运行与首次询问逻辑。
+  /// 统一处理原生与自定义标题栏的关闭窗口请求。
+  ///
+  /// - 若未勾选「记住并以后不再询问」，则弹出询问框：取消 / 关闭窗口 / 停止程序；
+  /// - 仅当用户勾选了「记住」并点击「关闭窗口」或「停止程序」时才持久化默认行为；
+  /// - 点击「取消」绝不记录也不改变当前设置；
+  /// - 关闭窗口（隐藏后台）时统一卸载 UI 树、释放图片缓存/日志并回收工作集内存。
   Future<void> requestClose() async {
     if (!Platform.isWindows || _quitting) return;
     if (!_closePrompted && onAskCloseBehavior != null) {
@@ -433,16 +421,25 @@ class WindowsIntegrationController
       _askingCloseBehavior = true;
       try {
         await _showWindow();
-        final hideToTray = await onAskCloseBehavior?.call();
-        if (hideToTray == null) return;
-        _closePrompted = true;
-        final prefs = await SharedPreferences.getInstance();
-        await prefs.setBool(_closePromptedKey, true);
-        if (hideToTray) {
-          await setBackground(true);
+        final decision = await onAskCloseBehavior?.call();
+        if (decision == null) return;
+        if (decision.remember) {
+          _closePrompted = true;
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setBool(_closePromptedKey, true);
+          await setBackground(decision.hideToTray);
+        }
+        if (decision.hideToTray) {
+          if (_trayIcon == null) {
+            try {
+              await _showTray();
+            } catch (_) {
+              await _quit();
+              return;
+            }
+          }
           await _hideWindow();
         } else {
-          await setBackground(false);
           await _quit();
         }
       } finally {
