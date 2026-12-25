@@ -1,0 +1,40 @@
+Nier - Third-Party Notices & License Compliance
+================================================
+
+Nier is licensed under the GNU General Public License v3.0 (GPL-3.0).
+See the LICENSE file in the root of this repository for the full text.
+
+Additional Project Notice: MITNC-1.1
+------------------------------------
+This repository also includes LICENSE-MITNC (MIT + No Capture License,
+MITNC-1.1, SPDX: LicenseRef-MITNC-1.1) from https://github.com/the-shop/mitnc.
+It applies to original Nier-authored code, documentation, prompts, and assets
+to the extent permitted without restricting rights granted under GPL-3.0 for
+the combined work distributed with mihomo.
+
+Why GPL-3.0?
+------------
+Nier embeds and distributes mihomo (github.com/MetaCubeX/mihomo), which is
+licensed under the GNU General Public License v3.0 (GPL-3.0). Under the terms
+of GPL-3.0, combined works distributed with mihomo must also be distributed
+under GPL-3.0 (or a compatible license), with:
+  1. Retention of all original copyright, license, and NOTICE files.
+  2. Availability of the corresponding source code for binary distributions.
+  3. Clear notice of any modifications made to GPL-3.0 components.
+
+Major Third-Party Components
+----------------------------
+- mihomo (github.com/MetaCubeX/mihomo) v1.19.34
+  License: GPL-3.0
+  Role: Embedded proxy core (Android libniercore.so / Windows core/mihomo.exe)
+  Note: Go transitive dependencies are listed in android/app/src/main/golang/go.mod.
+
+- Kyant Glass for Flutter (third_party/kyant_glass)
+  Original work: AndroidLiquidGlass / Backdrop by Kyant (Copyright 2025 Kyant)
+  Flutter adaptation: xiaomanjun233 and contributors (Copyright 2026)
+  License: Apache License 2.0 (compatible with GPL-3.0)
+  Full attribution and modification notes: third_party/kyant_glass/NOTICE
+
+- Flutter & Dart Ecosystem Packages
+  See pubspec.yaml for direct dependencies and the in-app "关于 → 开源许可与协议 → 查看完整许可证文本"
+  page (Flutter LicenseRegistry) for verbatim license notices of all bundled packages.

@@ -6,9 +6,11 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../ui/app_layout.dart';
 import '../../ui/fancy_motion.dart';
+import '../../ui/smooth_scroll.dart';
 import '../easter_egg/easter_egg.dart';
 import '../update/app_update_controller.dart';
 import '../update/update_settings_card.dart';
+import 'licenses_page.dart';
 
 /// 关于页面：应用版本与说明。
 class AboutPage extends ConsumerWidget {
@@ -109,6 +111,29 @@ class AboutPage extends ConsumerWidget {
           ),
           const SizedBox(height: 14),
           const FancyReveal(index: 1, child: UpdateSettingsCard()),
+          const SizedBox(height: 12),
+          FancyReveal(
+            index: 2,
+            child: Card(
+              clipBehavior: Clip.antiAlias,
+              child: ListTile(
+                leading: Icon(
+                  Icons.gavel_outlined,
+                  color: theme.colorScheme.primary,
+                ),
+                title: const Text('开源许可与协议'),
+                subtitle: const Text('GPL-3.0 协议说明与依赖清单'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const SmoothScrollScope(
+                      child: LicensesPage(),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
         ],
       ),
     );
