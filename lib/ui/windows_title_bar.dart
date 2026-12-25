@@ -92,6 +92,30 @@ class WindowsTitleBarBridge {
       await _channel.invokeMethod<void>('close');
     } catch (_) {}
   }
+
+  /// 通知 Windows 回收进程空闲工作集内存（不影响子进程 mihomo 代理）。
+  static Future<void> trimMemory() async {
+    if (!Platform.isWindows) return;
+    try {
+      await _channel.invokeMethod<void>('trimMemory');
+    } catch (_) {}
+  }
+
+  /// 同步原生层「关闭窗口时隐藏到后台而不是退出」开关。
+  static Future<void> setHideOnClose(bool hideOnClose) async {
+    if (!Platform.isWindows) return;
+    try {
+      await _channel.invokeMethod<void>('setHideOnClose', hideOnClose);
+    } catch (_) {}
+  }
+
+  /// 真正退出 Windows 进程（绕过 WM_CLOSE 隐藏拦截）。
+  static Future<void> forceQuit() async {
+    if (!Platform.isWindows) return;
+    try {
+      await _channel.invokeMethod<void>('forceQuit');
+    } catch (_) {}
+  }
 }
 
 /// 在非原生标题栏模式下，用 Flutter 层透明热区接管四周与四角的拖拽缩放。
@@ -212,11 +236,13 @@ class NierWindowTitleBar extends StatelessWidget {
   const NierWindowTitleBar({
     required this.settings,
     this.interactive = true,
+    this.onClose,
     super.key,
   });
 
   final AppThemeSettings settings;
   final bool interactive;
+  final VoidCallback? onClose;
 
   static const double height = 34;
 
@@ -388,7 +414,8 @@ class NierWindowTitleBar extends StatelessWidget {
                     hoverColor: closeHoverBg,
                     hoverForeground: Colors.white,
                     onPressed: interactive
-                        ? () => unawaited(WindowsTitleBarBridge.close())
+                        ? (onClose ??
+                            () => unawaited(WindowsTitleBarBridge.close()))
                         : null,
                   ),
                 ],

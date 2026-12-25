@@ -15,6 +15,8 @@
 
 namespace {
 bool g_custom_title_bar = false;
+bool g_hide_on_close = false;
+bool g_force_quit = false;
 int g_corner_tl = 0;
 int g_corner_tr = 0;
 int g_corner_bl = 0;
@@ -222,6 +224,25 @@ bool FlutterWindow::OnCreate() {
           result->Success();
           return;
         }
+        if (method == "trimMemory") {
+          SetProcessWorkingSetSize(GetCurrentProcess(),
+                                   static_cast<SIZE_T>(-1),
+                                   static_cast<SIZE_T>(-1));
+          result->Success();
+          return;
+        }
+        if (method == "setHideOnClose") {
+          const auto* args = std::get_if<bool>(call.arguments());
+          g_hide_on_close = (args != nullptr && *args);
+          result->Success();
+          return;
+        }
+        if (method == "forceQuit") {
+          g_force_quit = true;
+          PostMessage(hwnd, WM_CLOSE, 0, 0);
+          result->Success();
+          return;
+        }
         result->NotImplemented();
       });
 
@@ -250,6 +271,16 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  // When「关闭窗口时后台运行」is enabled, intercept WM_CLOSE natively so
+  // clicking X / Alt+F4 / taskbar close never destroys the process.
+  if (message == WM_CLOSE && g_hide_on_close && !g_force_quit) {
+    ShowWindow(hwnd, SW_HIDE);
+    SetProcessWorkingSetSize(GetCurrentProcess(),
+                             static_cast<SIZE_T>(-1),
+                             static_cast<SIZE_T>(-1));
+    return 0;
+  }
+
   // Remove non-client top border seam when using custom Flutter title bar.
   if (message == WM_NCCALCSIZE && g_custom_title_bar && wparam == TRUE) {
     return 0;

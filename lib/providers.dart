@@ -417,6 +417,12 @@ class CoreController extends StateNotifier<CoreRuntimeState> {
     state = state.copyWith(logs: const []);
   }
 
+  /// 后台/最小化时裁剪内存中的界面日志列表，只保留最近少量记录。
+  void trimLogsForBackground({int keep = 50}) {
+    if (state.logs.length <= keep) return;
+    state = state.copyWith(logs: state.logs.sublist(state.logs.length - keep));
+  }
+
   void clearMessage() {
     state = state.copyWith(clearMessage: true);
   }

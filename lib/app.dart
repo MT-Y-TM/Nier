@@ -48,6 +48,9 @@ class _NierAppState extends ConsumerState<NierApp> with WidgetsBindingObserver {
     super.dispose();
   }
 
+  static const int _defaultMaxImageCacheCount = 1000;
+  static const int _defaultMaxImageCacheBytes = 100 << 20;
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     final backgrounded = state == AppLifecycleState.paused ||
@@ -60,15 +63,25 @@ class _NierAppState extends ConsumerState<NierApp> with WidgetsBindingObserver {
       }
     }
     if (backgrounded) {
-      // Windows 桌面端最小化时保留界面，避免恢复后重建导航栈。
-      if (Platform.isWindows) return;
-      if (!ref.read(releaseMemoryInBackgroundProvider)) return;
-      // 释放图片缓存与界面树，保留代理内核与前台服务。
+      // Android / Windows 后台或最小化时统一释放 UI 树、图片缓存与多余日志，
+      // 保留代理内核、VPN 与后台调度器正常运行。
+      if (!Platform.isWindows && !ref.read(releaseMemoryInBackgroundProvider)) {
+        return;
+      }
       PaintingBinding.instance.imageCache
+        ..maximumSize = 0
+        ..maximumSizeBytes = 0
         ..clear()
         ..clearLiveImages();
+      ref.read(coreControllerProvider.notifier).trimLogsForBackground();
       ref.read(appBackgroundedProvider.notifier).state = true;
+      if (Platform.isWindows) {
+        unawaited(WindowsTitleBarBridge.trimMemory());
+      }
     } else if (state == AppLifecycleState.resumed) {
+      PaintingBinding.instance.imageCache
+        ..maximumSize = _defaultMaxImageCacheCount
+        ..maximumSizeBytes = _defaultMaxImageCacheBytes;
       ref.read(appBackgroundedProvider.notifier).state = false;
     }
   }
@@ -106,6 +119,14 @@ class _NierAppState extends ConsumerState<NierApp> with WidgetsBindingObserver {
       themeAnimationCurve:
           fancyAnimations ? Curves.easeOutCubic : Curves.easeInOut,
       builder: (context, child) {
+        // 后台/最小化时卸载重型 UI 树（壁纸、液态玻璃、各页面列表与定时器）并停用 Ticker，
+        // 只保留极轻占位，确保核心网络代理完全不受影响且大幅降低 GPU/内存占用。
+        if (ref.watch(appBackgroundedProvider)) {
+          return const TickerMode(
+            enabled: false,
+            child: SizedBox.shrink(),
+          );
+        }
         final effectiveDark = Theme.of(context).brightness == Brightness.dark;
         final isCustomBar = Platform.isWindows &&
             settings.titleBarStyleMode.isCustom;
@@ -127,7 +148,15 @@ class _NierAppState extends ConsumerState<NierApp> with WidgetsBindingObserver {
           child: NierGlobalFont(
             child: Column(
               children: [
-                if (isCustomBar) NierWindowTitleBar(settings: settings),
+                if (isCustomBar)
+                  NierWindowTitleBar(
+                    settings: settings,
+                    onClose: () => unawaited(
+                      ref
+                          .read(windowsIntegrationProvider.notifier)
+                          .requestClose(),
+                    ),
+                  ),
                 Expanded(child: child ?? const SizedBox.shrink()),
               ],
             ),

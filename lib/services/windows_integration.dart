@@ -10,6 +10,8 @@ import 'package:window_manager/window_manager.dart';
 
 import '../core/models.dart';
 import '../providers.dart';
+import '../ui/windows_title_bar.dart';
+import 'app_performance_settings.dart';
 import 'health_check_controller.dart';
 import 'profile_store.dart';
 import 'single_instance.dart';
@@ -55,6 +57,7 @@ class WindowsIntegrationController
     this.onQuickTest,
     this.onToggleConnect,
     this.onSelectProfile,
+    this.onWindowHiddenChanged,
     this.readMode,
     this.readRunning,
     this.readCurrentProfileId,
@@ -68,6 +71,7 @@ class WindowsIntegrationController
   final Future<void> Function()? onQuickTest;
   final Future<void> Function()? onToggleConnect;
   final Future<void> Function(Profile profile)? onSelectProfile;
+  final void Function(bool hidden)? onWindowHiddenChanged;
   final ProxyMode Function()? readMode;
   final bool Function()? readRunning;
   final String? Function()? readCurrentProfileId;
@@ -111,6 +115,9 @@ class WindowsIntegrationController
     }
     if (!mounted) return;
     state = loaded;
+    unawaited(WindowsTitleBarBridge.setHideOnClose(
+      _closePrompted && state.background && state.tray,
+    ));
 
     _window = await _currentWindow();
     _window?.addListener(_onWindowEvent);
@@ -204,12 +211,15 @@ class WindowsIntegrationController
     final window = _window;
     if (window == null) return;
     window.hide();
+    onWindowHiddenChanged?.call(true);
+    unawaited(WindowsTitleBarBridge.trimMemory());
   }
 
   Future<void> _showWindow() async {
     final window = _window;
     if (window == null) return;
     _userRequestedShow = true;
+    onWindowHiddenChanged?.call(false);
     if (window.isMinimized) window.restore();
     window.show();
     window.focus();
@@ -397,7 +407,11 @@ class WindowsIntegrationController
     }
     menu?.dispose();
     unawaited(SingleInstanceGuard.dispose());
-    _window?.close();
+    if (Platform.isWindows) {
+      unawaited(WindowsTitleBarBridge.forceQuit());
+    } else {
+      _window?.close();
+    }
   }
 
   Future<void> _persist() async {
@@ -411,10 +425,47 @@ class WindowsIntegrationController
     }
   }
 
+  /// 由自定义标题栏关闭按钮直接调用：确保始终遵循后台运行与首次询问逻辑。
+  Future<void> requestClose() async {
+    if (!Platform.isWindows || _quitting) return;
+    if (!_closePrompted && onAskCloseBehavior != null) {
+      if (_askingCloseBehavior) return;
+      _askingCloseBehavior = true;
+      try {
+        await _showWindow();
+        final hideToTray = await onAskCloseBehavior?.call();
+        if (hideToTray == null) return;
+        _closePrompted = true;
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setBool(_closePromptedKey, true);
+        if (hideToTray) {
+          await setBackground(true);
+          await _hideWindow();
+        } else {
+          await setBackground(false);
+          await _quit();
+        }
+      } finally {
+        _askingCloseBehavior = false;
+      }
+      return;
+    }
+
+    if (state.background && state.tray && _trayIcon != null) {
+      await _hideWindow();
+    } else {
+      await _quit();
+    }
+  }
+
   /// 开启后关闭窗口将隐藏到后台；同时确保托盘图标可用。
   Future<String?> setBackground(bool enabled) async {
     if (!Platform.isWindows) return null;
     try {
+      // 用户在设置页主动切换开关时，视为已明确关闭行为偏好，不再弹窗覆盖。
+      _closePrompted = true;
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_closePromptedKey, true);
       if (enabled) {
         await _showTray();
         state = state.copyWith(background: true, tray: true);
@@ -422,6 +473,9 @@ class WindowsIntegrationController
         state = state.copyWith(background: false);
       }
       await _persist();
+      unawaited(WindowsTitleBarBridge.setHideOnClose(
+        _closePrompted && state.background && state.tray,
+      ));
       return null;
     } catch (error) {
       return '后台运行设置失败：$error';
@@ -440,6 +494,7 @@ class WindowsIntegrationController
         await _hideTray();
       }
       await _persist();
+      unawaited(WindowsTitleBarBridge.setHideOnClose(_closePrompted && state.background && state.tray));
       return null;
     } catch (error) {
       return '托盘图标设置失败：$error';
@@ -505,6 +560,12 @@ final windowsIntegrationProvider = StateNotifierProvider<
       if (ref.read(coreControllerProvider).status.state == CoreState.running) {
         await ref.read(coreControllerProvider.notifier).reloadConfig(profile);
       }
+    },
+    onWindowHiddenChanged: (hidden) {
+      if (hidden) {
+        ref.read(coreControllerProvider.notifier).trimLogsForBackground();
+      }
+      ref.read(appBackgroundedProvider.notifier).state = hidden;
     },
     onToggleConnect: () async {
       final core = ref.read(coreControllerProvider);
