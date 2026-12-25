@@ -284,67 +284,76 @@ class _MainShellState extends ConsumerState<MainShell> {
         }
 
         final isExpanded = _sidebarWidth >= 140;
+        final useCardGrid = _sidebarWidth >= 180 &&
+            MediaQuery.sizeOf(context).height >= 560;
         return Scaffold(
           body: Row(
             children: [
               SizedBox(
                 width: _sidebarWidth,
-                child: NavigationRail(
-                  selectedIndex: index,
-                  extended: isExpanded,
-                  minWidth: _sidebarCollapsedWidth,
-                  minExtendedWidth: 140,
-                  labelType: isExpanded
-                      ? NavigationRailLabelType.none
-                      : NavigationRailLabelType.selected,
-                  onDestinationSelected: (value) =>
-                      ref.read(shellTabProvider.notifier).state = value,
-                  leading: Padding(
-                    padding: const EdgeInsets.only(top: 8, bottom: 8),
-                    child: Tooltip(
-                      message: isExpanded ? '收起侧边栏' : '展开侧边栏',
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(10),
-                        onTap: _toggleSidebar,
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(10),
-                          child: Image.asset(
-                            'assests/app_logo.png',
-                            width: 32,
-                            height: 32,
-                            fit: BoxFit.cover,
+                child: useCardGrid
+                    ? _SidebarCardPanel(
+                        selectedIndex: index,
+                        onSelect: (value) =>
+                            ref.read(shellTabProvider.notifier).state = value,
+                        onToggleCollapse: _toggleSidebar,
+                      )
+                    : NavigationRail(
+                        selectedIndex: index,
+                        extended: isExpanded,
+                        minWidth: _sidebarCollapsedWidth,
+                        minExtendedWidth: 140,
+                        labelType: isExpanded
+                            ? NavigationRailLabelType.none
+                            : NavigationRailLabelType.selected,
+                        onDestinationSelected: (value) =>
+                            ref.read(shellTabProvider.notifier).state = value,
+                        leading: Padding(
+                          padding: const EdgeInsets.only(top: 8, bottom: 8),
+                          child: Tooltip(
+                            message: isExpanded ? '收起侧边栏' : '展开侧边栏',
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(10),
+                              onTap: _toggleSidebar,
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(10),
+                                child: Image.asset(
+                                  'assests/app_logo.png',
+                                  width: 32,
+                                  height: 32,
+                                  fit: BoxFit.cover,
+                                ),
+                              ),
+                            ),
                           ),
                         ),
+                        destinations: const [
+                          NavigationRailDestination(
+                            icon: Icon(Icons.power_settings_new),
+                            label: Text('首页'),
+                          ),
+                          NavigationRailDestination(
+                            icon: Icon(Icons.swap_vert),
+                            label: Text('代理'),
+                          ),
+                          NavigationRailDestination(
+                            icon: Icon(Icons.swap_horiz),
+                            label: Text('连接'),
+                          ),
+                          NavigationRailDestination(
+                            icon: Icon(Icons.article_outlined),
+                            label: Text('日志'),
+                          ),
+                          NavigationRailDestination(
+                            icon: Icon(Icons.tune),
+                            label: Text('覆写'),
+                          ),
+                          NavigationRailDestination(
+                            icon: Icon(Icons.settings_outlined),
+                            label: Text('设置'),
+                          ),
+                        ],
                       ),
-                    ),
-                  ),
-                  destinations: const [
-                    NavigationRailDestination(
-                      icon: Icon(Icons.power_settings_new),
-                      label: Text('首页'),
-                    ),
-                    NavigationRailDestination(
-                      icon: Icon(Icons.swap_vert),
-                      label: Text('代理'),
-                    ),
-                    NavigationRailDestination(
-                      icon: Icon(Icons.swap_horiz),
-                      label: Text('连接'),
-                    ),
-                    NavigationRailDestination(
-                      icon: Icon(Icons.article_outlined),
-                      label: Text('日志'),
-                    ),
-                    NavigationRailDestination(
-                      icon: Icon(Icons.tune),
-                      label: Text('覆写'),
-                    ),
-                    NavigationRailDestination(
-                      icon: Icon(Icons.settings_outlined),
-                      label: Text('设置'),
-                    ),
-                  ],
-                ),
               ),
               MouseRegion(
                 cursor: SystemMouseCursors.resizeColumn,
@@ -371,6 +380,133 @@ class _MainShellState extends ConsumerState<MainShell> {
     );
     return content;
 
+  }
+}
+
+class _SidebarCardPanel extends StatelessWidget {
+  const _SidebarCardPanel({
+    required this.selectedIndex,
+    required this.onSelect,
+    required this.onToggleCollapse,
+  });
+
+  final int selectedIndex;
+  final ValueChanged<int> onSelect;
+  final VoidCallback onToggleCollapse;
+
+  static const _items = [
+    (icon: Icons.power_settings_new, label: '首页'),
+    (icon: Icons.swap_vert, label: '代理'),
+    (icon: Icons.swap_horiz, label: '连接'),
+    (icon: Icons.article_outlined, label: '日志'),
+    (icon: Icons.tune, label: '覆写'),
+    (icon: Icons.settings_outlined, label: '设置'),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return Material(
+      color: theme.navigationRailTheme.backgroundColor ??
+          scheme.surface.withValues(alpha: 0.92),
+      child: SafeArea(
+        bottom: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Tooltip(
+                    message: '收起侧边栏',
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(10),
+                      onTap: onToggleCollapse,
+                      child: Padding(
+                        padding: const EdgeInsets.all(2),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(8),
+                              child: Image.asset(
+                                'assests/app_logo.png',
+                                width: 28,
+                                height: 28,
+                                fit: BoxFit.cover,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              'Nier',
+                              style: theme.textTheme.titleMedium?.copyWith(
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              Expanded(
+                child: GridView.builder(
+                  physics: const NeverScrollableScrollPhysics(),
+                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: 2,
+                    crossAxisSpacing: 8,
+                    mainAxisSpacing: 8,
+                    childAspectRatio: 1.08,
+                  ),
+                  itemCount: _items.length,
+                  itemBuilder: (context, i) {
+                    final selected = i == selectedIndex;
+                    final bg = selected
+                        ? scheme.primary
+                        : scheme.surfaceContainerHighest.withValues(alpha: 0.55);
+                    final fg = selected ? scheme.onPrimary : scheme.onSurface;
+                    return JellyTap(
+                      pressedScale: 0.94,
+                      child: Material(
+                        color: bg,
+                        borderRadius: BorderRadius.circular(16),
+                        clipBehavior: Clip.antiAlias,
+                        child: InkWell(
+                          onTap: () => onSelect(i),
+                          child: Padding(
+                            padding: const EdgeInsets.all(10),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Icon(_items[i].icon, size: 22, color: fg),
+                                Text(
+                                  _items[i].label,
+                                  style: theme.textTheme.labelMedium?.copyWith(
+                                    color: fg,
+                                    fontWeight: selected
+                                        ? FontWeight.w700
+                                        : FontWeight.w500,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }
 

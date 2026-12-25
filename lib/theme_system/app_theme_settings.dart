@@ -39,16 +39,27 @@ enum BackgroundImageFitMode {
   }
 }
 
-/// Windows 窗口标题栏样式：原生（跟随系统/应用亮暗）或自定义（融入主题背景）。
+/// Windows 窗口标题栏样式：
+/// - [native]：Windows 原生标题栏（自动跟随亮/暗模式）
+/// - [transparent]：隐藏自定义底色（透明，直接透出底层主题背景）
+/// - [solid]：独立纯色
+/// - [gradient]：独立渐变
+/// - [image]：独立图片
 enum TitleBarStyleMode {
   native('native'),
-  custom('custom');
+  transparent('transparent'),
+  solid('solid'),
+  gradient('gradient'),
+  image('image');
 
   const TitleBarStyleMode(this.value);
 
   final String value;
 
+  bool get isCustom => this != TitleBarStyleMode.native;
+
   static TitleBarStyleMode fromValue(String? value) {
+    if (value == 'custom') return TitleBarStyleMode.transparent;
     return TitleBarStyleMode.values.firstWhere(
       (item) => item.value == value,
       orElse: () => TitleBarStyleMode.native,
@@ -66,6 +77,23 @@ class AppThemeSettings {
     this.liquidGlassSettings = const LiquidGlassSettings(),
     this.backgroundMode = ThemeBackgroundMode.solid,
     this.titleBarStyleMode = TitleBarStyleMode.native,
+    this.titleBarSolidColorValue = 0xFF1E293B,
+    this.titleBarGradientStartColorValue = 0xFF0E7490,
+    this.titleBarGradientEndColorValue = 0xFF334155,
+    this.titleBarGradientAngle = 0,
+    this.titleBarGradientStop = 0.5,
+    this.titleBarGradientSoftness = 0.5,
+    this.titleBarImagePath,
+    this.titleBarImageFitMode = BackgroundImageFitMode.cover,
+    this.titleBarImageScale = 1,
+    this.titleBarImageOffsetX = 0,
+    this.titleBarImageOffsetY = 0,
+    this.titleBarImageRotationDegrees = 0,
+    this.titleBarImageBlurSigma = 0,
+    this.titleBarImageOverlayOpacity = 0.15,
+    this.titleBarButtonIconColorValue,
+    this.titleBarButtonHoverColorValue,
+    this.titleBarCloseHoverColorValue = 0xFFE81123,
     this.solidBackgroundColorValue = 0xFFF4F7F8,
     this.gradientStartColorValue = 0xFFF4F7F8,
     this.gradientEndColorValue = 0xFFE0F2FE,
@@ -90,6 +118,23 @@ class AppThemeSettings {
   final LiquidGlassSettings liquidGlassSettings;
   final ThemeBackgroundMode backgroundMode;
   final TitleBarStyleMode titleBarStyleMode;
+  final int titleBarSolidColorValue;
+  final int titleBarGradientStartColorValue;
+  final int titleBarGradientEndColorValue;
+  final double titleBarGradientAngle;
+  final double titleBarGradientStop;
+  final double titleBarGradientSoftness;
+  final String? titleBarImagePath;
+  final BackgroundImageFitMode titleBarImageFitMode;
+  final double titleBarImageScale;
+  final double titleBarImageOffsetX;
+  final double titleBarImageOffsetY;
+  final double titleBarImageRotationDegrees;
+  final double titleBarImageBlurSigma;
+  final double titleBarImageOverlayOpacity;
+  final int? titleBarButtonIconColorValue;
+  final int? titleBarButtonHoverColorValue;
+  final int titleBarCloseHoverColorValue;
   final int solidBackgroundColorValue;
   final int gradientStartColorValue;
   final int gradientEndColorValue;
@@ -161,6 +206,23 @@ class AppThemeSettings {
     LiquidGlassSettings? liquidGlassSettings,
     ThemeBackgroundMode? backgroundMode,
     TitleBarStyleMode? titleBarStyleMode,
+    int? titleBarSolidColorValue,
+    int? titleBarGradientStartColorValue,
+    int? titleBarGradientEndColorValue,
+    double? titleBarGradientAngle,
+    double? titleBarGradientStop,
+    double? titleBarGradientSoftness,
+    Object? titleBarImagePath = _unset,
+    BackgroundImageFitMode? titleBarImageFitMode,
+    double? titleBarImageScale,
+    double? titleBarImageOffsetX,
+    double? titleBarImageOffsetY,
+    double? titleBarImageRotationDegrees,
+    double? titleBarImageBlurSigma,
+    double? titleBarImageOverlayOpacity,
+    Object? titleBarButtonIconColorValue = _unset,
+    Object? titleBarButtonHoverColorValue = _unset,
+    int? titleBarCloseHoverColorValue,
     int? solidBackgroundColorValue,
     int? gradientStartColorValue,
     int? gradientEndColorValue,
@@ -193,6 +255,61 @@ class AppThemeSettings {
       liquidGlassSettings: liquidGlassSettings ?? this.liquidGlassSettings,
       backgroundMode: backgroundMode ?? this.backgroundMode,
       titleBarStyleMode: titleBarStyleMode ?? this.titleBarStyleMode,
+      titleBarSolidColorValue:
+          titleBarSolidColorValue ?? this.titleBarSolidColorValue,
+      titleBarGradientStartColorValue:
+          titleBarGradientStartColorValue ??
+          this.titleBarGradientStartColorValue,
+      titleBarGradientEndColorValue:
+          titleBarGradientEndColorValue ?? this.titleBarGradientEndColorValue,
+      titleBarGradientAngle: _normalizeDegrees(
+        titleBarGradientAngle ?? this.titleBarGradientAngle,
+      ),
+      titleBarGradientStop:
+          (titleBarGradientStop ?? this.titleBarGradientStop)
+              .clamp(0.0, 1.0)
+              .toDouble(),
+      titleBarGradientSoftness:
+          (titleBarGradientSoftness ?? this.titleBarGradientSoftness)
+              .clamp(0.02, 0.5)
+              .toDouble(),
+      titleBarImagePath: identical(titleBarImagePath, _unset)
+          ? this.titleBarImagePath
+          : titleBarImagePath as String?,
+      titleBarImageFitMode:
+          titleBarImageFitMode ?? this.titleBarImageFitMode,
+      titleBarImageScale: (titleBarImageScale ?? this.titleBarImageScale)
+          .clamp(0.5, 12)
+          .toDouble(),
+      titleBarImageOffsetX:
+          (titleBarImageOffsetX ?? this.titleBarImageOffsetX)
+              .clamp(-1, 1)
+              .toDouble(),
+      titleBarImageOffsetY:
+          (titleBarImageOffsetY ?? this.titleBarImageOffsetY)
+              .clamp(-1, 1)
+              .toDouble(),
+      titleBarImageRotationDegrees: _normalizeDegrees(
+        titleBarImageRotationDegrees ?? this.titleBarImageRotationDegrees,
+      ),
+      titleBarImageBlurSigma:
+          (titleBarImageBlurSigma ?? this.titleBarImageBlurSigma)
+              .clamp(0, 20)
+              .toDouble(),
+      titleBarImageOverlayOpacity:
+          (titleBarImageOverlayOpacity ?? this.titleBarImageOverlayOpacity)
+              .clamp(0, 0.85)
+              .toDouble(),
+      titleBarButtonIconColorValue:
+          identical(titleBarButtonIconColorValue, _unset)
+              ? this.titleBarButtonIconColorValue
+              : titleBarButtonIconColorValue as int?,
+      titleBarButtonHoverColorValue:
+          identical(titleBarButtonHoverColorValue, _unset)
+              ? this.titleBarButtonHoverColorValue
+              : titleBarButtonHoverColorValue as int?,
+      titleBarCloseHoverColorValue:
+          titleBarCloseHoverColorValue ?? this.titleBarCloseHoverColorValue,
       solidBackgroundColorValue:
           solidBackgroundColorValue ?? this.solidBackgroundColorValue,
       gradientStartColorValue:
@@ -229,6 +346,23 @@ class AppThemeSettings {
     'liquidGlassSettings': liquidGlassSettings.toJson(),
     'backgroundMode': backgroundMode.value,
     'titleBarStyleMode': titleBarStyleMode.value,
+    'titleBarSolidColorValue': titleBarSolidColorValue,
+    'titleBarGradientStartColorValue': titleBarGradientStartColorValue,
+    'titleBarGradientEndColorValue': titleBarGradientEndColorValue,
+    'titleBarGradientAngle': titleBarGradientAngle,
+    'titleBarGradientStop': titleBarGradientStop,
+    'titleBarGradientSoftness': titleBarGradientSoftness,
+    'titleBarImagePath': titleBarImagePath,
+    'titleBarImageFitMode': titleBarImageFitMode.value,
+    'titleBarImageScale': titleBarImageScale,
+    'titleBarImageOffsetX': titleBarImageOffsetX,
+    'titleBarImageOffsetY': titleBarImageOffsetY,
+    'titleBarImageRotationDegrees': titleBarImageRotationDegrees,
+    'titleBarImageBlurSigma': titleBarImageBlurSigma,
+    'titleBarImageOverlayOpacity': titleBarImageOverlayOpacity,
+    'titleBarButtonIconColorValue': titleBarButtonIconColorValue,
+    'titleBarButtonHoverColorValue': titleBarButtonHoverColorValue,
+    'titleBarCloseHoverColorValue': titleBarCloseHoverColorValue,
     'solidBackgroundColorValue': solidBackgroundColorValue,
     'gradientStartColorValue': gradientStartColorValue,
     'gradientEndColorValue': gradientEndColorValue,
@@ -297,6 +431,69 @@ class AppThemeSettings {
       titleBarStyleMode: TitleBarStyleMode.fromValue(
         json['titleBarStyleMode'] as String?,
       ),
+      titleBarSolidColorValue:
+          (json['titleBarSolidColorValue'] as num?)?.toInt() ??
+          defaults.titleBarSolidColorValue,
+      titleBarGradientStartColorValue:
+          (json['titleBarGradientStartColorValue'] as num?)?.toInt() ??
+          defaults.titleBarGradientStartColorValue,
+      titleBarGradientEndColorValue:
+          (json['titleBarGradientEndColorValue'] as num?)?.toInt() ??
+          defaults.titleBarGradientEndColorValue,
+      titleBarGradientAngle: _normalizeDegrees(
+        (json['titleBarGradientAngle'] as num?)?.toDouble() ??
+            defaults.titleBarGradientAngle,
+      ),
+      titleBarGradientStop:
+          ((json['titleBarGradientStop'] as num?)?.toDouble() ??
+                  defaults.titleBarGradientStop)
+              .clamp(0.0, 1.0)
+              .toDouble(),
+      titleBarGradientSoftness:
+          ((json['titleBarGradientSoftness'] as num?)?.toDouble() ??
+                  defaults.titleBarGradientSoftness)
+              .clamp(0.02, 0.5)
+              .toDouble(),
+      titleBarImagePath: json['titleBarImagePath'] as String?,
+      titleBarImageFitMode: BackgroundImageFitMode.fromValue(
+        json['titleBarImageFitMode'] as String?,
+      ),
+      titleBarImageScale:
+          ((json['titleBarImageScale'] as num?)?.toDouble() ??
+                  defaults.titleBarImageScale)
+              .clamp(0.5, 12)
+              .toDouble(),
+      titleBarImageOffsetX:
+          ((json['titleBarImageOffsetX'] as num?)?.toDouble() ??
+                  defaults.titleBarImageOffsetX)
+              .clamp(-1, 1)
+              .toDouble(),
+      titleBarImageOffsetY:
+          ((json['titleBarImageOffsetY'] as num?)?.toDouble() ??
+                  defaults.titleBarImageOffsetY)
+              .clamp(-1, 1)
+              .toDouble(),
+      titleBarImageRotationDegrees: _normalizeDegrees(
+        (json['titleBarImageRotationDegrees'] as num?)?.toDouble() ??
+            defaults.titleBarImageRotationDegrees,
+      ),
+      titleBarImageBlurSigma:
+          ((json['titleBarImageBlurSigma'] as num?)?.toDouble() ??
+                  defaults.titleBarImageBlurSigma)
+              .clamp(0, 20)
+              .toDouble(),
+      titleBarImageOverlayOpacity:
+          ((json['titleBarImageOverlayOpacity'] as num?)?.toDouble() ??
+                  defaults.titleBarImageOverlayOpacity)
+              .clamp(0, 0.85)
+              .toDouble(),
+      titleBarButtonIconColorValue:
+          (json['titleBarButtonIconColorValue'] as num?)?.toInt(),
+      titleBarButtonHoverColorValue:
+          (json['titleBarButtonHoverColorValue'] as num?)?.toInt(),
+      titleBarCloseHoverColorValue:
+          (json['titleBarCloseHoverColorValue'] as num?)?.toInt() ??
+          defaults.titleBarCloseHoverColorValue,
       solidBackgroundColorValue:
           (json['solidBackgroundColorValue'] as num?)?.toInt() ??
           defaults.solidBackgroundColorValue,

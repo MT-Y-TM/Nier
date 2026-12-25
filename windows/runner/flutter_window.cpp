@@ -14,6 +14,8 @@
 #include <string>
 
 namespace {
+bool g_custom_title_bar = false;
+
 void CleanupWindowsCore() {
   wchar_t exe_path[MAX_PATH] = {0};
   if (GetModuleFileNameW(nullptr, exe_path, MAX_PATH) == 0) {
@@ -98,16 +100,27 @@ bool FlutterWindow::OnCreate() {
         if (method == "setCustomTitleBar") {
           const auto* args = std::get_if<bool>(call.arguments());
           const bool custom = (args != nullptr && *args);
+          g_custom_title_bar = custom;
           LONG_PTR style = GetWindowLongPtr(hwnd, GWL_STYLE);
           if (custom) {
             style &= ~WS_CAPTION;
+            style |= WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU;
           } else {
-            style |= WS_CAPTION;
+            style |= WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU;
           }
           SetWindowLongPtr(hwnd, GWL_STYLE, style);
           SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER |
                            SWP_FRAMECHANGED);
+          result->Success();
+          return;
+        }
+        if (method == "startResize") {
+          const auto* edge = std::get_if<int>(call.arguments());
+          if (edge != nullptr) {
+            ReleaseCapture();
+            SendMessage(hwnd, WM_NCLBUTTONDOWN, static_cast<WPARAM>(*edge), 0);
+          }
           result->Success();
           return;
         }
@@ -164,12 +177,34 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
-  // Enforce a minimum logical window size (DPI scaled).
+  // Remove non-client top border seam when using custom Flutter title bar.
+  if (message == WM_NCCALCSIZE && g_custom_title_bar && wparam == TRUE) {
+    return 0;
+  }
+
+  // Prevent Windows from showing ghost native caption buttons on top-right.
+  if (message == WM_NCHITTEST && g_custom_title_bar) {
+    return HTCLIENT;
+  }
+
+  // Enforce a minimum logical window size (DPI scaled), and clamp maximized
+  // bounds to the monitor work area so custom title bar never covers taskbar.
   if (message == WM_GETMINMAXINFO) {
     auto* info = reinterpret_cast<MINMAXINFO*>(lparam);
     const UINT dpi = GetDpiForWindow(hwnd);
     info->ptMinTrackSize.x = MulDiv(400, static_cast<int>(dpi == 0 ? 96 : dpi), 96);
     info->ptMinTrackSize.y = MulDiv(500, static_cast<int>(dpi == 0 ? 96 : dpi), 96);
+    if (g_custom_title_bar) {
+      HMONITOR monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+      MONITORINFO mi{};
+      mi.cbSize = sizeof(MONITORINFO);
+      if (GetMonitorInfo(monitor, &mi)) {
+        info->ptMaxPosition.x = mi.rcWork.left - mi.rcMonitor.left;
+        info->ptMaxPosition.y = mi.rcWork.top - mi.rcMonitor.top;
+        info->ptMaxSize.x = mi.rcWork.right - mi.rcWork.left;
+        info->ptMaxSize.y = mi.rcWork.bottom - mi.rcWork.top;
+      }
+    }
     return 0;
   }
 

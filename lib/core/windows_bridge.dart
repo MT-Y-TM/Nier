@@ -201,8 +201,12 @@ class WindowsNierBridge implements NierBridge {
 
       final kernelSettings = await kernelSettingsFromPrefs();
       _mixedPort = kernelSettings.mixedEnabled ? kernelSettings.mixedPort : 0;
-      _apiPort = kernelSettings.controllerPort;
-      _controllerHost = kernelSettings.controllerHost;
+      _controllerHost = '127.0.0.1';
+      // 动态分配空闲控制端口，避免与 Clash Party / Clash Verge 等其它 mihomo 实例冲突
+      // （此前固定 7893 会误连到另一实例并显示对方的代理组）。
+      _apiPort = await _allocateFreeControllerPort(
+        preferred: kernelSettings.controllerPort,
+      );
       await File(p.join(_coreHome!.path, 'mixed_port'))
           .writeAsString('$_mixedPort');
       await _ensureGeoData();
@@ -308,6 +312,25 @@ class WindowsNierBridge implements NierBridge {
   // ---------------------------------------------------------------------------
   // 配置
   // ---------------------------------------------------------------------------
+
+  Future<int> _allocateFreeControllerPort({required int preferred}) async {
+    try {
+      final probe = await ServerSocket.bind(
+        InternetAddress.loopbackIPv4,
+        preferred,
+      );
+      await probe.close();
+      return preferred;
+    } catch (_) {
+      final ephemeral = await ServerSocket.bind(
+        InternetAddress.loopbackIPv4,
+        0,
+      );
+      final port = ephemeral.port;
+      await ephemeral.close();
+      return port;
+    }
+  }
 
   Future<String> _prepareConfig(
     String sourcePath, {

@@ -108,7 +108,7 @@ class _NierAppState extends ConsumerState<NierApp> with WidgetsBindingObserver {
       builder: (context, child) {
         final effectiveDark = Theme.of(context).brightness == Brightness.dark;
         final isCustomBar = Platform.isWindows &&
-            settings.titleBarStyleMode == TitleBarStyleMode.custom;
+            settings.titleBarStyleMode.isCustom;
         if (Platform.isWindows) {
           WidgetsBinding.instance.addPostFrameCallback((_) {
             unawaited(
@@ -119,7 +119,7 @@ class _NierAppState extends ConsumerState<NierApp> with WidgetsBindingObserver {
             );
           });
         }
-        return NierThemeAppShell(
+        final content = NierThemeAppShell(
           child: NierGlobalFont(
             child: Column(
               children: [
@@ -129,6 +129,7 @@ class _NierAppState extends ConsumerState<NierApp> with WidgetsBindingObserver {
             ),
           ),
         );
+        return isCustomBar ? WindowResizeHandles(child: content) : content;
       },
       home: const MainShell(),
     );

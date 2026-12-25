@@ -13,6 +13,7 @@ import '../../services/system_fonts.dart';
 import 'background_image_editor_page.dart';
 import 'font_picker.dart';
 import 'liquid_glass_controls.dart';
+import 'title_bar_image_editor_page.dart';
 
 /// 主题设置分区：用于在二级页面单独展示某一项设置。
 enum ThemeSettingsSection {
@@ -20,6 +21,7 @@ enum ThemeSettingsSection {
   glass,
   font,
   background,
+  titleBar,
   radius,
 }
 
@@ -79,6 +81,10 @@ class _ThemeSettingsCardBodyState
       ThemeSettingsSection.background => (
           Icons.wallpaper_outlined,
           '背景设置',
+        ),
+      ThemeSettingsSection.titleBar => (
+          Icons.window_outlined,
+          '窗口标题栏',
         ),
       ThemeSettingsSection.radius => (
           Icons.rounded_corner,
@@ -413,23 +419,32 @@ class _ThemeSettingsCardBodyState
                 style: theme.textTheme.bodySmall,
               ),
             ],
-            if (Platform.isWindows) ...[
-              const SizedBox(height: 16),
-              Text('窗口标题栏', style: theme.textTheme.titleSmall),
-              const SizedBox(height: 8),
+            ],
+            if (Platform.isWindows && show(ThemeSettingsSection.titleBar)) ...[
+              const SizedBox(height: 12),
               SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
                 child: SegmentedButton<TitleBarStyleMode>(
                   segments: const [
                     ButtonSegment(
                       value: TitleBarStyleMode.native,
-                      label: Text('Windows 原生'),
-                      icon: Icon(Icons.window_outlined),
+                      label: Text('原生'),
                     ),
                     ButtonSegment(
-                      value: TitleBarStyleMode.custom,
-                      label: Text('自定义样式'),
-                      icon: Icon(Icons.auto_awesome_outlined),
+                      value: TitleBarStyleMode.transparent,
+                      label: Text('透明'),
+                    ),
+                    ButtonSegment(
+                      value: TitleBarStyleMode.solid,
+                      label: Text('纯色'),
+                    ),
+                    ButtonSegment(
+                      value: TitleBarStyleMode.gradient,
+                      label: Text('渐变'),
+                    ),
+                    ButtonSegment(
+                      value: TitleBarStyleMode.image,
+                      label: Text('图片'),
                     ),
                   ],
                   selected: {settings.titleBarStyleMode},
@@ -446,8 +461,236 @@ class _ThemeSettingsCardBodyState
                       : null,
                 ),
               ),
+              if (settings.titleBarStyleMode == TitleBarStyleMode.solid) ...[
+                const SizedBox(height: 12),
+                OutlinedButton.icon(
+                  onPressed: enabled
+                      ? () => _pickColor(
+                          context,
+                          '标题栏颜色',
+                          Color(settings.titleBarSolidColorValue),
+                          (current, color) => current.copyWith(
+                            titleBarSolidColorValue: color.toARGB32(),
+                          ),
+                        )
+                      : null,
+                  icon: _ColorSwatch(
+                    color: Color(settings.titleBarSolidColorValue),
+                  ),
+                  label: const Text('选择标题栏颜色'),
+                ),
+              ],
+              if (settings.titleBarStyleMode == TitleBarStyleMode.gradient) ...[
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: enabled
+                          ? () => _pickColor(
+                              context,
+                              '标题栏渐变起点',
+                              Color(settings.titleBarGradientStartColorValue),
+                              (current, color) => current.copyWith(
+                                titleBarGradientStartColorValue:
+                                    color.toARGB32(),
+                              ),
+                            )
+                          : null,
+                      icon: _ColorSwatch(
+                        color: Color(settings.titleBarGradientStartColorValue),
+                      ),
+                      label: const Text('渐变起点'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: enabled
+                          ? () => _pickColor(
+                              context,
+                              '标题栏渐变终点',
+                              Color(settings.titleBarGradientEndColorValue),
+                              (current, color) => current.copyWith(
+                                titleBarGradientEndColorValue: color.toARGB32(),
+                              ),
+                            )
+                          : null,
+                      icon: _ColorSwatch(
+                        color: Color(settings.titleBarGradientEndColorValue),
+                      ),
+                      label: const Text('渐变终点'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  '渐变方向：${settings.titleBarGradientAngle.round()}°',
+                  style: theme.textTheme.labelMedium,
+                ),
+                Slider(
+                  value: settings.titleBarGradientAngle,
+                  min: 0,
+                  max: 360,
+                  divisions: 36,
+                  onChanged: enabled
+                      ? (value) => ref
+                          .read(themeSettingsProvider.notifier)
+                          .update(
+                            (current) => current.copyWith(
+                              titleBarGradientAngle: value,
+                            ),
+                          )
+                      : null,
+                ),
+                Text(
+                  '过渡位置：${(settings.titleBarGradientStop * 100).round()}%',
+                  style: theme.textTheme.labelMedium,
+                ),
+                Slider(
+                  value: settings.titleBarGradientStop,
+                  min: 0,
+                  max: 1,
+                  onChanged: enabled
+                      ? (value) => ref
+                          .read(themeSettingsProvider.notifier)
+                          .update(
+                            (current) => current.copyWith(
+                              titleBarGradientStop: value,
+                            ),
+                          )
+                      : null,
+                ),
+                Text(
+                  '过渡柔和度：${(settings.titleBarGradientSoftness * 200).round()}%',
+                  style: theme.textTheme.labelMedium,
+                ),
+                Slider(
+                  value: settings.titleBarGradientSoftness,
+                  min: 0.02,
+                  max: 0.5,
+                  onChanged: enabled
+                      ? (value) => ref
+                          .read(themeSettingsProvider.notifier)
+                          .update(
+                            (current) => current.copyWith(
+                              titleBarGradientSoftness: value,
+                            ),
+                          )
+                      : null,
+                ),
+              ],
+              if (settings.titleBarStyleMode == TitleBarStyleMode.image) ...[
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: enabled ? _pickTitleBarImage : null,
+                      icon: const Icon(Icons.image_outlined),
+                      label: const Text('选择标题栏图片'),
+                    ),
+                    if (settings.titleBarImagePath != null)
+                      OutlinedButton.icon(
+                        onPressed: enabled ? _editTitleBarImage : null,
+                        icon: const Icon(Icons.crop_rotate),
+                        label: const Text('预览与编辑'),
+                      ),
+                    if (settings.titleBarImagePath != null)
+                      TextButton(
+                        onPressed: enabled
+                            ? () => _run(
+                                () => ref
+                                    .read(themeSettingsProvider.notifier)
+                                    .update(
+                                      (current) => current.copyWith(
+                                        titleBarImagePath: null,
+                                      ),
+                                    ),
+                              )
+                            : null,
+                        child: const Text('清除图片'),
+                      ),
+                  ],
+                ),
+              ],
+              if (settings.titleBarStyleMode.isCustom) ...[
+                const SizedBox(height: 16),
+                Text('窗口按钮样式', style: theme.textTheme.titleSmall),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: enabled
+                          ? () => _pickColor(
+                              context,
+                              '按钮图标颜色',
+                              Color(
+                                settings.titleBarButtonIconColorValue ??
+                                    theme.colorScheme.onSurface.toARGB32(),
+                              ),
+                              (current, color) => current.copyWith(
+                                titleBarButtonIconColorValue: color.toARGB32(),
+                              ),
+                            )
+                          : null,
+                      icon: _ColorSwatch(
+                        color: Color(
+                          settings.titleBarButtonIconColorValue ??
+                              theme.colorScheme.onSurface.toARGB32(),
+                        ),
+                      ),
+                      label: const Text('图标颜色'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: enabled
+                          ? () => _pickColor(
+                              context,
+                              '按钮悬停底色',
+                              Color(
+                                settings.titleBarButtonHoverColorValue ??
+                                    theme.colorScheme.onSurface
+                                        .withValues(alpha: 0.14)
+                                        .toARGB32(),
+                              ),
+                              (current, color) => current.copyWith(
+                                titleBarButtonHoverColorValue: color.toARGB32(),
+                              ),
+                            )
+                          : null,
+                      icon: _ColorSwatch(
+                        color: Color(
+                          settings.titleBarButtonHoverColorValue ??
+                              theme.colorScheme.onSurface
+                                  .withValues(alpha: 0.14)
+                                  .toARGB32(),
+                        ),
+                      ),
+                      label: const Text('悬停底色'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: enabled
+                          ? () => _pickColor(
+                              context,
+                              '关闭按钮悬停底色',
+                              Color(settings.titleBarCloseHoverColorValue),
+                              (current, color) => current.copyWith(
+                                titleBarCloseHoverColorValue: color.toARGB32(),
+                              ),
+                            )
+                          : null,
+                      icon: _ColorSwatch(
+                        color: Color(settings.titleBarCloseHoverColorValue),
+                      ),
+                      label: const Text('关闭悬停'),
+                    ),
+                  ],
+                ),
+              ],
             ],
-            if (settings.backgroundImageHistory.isNotEmpty) ...[
+            if (show(ThemeSettingsSection.background) &&
+                settings.backgroundImageHistory.isNotEmpty) ...[
               const SizedBox(height: 16),
               Text('最近使用的背景', style: theme.textTheme.titleSmall),
               const SizedBox(height: 8),
@@ -526,7 +769,6 @@ class _ThemeSettingsCardBodyState
                 ),
               ),
             ],
-            ],
           ],
         ),
       ),
@@ -537,6 +779,41 @@ class _ThemeSettingsCardBodyState
     if (fontFamily == null || fontFamily.isEmpty) return '系统默认';
     if (fontFamily == UserFontService.family) return '自定义字体文件';
     return fontFamily;
+  }
+
+  Future<void> _pickTitleBarImage() async {
+    final path = await ref
+        .read(themeAssetServiceProvider)
+        .pickAndCopyBackgroundImage();
+    if (path == null || !mounted) return;
+    final initial = ref
+        .read(themeSettingsProvider)
+        .copyWith(
+          titleBarStyleMode: TitleBarStyleMode.image,
+          titleBarImagePath: path,
+        );
+    final saved = await Navigator.of(context).push<AppThemeSettings>(
+      MaterialPageRoute(
+        builder: (_) => TitleBarImageEditorPage(initialSettings: initial),
+      ),
+    );
+    if (saved == null || !mounted) return;
+    await _run(
+      () => ref.read(themeSettingsProvider.notifier).update((_) => saved),
+    );
+  }
+
+  Future<void> _editTitleBarImage() async {
+    final current = ref.read(themeSettingsProvider);
+    final saved = await Navigator.of(context).push<AppThemeSettings>(
+      MaterialPageRoute(
+        builder: (_) => TitleBarImageEditorPage(initialSettings: current),
+      ),
+    );
+    if (saved == null || !mounted) return;
+    await _run(
+      () => ref.read(themeSettingsProvider.notifier).update((_) => saved),
+    );
   }
 
   Future<void> _pickFont(AppThemeSettings settings) async {

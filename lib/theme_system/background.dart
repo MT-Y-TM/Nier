@@ -189,25 +189,27 @@ class ThemeImageLayer extends StatelessWidget {
           ),
         );
 
-        return Stack(
-          fit: StackFit.expand,
-          children: [
-            ColoredBox(
-              color: baseColor ?? Color(settings.solidBackgroundColorValue),
-            ),
-            ImageFiltered(
-              imageFilter: ImageFilter.blur(
-                sigmaX: settings.imageBlurSigma,
-                sigmaY: settings.imageBlurSigma,
+        return ClipRect(
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              ColoredBox(
+                color: baseColor ?? Color(settings.solidBackgroundColorValue),
               ),
-              child: ClipRect(child: image),
-            ),
-            ColoredBox(
-              color: effectiveOverlay.withValues(
-                alpha: settings.imageOverlayOpacity,
+              ImageFiltered(
+                imageFilter: ImageFilter.blur(
+                  sigmaX: settings.imageBlurSigma,
+                  sigmaY: settings.imageBlurSigma,
+                ),
+                child: ClipRect(child: image),
               ),
-            ),
-          ],
+              ColoredBox(
+                color: effectiveOverlay.withValues(
+                  alpha: settings.imageOverlayOpacity,
+                ),
+              ),
+            ],
+          ),
         );
       },
     );
