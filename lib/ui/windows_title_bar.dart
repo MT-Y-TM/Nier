@@ -109,6 +109,22 @@ class WindowsTitleBarBridge {
     } catch (_) {}
   }
 
+  /// 播放隐藏到托盘动画并隐藏窗口、回收空闲内存。
+  static Future<void> hideToTray() async {
+    if (!Platform.isWindows) return;
+    try {
+      await _channel.invokeMethod<void>('hideToTray');
+    } catch (_) {}
+  }
+
+  /// 播放从托盘恢复窗口动画并激活窗口。
+  static Future<void> restoreFromTray() async {
+    if (!Platform.isWindows) return;
+    try {
+      await _channel.invokeMethod<void>('restoreFromTray');
+    } catch (_) {}
+  }
+
   /// 真正退出 Windows 进程（绕过 WM_CLOSE 隐藏拦截）。
   static Future<void> forceQuit() async {
     if (!Platform.isWindows) return;

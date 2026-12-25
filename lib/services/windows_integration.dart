@@ -193,9 +193,14 @@ class WindowsIntegrationController
   Future<void> _hideWindow() async {
     final window = _window;
     if (window == null) return;
-    window.hide();
-    onWindowHiddenChanged?.call(true);
-    unawaited(WindowsTitleBarBridge.trimMemory());
+    if (Platform.isWindows) {
+      await WindowsTitleBarBridge.hideToTray();
+      onWindowHiddenChanged?.call(true);
+    } else {
+      window.hide();
+      onWindowHiddenChanged?.call(true);
+      unawaited(WindowsTitleBarBridge.trimMemory());
+    }
   }
 
   Future<void> _showWindow() async {
@@ -203,9 +208,14 @@ class WindowsIntegrationController
     if (window == null) return;
     _userRequestedShow = true;
     onWindowHiddenChanged?.call(false);
-    if (window.isMinimized) window.restore();
-    window.show();
-    window.focus();
+    if (Platform.isWindows) {
+      await WindowsTitleBarBridge.restoreFromTray();
+      window.focus();
+    } else {
+      if (window.isMinimized) window.restore();
+      window.show();
+      window.focus();
+    }
   }
 
   Future<void> _initStartup(SharedPreferences prefs) async {

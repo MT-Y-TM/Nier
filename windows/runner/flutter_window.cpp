@@ -1,6 +1,9 @@
 #include "flutter_window.h"
+#include "genie_animator.h"
 
 #include <dwmapi.h>
+#include <objbase.h>
+#include <UIAutomation.h>
 #include <optional>
 
 #include "flutter/generated_plugin_registrant.h"
@@ -22,8 +25,386 @@ int g_corner_tr = 0;
 int g_corner_bl = 0;
 int g_corner_br = 0;
 
+void ApplyWindowCornerRegion(HWND hwnd);
+
+GenieAnimator g_genie;
+bool g_anim_is_maximized = false;
+bool g_has_saved_normal_rect = false;
+bool g_was_hidden_to_tray = false;
+bool g_was_minimized = false;
+bool g_has_last_taskbar_rect = false;
+bool g_suppress_restore_anim = false;
+RECT g_saved_normal_rect{};
+RECT g_last_taskbar_rect{};
+
+void SetWindowOpacity(HWND hwnd, BYTE alpha) {
+  LONG_PTR ex = GetWindowLongPtr(hwnd, GWL_EXSTYLE);
+  if (alpha >= 255) {
+    if ((ex & WS_EX_LAYERED) != 0) {
+      SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
+      SetWindowLongPtr(hwnd, GWL_EXSTYLE, ex & ~WS_EX_LAYERED);
+    }
+    return;
+  }
+  if ((ex & WS_EX_LAYERED) == 0) {
+    SetWindowLongPtr(hwnd, GWL_EXSTYLE, ex | WS_EX_LAYERED);
+  }
+  SetLayeredWindowAttributes(hwnd, 0, alpha, LWA_ALPHA);
+}
+
+std::wstring GetWindowBoundsPath() {
+  wchar_t exe_path[MAX_PATH] = {0};
+  if (GetModuleFileNameW(nullptr, exe_path, MAX_PATH) == 0) return L"";
+  std::wstring exe_dir(exe_path);
+  const size_t slash = exe_dir.find_last_of(L"\\/");
+  if (slash == std::wstring::npos) return L"";
+  exe_dir.erase(slash);
+  return exe_dir + L"\\data\\core-win\\window_bounds.txt";
+}
+
+void SaveWindowBounds(HWND hwnd) {
+  WINDOWPLACEMENT wp{};
+  wp.length = sizeof(WINDOWPLACEMENT);
+  if (!GetWindowPlacement(hwnd, &wp)) return;
+  const RECT& rc =
+      (g_anim_is_maximized && g_has_saved_normal_rect) ? g_saved_normal_rect
+                                                       : wp.rcNormalPosition;
+  const int w = rc.right - rc.left;
+  const int h = rc.bottom - rc.top;
+  if (w < 300 || h < 300) return;
+
+  const std::wstring path = GetWindowBoundsPath();
+  if (path.empty()) return;
+  std::ofstream out(path, std::ios::trunc);
+  if (out.is_open()) {
+    out << rc.left << ' ' << rc.top << ' ' << w << ' ' << h << '\n';
+  }
+}
+
+void RestoreWindowBounds(HWND hwnd) {
+  const std::wstring path = GetWindowBoundsPath();
+  if (path.empty()) return;
+  std::ifstream in(path);
+  int left = 0, top = 0, w = 0, h = 0;
+  if (!(in >> left >> top >> w >> h) || w < 300 || h < 300) return;
+
+  RECT desired{left, top, left + w, top + h};
+  HMONITOR monitor = MonitorFromRect(&desired, MONITOR_DEFAULTTONEAREST);
+  MONITORINFO mi{};
+  mi.cbSize = sizeof(MONITORINFO);
+  if (GetMonitorInfo(monitor, &mi)) {
+    const int mw = mi.rcWork.right - mi.rcWork.left;
+    const int mh = mi.rcWork.bottom - mi.rcWork.top;
+    if (w > mw) w = mw;
+    if (h > mh) h = mh;
+    if (left < mi.rcWork.left) left = mi.rcWork.left;
+    if (top < mi.rcWork.top) top = mi.rcWork.top;
+    if (left + w > mi.rcWork.right) left = mi.rcWork.right - w;
+    if (top + h > mi.rcWork.bottom) top = mi.rcWork.bottom - h;
+  }
+  SetWindowPos(hwnd, nullptr, left, top, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+  g_saved_normal_rect = RECT{left, top, left + w, top + h};
+  g_has_saved_normal_rect = true;
+}
+
+bool FindTrayRect(RECT* out) {
+  HWND taskbar = FindWindowW(L"Shell_TrayWnd", nullptr);
+  if (!taskbar) return false;
+  HWND tray = FindWindowExW(taskbar, nullptr, L"TrayNotifyWnd", nullptr);
+  if (tray && GetWindowRect(tray, out)) {
+    // Prefer the left side (chevron/app icon area) of TrayNotifyWnd.
+    if (out->right - out->left > 64) {
+      out->right = out->left + 48;
+    }
+    return true;
+  }
+  RECT tb{};
+  if (GetWindowRect(taskbar, &tb)) {
+    out->left = tb.right - 88;
+    out->right = tb.right - 48;
+    out->top = tb.top;
+    out->bottom = tb.bottom;
+    return true;
+  }
+  return false;
+}
+
+bool ContainsCaseInsensitive(const std::wstring& hay, const std::wstring& needle) {
+  if (needle.empty()) return false;
+  auto lower = [](wchar_t c) {
+    return (c >= L'A' && c <= L'Z') ? static_cast<wchar_t>(c + (L'a' - L'A')) : c;
+  };
+  for (size_t i = 0; i + needle.size() <= hay.size(); ++i) {
+    bool match = true;
+    for (size_t j = 0; j < needle.size(); ++j) {
+      if (lower(hay[i + j]) != lower(needle[j])) {
+        match = false;
+        break;
+      }
+    }
+    if (match) return true;
+  }
+  return false;
+}
+
+bool FindTaskbarButtonRect(HWND target_hwnd, RECT* out) {
+  HWND taskbar = FindWindowW(L"Shell_TrayWnd", nullptr);
+  if (!taskbar) return false;
+
+  // Locate TrayNotifyWnd so we strictly exclude system tray icons!
+  RECT tray_rc{};
+  HWND tray = FindWindowExW(taskbar, nullptr, L"TrayNotifyWnd", nullptr);
+  const bool has_tray = (tray != nullptr && GetWindowRect(tray, &tray_rc));
+  const int max_x = has_tray ? tray_rc.left : (1 << 30);
+
+  // On Windows 11, taskbar buttons live inside a XAML Island under Shell_TrayWnd
+  // (NOT inside the legacy MSTaskSwWClass), so always search Shell_TrayWnd
+  // directly and exclude anything inside/right of TrayNotifyWnd.
+  wchar_t title[256] = {0};
+  GetWindowTextW(target_hwnd, title, 256);
+  std::wstring needle = (title[0] != L'\0') ? title : L"Nier";
+
+  HRESULT hr_init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+  const bool need_uninit = SUCCEEDED(hr_init);
+
+  IUIAutomation* uia = nullptr;
+  bool found = false;
+  if (SUCCEEDED(CoCreateInstance(CLSID_CUIAutomation, nullptr,
+                                 CLSCTX_INPROC_SERVER, IID_IUIAutomation,
+                                 reinterpret_cast<void**>(&uia))) &&
+      uia != nullptr) {
+    IUIAutomationElement* root = nullptr;
+    if (SUCCEEDED(uia->ElementFromHandle(taskbar, &root)) && root != nullptr) {
+      VARIANT var_type{};
+      var_type.vt = VT_I4;
+      var_type.lVal = UIA_ButtonControlTypeId;
+      IUIAutomationCondition* cond = nullptr;
+      if (SUCCEEDED(uia->CreatePropertyCondition(UIA_ControlTypePropertyId,
+                                                 var_type, &cond)) &&
+          cond != nullptr) {
+        IUIAutomationElementArray* buttons = nullptr;
+        if (SUCCEEDED(root->FindAll(TreeScope_Descendants, cond, &buttons)) &&
+            buttons != nullptr) {
+          int count = 0;
+          buttons->get_Length(&count);
+          for (int i = 0; i < count; ++i) {
+            IUIAutomationElement* btn = nullptr;
+            if (FAILED(buttons->GetElement(i, &btn)) || !btn) continue;
+            RECT rc{};
+            if (SUCCEEDED(btn->get_CurrentBoundingRectangle(&rc)) &&
+                (rc.right - rc.left) >= 24 && (rc.bottom - rc.top) >= 24 &&
+                rc.right <= max_x) {
+              BSTR bstr_name = nullptr;
+              if (SUCCEEDED(btn->get_CurrentName(&bstr_name)) && bstr_name) {
+                std::wstring name(bstr_name);
+                SysFreeString(bstr_name);
+                if (ContainsCaseInsensitive(name, needle) ||
+                    ContainsCaseInsensitive(name, L"nier")) {
+                  *out = rc;
+                  found = true;
+                  btn->Release();
+                  break;
+                }
+              }
+            }
+            btn->Release();
+          }
+          buttons->Release();
+        }
+        cond->Release();
+      }
+      root->Release();
+    }
+    uia->Release();
+  }
+
+  if (need_uninit) CoUninitialize();
+  if (found) {
+    g_last_taskbar_rect = *out;
+    g_has_last_taskbar_rect = true;
+  }
+  return found;
+}
+
+RECT GetWorkAreaForWindow(HWND hwnd) {
+  HMONITOR monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+  MONITORINFO mi{};
+  mi.cbSize = sizeof(MONITORINFO);
+  if (GetMonitorInfo(monitor, &mi)) {
+    return mi.rcWork;
+  }
+  RECT fallback{};
+  GetWindowRect(hwnd, &fallback);
+  return fallback;
+}
+
+void StartGenieMinimize(HWND hwnd) {
+  RECT cur{};
+  if (!GetWindowRect(hwnd, &cur)) {
+    ShowWindow(hwnd, SW_MINIMIZE);
+    return;
+  }
+  RECT anchor{};
+  const RECT* anchor_ptr = nullptr;
+  if (FindTaskbarButtonRect(hwnd, &anchor)) {
+    anchor_ptr = &anchor;
+  } else if (g_has_last_taskbar_rect) {
+    anchor_ptr = &g_last_taskbar_rect;
+  }
+
+  g_was_minimized = true;
+  g_suppress_restore_anim = true;
+  // Keep HWND visible in taskbar at alpha=0 so the button NEVER moves to the right.
+  const bool started = g_genie.Start(
+      hwnd, GenieMode::kMinimizeToTaskbar, cur, cur, anchor_ptr, [hwnd]() {
+        ShowWindow(hwnd, SW_MINIMIZE);
+        SetWindowOpacity(hwnd, 255);
+        g_suppress_restore_anim = false;
+      });
+  if (started) {
+    SetWindowOpacity(hwnd, 0);
+  } else {
+    g_suppress_restore_anim = false;
+  }
+}
+
+void StartGenieHideToTray(HWND hwnd) {
+  RECT cur{};
+  if (!GetWindowRect(hwnd, &cur)) {
+    g_was_hidden_to_tray = true;
+    ShowWindow(hwnd, SW_HIDE);
+    return;
+  }
+  RECT anchor{};
+  const RECT* anchor_ptr = FindTrayRect(&anchor) ? &anchor : nullptr;
+
+  g_suppress_restore_anim = true;
+  const bool started = g_genie.Start(
+      hwnd, GenieMode::kCloseToTray, cur, cur, anchor_ptr, [hwnd]() {
+        g_was_hidden_to_tray = true;
+        ShowWindow(hwnd, SW_HIDE);
+        SetWindowOpacity(hwnd, 255);
+        SetProcessWorkingSetSize(GetCurrentProcess(),
+                                 static_cast<SIZE_T>(-1),
+                                 static_cast<SIZE_T>(-1));
+        g_suppress_restore_anim = false;
+      });
+  if (started) {
+    SetWindowOpacity(hwnd, 0);
+  } else {
+    g_suppress_restore_anim = false;
+  }
+}
+
+void StartGenieCrtQuit(HWND hwnd) {
+  SaveWindowBounds(hwnd);
+  RECT cur{};
+  if (!GetWindowRect(hwnd, &cur)) {
+    DestroyWindow(hwnd);
+    return;
+  }
+  g_suppress_restore_anim = true;
+  const bool started = g_genie.Start(
+      hwnd, GenieMode::kCrtOff, cur, cur, nullptr, [hwnd]() {
+        SetWindowOpacity(hwnd, 255);
+        DestroyWindow(hwnd);
+      });
+  if (started) {
+    SetWindowOpacity(hwnd, 0);
+  } else {
+    DestroyWindow(hwnd);
+  }
+}
+
+void StartGenieToggleMaximize(HWND hwnd) {
+  RECT cur{};
+  if (!GetWindowRect(hwnd, &cur)) return;
+  const bool want_restore = g_anim_is_maximized || IsZoomed(hwnd);
+  RECT target{};
+  if (want_restore) {
+    if (g_has_saved_normal_rect) {
+      target = g_saved_normal_rect;
+    } else {
+      WINDOWPLACEMENT wp{};
+      wp.length = sizeof(WINDOWPLACEMENT);
+      GetWindowPlacement(hwnd, &wp);
+      target = wp.rcNormalPosition;
+    }
+  } else {
+    g_saved_normal_rect = cur;
+    g_has_saved_normal_rect = true;
+    target = GetWorkAreaForWindow(hwnd);
+  }
+
+  g_suppress_restore_anim = true;
+  const bool started = g_genie.Start(
+      hwnd, want_restore ? GenieMode::kUnmaximize : GenieMode::kMaximize, cur,
+      target, nullptr, [hwnd, want_restore, target]() {
+        g_anim_is_maximized = !want_restore;
+        SetWindowPos(hwnd, nullptr, target.left, target.top,
+                     target.right - target.left, target.bottom - target.top,
+                     SWP_NOZORDER | SWP_FRAMECHANGED);
+        ApplyWindowCornerRegion(hwnd);
+        // Wait for DWM to composite the resized frame at alpha=0, then reveal
+        // BEFORE the overlay window is destroyed -> zero flicker!
+        DwmFlush();
+        SetWindowOpacity(hwnd, 255);
+        SetForegroundWindow(hwnd);
+        g_suppress_restore_anim = false;
+      });
+  if (started) {
+    SetWindowOpacity(hwnd, 0);
+    // Pre-resize while invisible so Flutter has already repainted by frame end.
+    SetWindowPos(hwnd, nullptr, target.left, target.top,
+                 target.right - target.left, target.bottom - target.top,
+                 SWP_NOZORDER | SWP_NOACTIVATE);
+  } else {
+    g_suppress_restore_anim = false;
+  }
+}
+
+void StartGenieRestore(HWND hwnd, GenieMode mode) {
+  RECT cur{};
+  if (!GetWindowRect(hwnd, &cur)) {
+    ShowWindow(hwnd, SW_SHOW);
+    SetWindowOpacity(hwnd, 255);
+    return;
+  }
+  RECT anchor{};
+  const RECT* anchor_ptr = nullptr;
+  if (mode == GenieMode::kRestoreFromTray) {
+    if (FindTrayRect(&anchor)) anchor_ptr = &anchor;
+  } else {
+    if (FindTaskbarButtonRect(hwnd, &anchor)) {
+      anchor_ptr = &anchor;
+    } else if (g_has_last_taskbar_rect) {
+      anchor_ptr = &g_last_taskbar_rect;
+    }
+  }
+
+  g_suppress_restore_anim = true;
+  SetWindowOpacity(hwnd, 0);
+  if (mode == GenieMode::kRestoreFromTray) {
+    ShowWindow(hwnd, SW_SHOW);
+  } else {
+    ShowWindow(hwnd, SW_RESTORE);
+  }
+  const bool started = g_genie.Start(hwnd, mode, cur, cur, anchor_ptr, [hwnd]() {
+    DwmFlush();
+    SetWindowOpacity(hwnd, 255);
+    SetForegroundWindow(hwnd);
+    ApplyWindowCornerRegion(hwnd);
+    g_suppress_restore_anim = false;
+  });
+  if (!started) {
+    SetWindowOpacity(hwnd, 255);
+    SetForegroundWindow(hwnd);
+    g_suppress_restore_anim = false;
+  }
+}
+
 void ApplyWindowCornerRegion(HWND hwnd) {
-  if (!g_custom_title_bar || IsZoomed(hwnd) ||
+  if (!g_custom_title_bar || IsZoomed(hwnd) || g_anim_is_maximized ||
       (g_corner_tl <= 0 && g_corner_tr <= 0 && g_corner_bl <= 0 &&
        g_corner_br <= 0)) {
     SetWindowRgn(hwnd, nullptr, TRUE);
@@ -206,16 +587,24 @@ bool FlutterWindow::OnCreate() {
           return;
         }
         if (method == "minimize") {
-          ShowWindow(hwnd, SW_MINIMIZE);
+          if (g_custom_title_bar && IsWindowVisible(hwnd) && !IsIconic(hwnd)) {
+            StartGenieMinimize(hwnd);
+          } else {
+            ShowWindow(hwnd, SW_MINIMIZE);
+          }
           result->Success();
           return;
         }
         if (method == "toggleMaximize") {
-          WINDOWPLACEMENT wp{};
-          wp.length = sizeof(WINDOWPLACEMENT);
-          GetWindowPlacement(hwnd, &wp);
-          ShowWindow(hwnd, wp.showCmd == SW_SHOWMAXIMIZED ? SW_RESTORE
-                                                          : SW_MAXIMIZE);
+          if (g_custom_title_bar && IsWindowVisible(hwnd) && !IsIconic(hwnd)) {
+            StartGenieToggleMaximize(hwnd);
+          } else {
+            WINDOWPLACEMENT wp{};
+            wp.length = sizeof(WINDOWPLACEMENT);
+            GetWindowPlacement(hwnd, &wp);
+            ShowWindow(hwnd, wp.showCmd == SW_SHOWMAXIMIZED ? SW_RESTORE
+                                                            : SW_MAXIMIZE);
+          }
           result->Success();
           return;
         }
@@ -237,9 +626,53 @@ bool FlutterWindow::OnCreate() {
           result->Success();
           return;
         }
+        if (method == "hideToTray") {
+          if (g_custom_title_bar && IsWindowVisible(hwnd) && !IsIconic(hwnd)) {
+            StartGenieHideToTray(hwnd);
+          } else {
+            g_was_hidden_to_tray = true;
+            ShowWindow(hwnd, SW_HIDE);
+            SetProcessWorkingSetSize(GetCurrentProcess(),
+                                     static_cast<SIZE_T>(-1),
+                                     static_cast<SIZE_T>(-1));
+          }
+          result->Success();
+          return;
+        }
+        if (method == "restoreFromTray") {
+          if (g_genie.IsAnimating()) {
+            result->Success();
+            return;
+          }
+          // Already visible on screen: just bring to front, do NOT replay restore animation.
+          if (IsWindowVisible(hwnd) && !IsIconic(hwnd) &&
+              !g_was_hidden_to_tray && !g_was_minimized) {
+            SetForegroundWindow(hwnd);
+            result->Success();
+            return;
+          }
+          if (g_custom_title_bar) {
+            const GenieMode mode = g_was_minimized
+                                       ? GenieMode::kRestoreFromTaskbar
+                                       : GenieMode::kRestoreFromTray;
+            g_was_hidden_to_tray = false;
+            g_was_minimized = false;
+            StartGenieRestore(hwnd, mode);
+          } else {
+            if (IsIconic(hwnd)) ShowWindow(hwnd, SW_RESTORE);
+            ShowWindow(hwnd, SW_SHOW);
+            SetForegroundWindow(hwnd);
+          }
+          result->Success();
+          return;
+        }
         if (method == "forceQuit") {
           g_force_quit = true;
-          PostMessage(hwnd, WM_CLOSE, 0, 0);
+          if (g_custom_title_bar && IsWindowVisible(hwnd) && !IsIconic(hwnd)) {
+            StartGenieCrtQuit(hwnd);
+          } else {
+            PostMessage(hwnd, WM_CLOSE, 0, 0);
+          }
           result->Success();
           return;
         }
@@ -247,6 +680,7 @@ bool FlutterWindow::OnCreate() {
       });
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
+    RestoreWindowBounds(GetHandle());
     this->Show();
   });
 
@@ -259,6 +693,8 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  SaveWindowBounds(GetHandle());
+  g_genie.Cancel();
   CleanupWindowsCore();
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
@@ -271,13 +707,59 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  // Intercept taskbar button minimize / restore / maximize clicks so they
+  // also play the real Genie animation toward/from the taskbar button.
+  if (message == WM_SYSCOMMAND && g_custom_title_bar && !g_genie.IsAnimating() &&
+      !g_suppress_restore_anim) {
+    const WPARAM cmd = wparam & 0xFFF0;
+    if (cmd == SC_MINIMIZE && IsWindowVisible(hwnd) && !IsIconic(hwnd)) {
+      StartGenieMinimize(hwnd);
+      return 0;
+    }
+    if (cmd == SC_RESTORE && (IsIconic(hwnd) || g_was_minimized)) {
+      g_was_minimized = false;
+      StartGenieRestore(hwnd, GenieMode::kRestoreFromTaskbar);
+      return 0;
+    }
+    if (cmd == SC_MAXIMIZE && IsWindowVisible(hwnd) && !IsIconic(hwnd)) {
+      StartGenieToggleMaximize(hwnd);
+      return 0;
+    }
+  }
+
+  // Play Genie restore animation when returning from taskbar or tray.
+  if (message == WM_SHOWWINDOW && wparam == TRUE && g_custom_title_bar &&
+      !g_suppress_restore_anim && !g_genie.IsAnimating()) {
+    if (g_was_hidden_to_tray) {
+      g_was_hidden_to_tray = false;
+      StartGenieRestore(hwnd, GenieMode::kRestoreFromTray);
+      return 0;
+    }
+    if (g_was_minimized) {
+      g_was_minimized = false;
+      StartGenieRestore(hwnd, GenieMode::kRestoreFromTaskbar);
+      return 0;
+    }
+  }
+
   // When「关闭窗口时后台运行」is enabled, intercept WM_CLOSE natively so
   // clicking X / Alt+F4 / taskbar close never destroys the process.
   if (message == WM_CLOSE && g_hide_on_close && !g_force_quit) {
-    ShowWindow(hwnd, SW_HIDE);
-    SetProcessWorkingSetSize(GetCurrentProcess(),
-                             static_cast<SIZE_T>(-1),
-                             static_cast<SIZE_T>(-1));
+    if (g_custom_title_bar && IsWindowVisible(hwnd) && !IsIconic(hwnd)) {
+      StartGenieHideToTray(hwnd);
+    } else {
+      g_was_hidden_to_tray = true;
+      ShowWindow(hwnd, SW_HIDE);
+      SetProcessWorkingSetSize(GetCurrentProcess(),
+                               static_cast<SIZE_T>(-1),
+                               static_cast<SIZE_T>(-1));
+    }
+    return 0;
+  }
+
+  if (message == WM_CLOSE && g_custom_title_bar && IsWindowVisible(hwnd) &&
+      !IsIconic(hwnd) && !g_genie.IsAnimating()) {
+    StartGenieCrtQuit(hwnd);
     return 0;
   }
 
