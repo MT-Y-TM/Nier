@@ -17,6 +17,12 @@
 #include <string>
 
 namespace {
+// Undocumented non-client paint messages that USER32 can send even when the
+// standard caption has been removed. If they reach DefWindowProc they can draw
+// the native caption/frame on top of a custom title bar for a frame.
+constexpr UINT kMsgNcUahDrawCaption = 0x00AE;
+constexpr UINT kMsgNcUahDrawFrame = 0x00AF;
+
 bool g_custom_title_bar = false;
 bool g_hide_on_close = false;
 bool g_force_quit = false;
@@ -833,6 +839,22 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   // Remove non-client top border seam when using custom Flutter title bar.
   if (message == WM_NCCALCSIZE && g_custom_title_bar && wparam == TRUE) {
     return 0;
+  }
+
+  // The custom title bar is painted entirely by Flutter in the client area.
+  // When Windows changes activation, its default non-client handling would
+  // still paint the native caption/frame for one frame. Suppress only those
+  // default paint paths in custom mode, while permitting the activation
+  // change itself to complete. Native title-bar mode and the window animation
+  // messages below are deliberately left untouched.
+  if (g_custom_title_bar) {
+    if (message == WM_NCACTIVATE) {
+      return TRUE;
+    }
+    if (message == WM_NCPAINT || message == kMsgNcUahDrawCaption ||
+        message == kMsgNcUahDrawFrame) {
+      return 0;
+    }
   }
 
   // Prevent Windows from showing ghost native caption buttons on top-right.
