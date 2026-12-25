@@ -30,7 +30,7 @@ build\windows\x64\runner\Release\nier.exe
 ### 构建 Inno Setup 安装器
 
 ```powershell
-& "H:\Flutter_Project\inno_setup\ISCC.exe" "/DMyAppVersion=0.2.1" "/DReleaseDir=..\build\windows\x64\runner\Release" "/DOutputDir=..\build\installer" "installer\nier.iss"
+& "H:\Flutter_Project\inno_setup\ISCC.exe" "/DMyAppVersion=0.2.2" "/DReleaseDir=..\build\windows\x64\runner\Release" "/DOutputDir=..\build\installer" "installer\nier.iss"
 ```
 
 安装器特性（[`installer/nier.iss`](../installer/nier.iss)）：
