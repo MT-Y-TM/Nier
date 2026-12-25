@@ -98,6 +98,7 @@ class AppThemeSettings {
     this.titleBarRadiusTopRight = 0,
     this.titleBarRadiusBottomLeft = 0,
     this.titleBarRadiusBottomRight = 0,
+    this.windowAnimFollowCursor = false,
     this.solidBackgroundColorValue = 0xFFF4F7F8,
     this.gradientStartColorValue = 0xFFF4F7F8,
     this.gradientEndColorValue = 0xFFE0F2FE,
@@ -143,6 +144,8 @@ class AppThemeSettings {
   final double titleBarRadiusTopRight;
   final double titleBarRadiusBottomLeft;
   final double titleBarRadiusBottomRight;
+  /// Windows 自定义标题栏动画目标：false = 窗口所在屏幕，true = 跟随鼠标位置。
+  final bool windowAnimFollowCursor;
   final int solidBackgroundColorValue;
   final int gradientStartColorValue;
   final int gradientEndColorValue;
@@ -235,6 +238,7 @@ class AppThemeSettings {
     double? titleBarRadiusTopRight,
     double? titleBarRadiusBottomLeft,
     double? titleBarRadiusBottomRight,
+    bool? windowAnimFollowCursor,
     int? solidBackgroundColorValue,
     int? gradientStartColorValue,
     int? gradientEndColorValue,
@@ -338,6 +342,8 @@ class AppThemeSettings {
           (titleBarRadiusBottomRight ?? this.titleBarRadiusBottomRight)
               .clamp(0, 24)
               .toDouble(),
+      windowAnimFollowCursor:
+          windowAnimFollowCursor ?? this.windowAnimFollowCursor,
       solidBackgroundColorValue:
           solidBackgroundColorValue ?? this.solidBackgroundColorValue,
       gradientStartColorValue:
@@ -395,6 +401,7 @@ class AppThemeSettings {
     'titleBarRadiusTopRight': titleBarRadiusTopRight,
     'titleBarRadiusBottomLeft': titleBarRadiusBottomLeft,
     'titleBarRadiusBottomRight': titleBarRadiusBottomRight,
+    'windowAnimFollowCursor': windowAnimFollowCursor,
     'solidBackgroundColorValue': solidBackgroundColorValue,
     'gradientStartColorValue': gradientStartColorValue,
     'gradientEndColorValue': gradientEndColorValue,
@@ -546,6 +553,9 @@ class AppThemeSettings {
                   defaults.titleBarRadiusBottomRight)
               .clamp(0, 24)
               .toDouble(),
+      windowAnimFollowCursor:
+          json['windowAnimFollowCursor'] as bool? ??
+          defaults.windowAnimFollowCursor,
       solidBackgroundColorValue:
           (json['solidBackgroundColorValue'] as num?)?.toInt() ??
           defaults.solidBackgroundColorValue,

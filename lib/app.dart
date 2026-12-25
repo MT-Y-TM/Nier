@@ -140,6 +140,7 @@ class _NierAppState extends ConsumerState<NierApp> with WidgetsBindingObserver {
                 topRight: settings.titleBarRadiusTopRight,
                 bottomLeft: settings.titleBarRadiusBottomLeft,
                 bottomRight: settings.titleBarRadiusBottomRight,
+                followCursor: settings.windowAnimFollowCursor,
               ),
             );
           });

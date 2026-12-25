@@ -20,6 +20,7 @@ namespace {
 bool g_custom_title_bar = false;
 bool g_hide_on_close = false;
 bool g_force_quit = false;
+bool g_anim_follow_cursor = false;
 int g_corner_tl = 0;
 int g_corner_tr = 0;
 int g_corner_bl = 0;
@@ -283,8 +284,14 @@ void StartGenieMinimize(HWND hwnd) {
   }
   RECT anchor{};
   const RECT* anchor_ptr = nullptr;
-  HMONITOR win_mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
-  if (FindTaskbarButtonRect(hwnd, win_mon, &anchor)) {
+  HMONITOR target_mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+  if (g_anim_follow_cursor) {
+    POINT pt{};
+    if (GetCursorPos(&pt)) {
+      target_mon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+    }
+  }
+  if (FindTaskbarButtonRect(hwnd, target_mon, &anchor)) {
     anchor_ptr = &anchor;
   } else if (g_has_last_taskbar_rect) {
     anchor_ptr = &g_last_taskbar_rect;
@@ -411,13 +418,26 @@ void StartGenieRestore(HWND hwnd, GenieMode mode) {
   RECT anchor{};
   const RECT* anchor_ptr = nullptr;
   if (mode == GenieMode::kRestoreFromTray) {
-    if (FindTrayRect(&anchor)) anchor_ptr = &anchor;
+    if (FindTrayRect(&anchor)) {
+      POINT pt{};
+      // If user clicked directly on the tray area, anchor to that exact icon X!
+      if (GetCursorPos(&pt) && pt.y >= anchor.top - 24 &&
+          pt.y <= anchor.bottom + 24 && pt.x >= anchor.left - 80 &&
+          pt.x <= anchor.right + 120) {
+        anchor.left = pt.x - 16;
+        anchor.right = pt.x + 16;
+      }
+      anchor_ptr = &anchor;
+    }
   } else {
-    POINT pt{};
-    HMONITOR click_mon = GetCursorPos(&pt)
-                             ? MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST)
-                             : MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
-    if (FindTaskbarButtonRect(hwnd, click_mon, &anchor)) {
+    HMONITOR target_mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+    if (g_anim_follow_cursor) {
+      POINT pt{};
+      if (GetCursorPos(&pt)) {
+        target_mon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+      }
+    }
+    if (FindTaskbarButtonRect(hwnd, target_mon, &anchor)) {
       anchor_ptr = &anchor;
     } else if (g_has_last_taskbar_rect) {
       anchor_ptr = &g_last_taskbar_rect;
@@ -593,6 +613,12 @@ bool FlutterWindow::OnCreate() {
           result->Success();
           return;
         }
+        if (method == "setWindowAnimFollowCursor") {
+          const auto* args = std::get_if<bool>(call.arguments());
+          g_anim_follow_cursor = (args != nullptr && *args);
+          result->Success();
+          return;
+        }
         if (method == "setWindowCornerRadii") {
           const auto* list =
               std::get_if<flutter::EncodableList>(call.arguments());
@@ -694,12 +720,11 @@ bool FlutterWindow::OnCreate() {
             return;
           }
           if (g_custom_title_bar) {
-            const GenieMode mode = g_was_minimized
-                                       ? GenieMode::kRestoreFromTaskbar
-                                       : GenieMode::kRestoreFromTray;
+            // Explicitly invoked from the tray icon: ALWAYS animate from the tray,
+            // even if the window was previously minimized to the taskbar.
             g_was_hidden_to_tray = false;
             g_was_minimized = false;
-            StartGenieRestore(hwnd, mode);
+            StartGenieRestore(hwnd, GenieMode::kRestoreFromTray);
           } else {
             if (IsIconic(hwnd)) ShowWindow(hwnd, SW_RESTORE);
             ShowWindow(hwnd, SW_SHOW);

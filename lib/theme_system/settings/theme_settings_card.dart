@@ -750,6 +750,31 @@ class _ThemeSettingsCardBodyState
                         )
                       : null,
                 ),
+                const SizedBox(height: 12),
+                Text('窗口动画目标', style: theme.textTheme.titleSmall),
+                const SizedBox(height: 8),
+                SegmentedButton<bool>(
+                  segments: const [
+                    ButtonSegment<bool>(
+                      value: false,
+                      label: Text('窗口所在屏幕'),
+                    ),
+                    ButtonSegment<bool>(
+                      value: true,
+                      label: Text('跟随鼠标位置'),
+                    ),
+                  ],
+                  selected: {settings.windowAnimFollowCursor},
+                  onSelectionChanged: enabled
+                      ? (selection) => ref
+                          .read(themeSettingsProvider.notifier)
+                          .update(
+                            (c) => c.copyWith(
+                              windowAnimFollowCursor: selection.first,
+                            ),
+                          )
+                      : null,
+                ),
               ],
             ],
             if (show(ThemeSettingsSection.background) &&

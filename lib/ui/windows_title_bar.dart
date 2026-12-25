@@ -16,6 +16,7 @@ class WindowsTitleBarBridge {
   static bool? _lastDark;
   static bool? _lastCustom;
   static String? _lastRadii;
+  static bool? _lastFollowCursor;
 
   // Win32 WM_NCHITTEST 缩放边缘常量
   static const int htLeft = 10;
@@ -34,6 +35,7 @@ class WindowsTitleBarBridge {
     double topRight = 0,
     double bottomLeft = 0,
     double bottomRight = 0,
+    bool followCursor = false,
   }) async {
     if (!Platform.isWindows) return;
     try {
@@ -51,6 +53,13 @@ class WindowsTitleBarBridge {
         await _channel.invokeMethod<void>(
           'setWindowCornerRadii',
           <double>[topLeft, topRight, bottomLeft, bottomRight],
+        );
+      }
+      if (_lastFollowCursor != followCursor) {
+        _lastFollowCursor = followCursor;
+        await _channel.invokeMethod<void>(
+          'setWindowAnimFollowCursor',
+          followCursor,
         );
       }
     } catch (_) {
