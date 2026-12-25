@@ -345,13 +345,14 @@ class _GroupCardState extends ConsumerState<_GroupCard> {
         healthCheck.running && healthCheck.groupName == group.name;
 
     return Card(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            InkWell(
-              onTap: () => _toggleExpanded(!expanded),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          InkWell(
+            onTap: () => _toggleExpanded(!expanded),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
               child: Row(
                 children: [
                   Expanded(
@@ -407,23 +408,26 @@ class _GroupCardState extends ConsumerState<_GroupCard> {
                 ],
               ),
             ),
-            if (globalInactive) ...[
-              const SizedBox(height: 4),
-              Text(
+          ),
+          if (globalInactive)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+              child: Text(
                 '当前为规则模式，GLOBAL 的切换只在全局模式生效。',
                 style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.outline),
               ),
-            ],
-            ClipRect(
-              child: AnimatedSize(
-                duration: fancy ? JellyMotion.expandDuration : Duration.zero,
-                curve: JellyMotion.spatialCurve,
-                alignment: Alignment.topCenter,
-                child: expanded
-                    ? Column(
+            ),
+          ClipRect(
+            child: AnimatedSize(
+              duration: fancy ? JellyMotion.expandDuration : Duration.zero,
+              curve: JellyMotion.spatialCurve,
+              alignment: Alignment.topCenter,
+              child: expanded
+                  ? Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                      child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          const SizedBox(height: 8),
                           const Divider(height: 1),
                           const SizedBox(height: 6),
                           if (isAutoGroup && !_isGlobal)
@@ -438,12 +442,12 @@ class _GroupCardState extends ConsumerState<_GroupCard> {
                             ),
                           if (widget.grid) _buildGrid() else _buildList(),
                         ],
-                      )
-                    : const SizedBox(width: double.infinity, height: 0),
-              ),
+                      ),
+                    )
+                  : const SizedBox(width: double.infinity, height: 0),
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
