@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../providers.dart';
 import '../../services/health_check_controller.dart';
+import '../../services/ui_motion_settings.dart';
 import '../../services/windows_integration.dart';
 import '../../ui/fancy_motion.dart';
 import '../../ui/responsive_layout.dart';
@@ -38,10 +39,13 @@ class _MainShellState extends ConsumerState<MainShell> {
   final List<int> _tabVisits = [1, 0, 0, 0, 0, 0];
   int _lastActiveTab = 0;
   static const _sidebarWidthKey = 'nier.ui.sidebarWidth';
+  static const _sidebarExpandedWidthKey = 'nier.ui.sidebarExpandedWidth';
   static const double _sidebarCollapsedWidth = 72;
   static const double _sidebarDefaultWidth = 200;
   static const double _sidebarMaxWidth = 280;
   double _sidebarWidth = _sidebarDefaultWidth;
+  double _lastExpandedSidebarWidth = _sidebarDefaultWidth;
+  bool _draggingSidebar = false;
   bool _closePromptRegistered = false;
   final PageController _mobilePageController = PageController();
   final List<SmoothScrollController?> _smoothScrollControllers = [
@@ -69,27 +73,46 @@ class _MainShellState extends ConsumerState<MainShell> {
     try {
       final prefs = await SharedPreferences.getInstance();
       final saved = prefs.getDouble(_sidebarWidthKey);
-      if (saved != null && mounted) {
-        setState(() {
+      final savedExpanded = prefs.getDouble(_sidebarExpandedWidthKey);
+      if (!mounted) return;
+      setState(() {
+        if (savedExpanded != null &&
+            savedExpanded > _sidebarCollapsedWidth + 8) {
+          _lastExpandedSidebarWidth = savedExpanded.clamp(
+            _sidebarCollapsedWidth + 12,
+            _sidebarMaxWidth,
+          );
+        }
+        if (saved != null) {
           _sidebarWidth = saved.clamp(_sidebarCollapsedWidth, _sidebarMaxWidth);
-        });
+        }
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _saveSidebarWidth({
+    required double currentWidth,
+    double? expandedWidth,
+  }) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setDouble(_sidebarWidthKey, currentWidth);
+      if (expandedWidth != null) {
+        await prefs.setDouble(_sidebarExpandedWidthKey, expandedWidth);
       }
     } catch (_) {}
   }
 
-  Future<void> _saveSidebarWidth(double width) async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setDouble(_sidebarWidthKey, width);
-    } catch (_) {}
-  }
-
   void _toggleSidebar() {
-    final next = _sidebarWidth <= _sidebarCollapsedWidth + 8
-        ? _sidebarDefaultWidth
-        : _sidebarCollapsedWidth;
-    setState(() => _sidebarWidth = next);
-    _saveSidebarWidth(next);
+    final isCollapsed = _sidebarWidth <= _sidebarCollapsedWidth + 8;
+    if (isCollapsed) {
+      setState(() => _sidebarWidth = _lastExpandedSidebarWidth);
+      _saveSidebarWidth(currentWidth: _sidebarWidth);
+    } else {
+      // 折叠时保留 _lastExpandedSidebarWidth，下次展开精确恢复用户上次拖拽的宽度。
+      setState(() => _sidebarWidth = _sidebarCollapsedWidth);
+      _saveSidebarWidth(currentWidth: _sidebarWidth);
+    }
   }
 
   void _registerClosePrompt() {
@@ -308,86 +331,130 @@ class _MainShellState extends ConsumerState<MainShell> {
         final isExpanded = _sidebarWidth >= 140;
         final useCardGrid = _sidebarWidth >= 180 &&
             MediaQuery.sizeOf(context).height >= 560;
+        final fancy = ref.watch(fancyAnimationsProvider);
         return Scaffold(
           body: Row(
             children: [
-              SizedBox(
+              AnimatedContainer(
+                duration: (!fancy || _draggingSidebar)
+                    ? Duration.zero
+                    : JellyMotion.expandDuration,
+                curve: JellyMotion.spatialCurve,
                 width: _sidebarWidth,
-                child: useCardGrid
-                    ? _SidebarCardPanel(
-                        selectedIndex: index,
-                        onSelect: (value) =>
-                            ref.read(shellTabProvider.notifier).state = value,
-                        onToggleCollapse: _toggleSidebar,
-                      )
-                    : NavigationRail(
-                        selectedIndex: index,
-                        extended: isExpanded,
-                        minWidth: _sidebarCollapsedWidth,
-                        minExtendedWidth: 140,
-                        labelType: isExpanded
-                            ? NavigationRailLabelType.none
-                            : NavigationRailLabelType.selected,
-                        onDestinationSelected: (value) =>
-                            ref.read(shellTabProvider.notifier).state = value,
-                        leading: Padding(
-                          padding: const EdgeInsets.only(top: 8, bottom: 8),
-                          child: Tooltip(
-                            message: isExpanded ? '收起侧边栏' : '展开侧边栏',
-                            child: InkWell(
-                              borderRadius: BorderRadius.circular(10),
-                              onTap: _toggleSidebar,
-                              child: ClipRRect(
+                clipBehavior: Clip.hardEdge,
+                decoration: const BoxDecoration(),
+                child: AnimatedSwitcher(
+                  duration: (!fancy || _draggingSidebar)
+                      ? Duration.zero
+                      : JellyMotion.expandDuration,
+                  switchInCurve: JellyMotion.spatialCurve,
+                  switchOutCurve: Curves.easeInCubic,
+                  transitionBuilder: (child, animation) => FadeTransition(
+                    opacity: CurvedAnimation(
+                      parent: animation,
+                      curve: Curves.easeOutCubic,
+                    ),
+                    child: ScaleTransition(
+                      scale: Tween<double>(begin: 0.94, end: 1.0)
+                          .animate(animation),
+                      child: child,
+                    ),
+                  ),
+                  child: useCardGrid
+                      ? _SidebarCardPanel(
+                          key: const ValueKey('sidebar-cards'),
+                          selectedIndex: index,
+                          onSelect: (value) =>
+                              ref.read(shellTabProvider.notifier).state = value,
+                          onToggleCollapse: _toggleSidebar,
+                        )
+                      : NavigationRail(
+                          key: const ValueKey('sidebar-rail'),
+                          selectedIndex: index,
+                          extended: isExpanded,
+                          minWidth: _sidebarCollapsedWidth,
+                          minExtendedWidth: 140,
+                          labelType: isExpanded
+                              ? NavigationRailLabelType.none
+                              : NavigationRailLabelType.selected,
+                          onDestinationSelected: (value) =>
+                              ref.read(shellTabProvider.notifier).state = value,
+                          leading: Padding(
+                            padding: const EdgeInsets.only(top: 8, bottom: 8),
+                            child: Tooltip(
+                              message: isExpanded ? '收起侧边栏' : '展开侧边栏',
+                              child: InkWell(
                                 borderRadius: BorderRadius.circular(10),
-                                child: Image.asset(
-                                  'assests/app_logo.png',
-                                  width: 32,
-                                  height: 32,
-                                  fit: BoxFit.cover,
+                                onTap: _toggleSidebar,
+                                child: ClipRRect(
+                                  borderRadius: BorderRadius.circular(10),
+                                  child: Image.asset(
+                                    'assests/app_logo.png',
+                                    width: 32,
+                                    height: 32,
+                                    fit: BoxFit.cover,
+                                  ),
                                 ),
                               ),
                             ),
                           ),
+                          destinations: const [
+                            NavigationRailDestination(
+                              icon: Icon(Icons.power_settings_new),
+                              label: Text('首页'),
+                            ),
+                            NavigationRailDestination(
+                              icon: Icon(Icons.swap_vert),
+                              label: Text('代理'),
+                            ),
+                            NavigationRailDestination(
+                              icon: Icon(Icons.swap_horiz),
+                              label: Text('连接'),
+                            ),
+                            NavigationRailDestination(
+                              icon: Icon(Icons.article_outlined),
+                              label: Text('日志'),
+                            ),
+                            NavigationRailDestination(
+                              icon: Icon(Icons.tune),
+                              label: Text('覆写'),
+                            ),
+                            NavigationRailDestination(
+                              icon: Icon(Icons.settings_outlined),
+                              label: Text('设置'),
+                            ),
+                          ],
                         ),
-                        destinations: const [
-                          NavigationRailDestination(
-                            icon: Icon(Icons.power_settings_new),
-                            label: Text('首页'),
-                          ),
-                          NavigationRailDestination(
-                            icon: Icon(Icons.swap_vert),
-                            label: Text('代理'),
-                          ),
-                          NavigationRailDestination(
-                            icon: Icon(Icons.swap_horiz),
-                            label: Text('连接'),
-                          ),
-                          NavigationRailDestination(
-                            icon: Icon(Icons.article_outlined),
-                            label: Text('日志'),
-                          ),
-                          NavigationRailDestination(
-                            icon: Icon(Icons.tune),
-                            label: Text('覆写'),
-                          ),
-                          NavigationRailDestination(
-                            icon: Icon(Icons.settings_outlined),
-                            label: Text('设置'),
-                          ),
-                        ],
-                      ),
+                ),
               ),
               MouseRegion(
                 cursor: SystemMouseCursors.resizeColumn,
                 child: GestureDetector(
                   behavior: HitTestBehavior.translucent,
+                  onHorizontalDragStart: (_) {
+                    if (!_draggingSidebar) {
+                      setState(() => _draggingSidebar = true);
+                    }
+                  },
                   onHorizontalDragUpdate: (details) {
                     setState(() {
                       _sidebarWidth = (_sidebarWidth + details.delta.dx)
                           .clamp(_sidebarCollapsedWidth, _sidebarMaxWidth);
                     });
                   },
-                  onHorizontalDragEnd: (_) => _saveSidebarWidth(_sidebarWidth),
+                  onHorizontalDragEnd: (_) {
+                    setState(() => _draggingSidebar = false);
+                    if (_sidebarWidth <= _sidebarCollapsedWidth + 8) {
+                      // 用户主动拖到最窄时，下次展开恢复默认宽度。
+                      _lastExpandedSidebarWidth = _sidebarDefaultWidth;
+                    } else {
+                      _lastExpandedSidebarWidth = _sidebarWidth;
+                    }
+                    _saveSidebarWidth(
+                      currentWidth: _sidebarWidth,
+                      expandedWidth: _lastExpandedSidebarWidth,
+                    );
+                  },
                   child: const SizedBox(
                     width: 6,
                     height: double.infinity,
@@ -407,6 +474,7 @@ class _MainShellState extends ConsumerState<MainShell> {
 
 class _SidebarCardPanel extends StatelessWidget {
   const _SidebarCardPanel({
+    super.key,
     required this.selectedIndex,
     required this.onSelect,
     required this.onToggleCollapse,
