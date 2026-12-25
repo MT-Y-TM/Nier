@@ -1,25 +1,29 @@
 # Nier 架构说明
 
-Nier 是一个 Android 优先的 Mihomo（Clash.Meta）代理客户端：Flutter 负责界面与配置管理，
-Android 原生层负责 VPN/TUN 生命周期，mihomo 内核以 Go 共享库形式运行在应用进程内。
+Nier 是一个支持 Android 与 Windows 的 Mihomo（Clash.Meta）代理客户端：Flutter 负责界面与配置管理，
+Android 原生层负责 VPN/TUN 生命周期与进程内 Go 内核，Windows 端通过外部 `mihomo.exe`、系统代理与 Runner 窗口/托盘集成运行。
 
 ## 分层结构
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
 │ Flutter UI (lib/)                                            │
-│  features/shell (左右滑页) · home · proxies · connections     │
-│  features/logs · profiles · overrides · settings · update    │
-│  theme_system/ (亮暗模式、壁纸自适应遮罩、液态玻璃)             │
+│  features/shell (左右滑页 / 可拖拽侧边栏 / 关闭弹窗)            │
+│  home · proxies · connections · logs · profiles · overrides  │
+│  settings · update · easter_egg (可插拔彩蛋骨架)               │
+│  ui/ (fancy_motion 果冻弹簧与入场 / windows_title_bar)         │
+│  theme_system/ (分卡主题、自适应遮罩、自适应封面解码、液态玻璃)  │
 ├─────────────────────────────────────────────────────────────┤
 │ 状态管理与后台服务 (Riverpod / lib/services/)                 │
 │  lib/providers.dart  CoreController / 当前配置 / 代理组       │
 │  config_composer · routing_templates · clash_rule_format     │
 │  automation_scheduler · app_routing_settings · auto_select   │
+│  single_instance · app_update_service · atom_release_parser  │
 ├─────────────────────────────────────────────────────────────┤
 │ 桥接层 (lib/core/)                                           │
-│  NierBridge: MethodChannel "nier/core" + EventChannel        │
-│              "nier/events"                                   │
+│  Android: MethodChannel "nier/core" + EventChannel "nier/events"│
+│  Windows: windows_bridge.dart (REST/WebSocket + 进程与代理管理)│
+│           windows/runner/flutter_window.cpp ("nier/window")  │
 ├─────────────────────────────────────────────────────────────┤
 │ Android 原生 (android/app/src/main/kotlin/com/nier/client/)   │
 │  NierPlugin      通道处理、VPN 授权、后台线程读取应用与图标    │
@@ -76,7 +80,7 @@ Android 原生层负责 VPN/TUN 生命周期，mihomo 内核以 Go 共享库形�
     `GLOBAL` 分组只在全局模式生效。
   - 全局模式：所有流量使用 `GLOBAL` 分组的当前选择。
   - 直连模式：不经过节点。
-  - URLTest/Fallback 等分组是自动策略，不支持手动指定节点。
+  - URLTest/Fallback 等自动策略组现在也允许手动指定节点；连接异常时可触发自动容错切换（带 20 秒冷却避免反复测速）。
 - 内核导出 `nierQueryRules` 返回当前生效规则，Flutter 侧（`lib/core/effective_node.dart`）
   与 Kotlin 侧（`CoreManager.resolveNodeSummary()`）均据此递归解析分组嵌套得到最终出口与延迟。
 - 节点选择按配置 ID 持久化（`lib/services/proxy_selection_store.dart`）；开启「连接后自动选择最低延迟节点」
@@ -116,9 +120,10 @@ AppSupport/overrides/
 
 ### 5. 代理页与连接页展示
 
-- 代理页分组默认折叠，展开状态保存在 `proxyExpandedProvider`；单列/双列布局与排序方式（默认顺序 / A-Z / 延迟低到高）持久化保存在 `lib/services/proxy_view_settings.dart`；
-- 测速支持自定义并发（0~64，0 为不设上限，`lib/services/health_check_settings.dart`），连接成功后自动触发一轮并发测速；
-- 连接页支持按排序条件（当前上传/下载、累计上传/下载）与升序/降序独立组合排序，并支持单条或全部断开。
+- 代理页分组默认折叠，展开状态保存在 `proxyExpandedProvider`；展示布局支持根据窗口宽度自适应多列，并持久化保存在 `lib/services/proxy_view_settings.dart`（含默认顺序 / A-Z / 延迟低到高排序）；
+- 测速支持自定义并发（0~64，0 为不设上限，`lib/services/health_check_settings.dart`），支持点击单个节点延迟徽章单独测速（`testNodeDelay`）及每个分组的「定位当前使用中节点」按钮；
+- 连接页搜索框固定在顶部，支持按排序条件（当前上传/下载、累计上传/下载）与升序/降序独立组合排序，并支持单条或全部断开；
+- 代理组卡片标题栏使用 `clipBehavior: Clip.antiAlias` 确保 hover/水波纹圆角与卡片完全贴合。
 
 ### 6. Geo 数据
 
@@ -147,13 +152,17 @@ AppSupport/overrides/
 - `lib/services/automation_scheduler.dart` 由应用内分钟级计时器驱动，统一调度：
   - 连接期间按设定周期（5~120 分钟）自动测速并切换最低延迟节点；
   - 按各订阅独立设置的分钟间隔自动刷新订阅并热重载当前配置。
-- `lib/services/app_performance_settings.dart` 支持「后台释放界面内存」：应用切入后台时释放 Flutter 图片缓存与界面树，仅保留代理内核与前台服务，返回前台后自动恢复。
+- `lib/services/app_performance_settings.dart` 与 `appBackgroundedProvider` 负责前后台/最小化内存与 GPU 优化（双端生效）：
+  - 进入后台或最小化时使用 `TickerMode(enabled: false, child: SizedBox.shrink())` 卸载 UI 渲染树、清空并归零 `imageCache`、截断内存日志（保留最近 50 条）；Windows 端额外调用 Win32 `SetProcessWorkingSetSize` 回收工作集内存，仅保留代理内核与托盘/前台服务。
+  - 恢复前台时自动重建界面并恢复正常渲染。
 
 ### 10. 应用更新
 
-- 应用更新卡片整合在「关于」页面中；
+- 应用更新卡片（`lib/features/update/update_settings_card.dart`）整合在 Android 与 Windows 的「关于」页面中；
 - `lib/services/app_update_service.dart` 与 `lib/services/atom_release_parser.dart` 优先通过 GitHub Releases Atom Feed 检查 `MT-Y-TM/Nier` 的最新版本（避免未登录 API 60 次/小时限流），不可用时回退到 `releases/latest` 跳转解析，并缓存已验证版本；
-- 下载 arm64 APK 到应用缓存目录后，通过 `lib/services/apk_installer.dart`（`open_filex`）可直接拉起系统安装器安装。
+- Android 端下载 arm64 APK（`nier-<version>-arm64.apk`）并通过 `apk_installer.dart` 拉起系统安装器；
+- Windows 端下载 Inno Setup 安装器（`nier-<version>-windows-x64-setup.exe`）并直接通过 `Process.start(..., mode: ProcessStartMode.detached)` 启动安装向导（安装脚本自动结束旧版 `nier.exe` / `mihomo.exe` 并记忆安装目录）；
+- 两端均提供「清理安装包缓存」按钮，删除已下载的 `.apk`、`.exe` 与 `.part` 临时文件。
 
 ### 11. 通知与前台服务
 
@@ -166,11 +175,24 @@ VPN 前台服务使用 `nier_vpn_status` 通知渠道，通知内容包含：
 流量轮询每 1 秒一次，通知栏每 5 秒在 `ioExecutor` 汇总内存与当前节点信息后更新，降低系统限流风险。
 Android 13+ 在应用启动时申请 `POST_NOTIFICATIONS` 运行时权限。
 
-### 12. 主题系统与壁纸可读性
+### 12. 主题系统、动效与壁纸可读性
 
-- `lib/theme_system/` 支持亮暗模式（跟随系统 / 浅色 / 深色 / 跟随壁纸）、主色、字体、圆角、纯色/渐变/图片背景与液态玻璃输入框（本地 `third_party/kyant_glass` shader）；
+- `lib/theme_system/` 将主题设置拆分为同页独立卡片（亮暗模式 / 液态玻璃 / 字体 / 背景设置 / 窗口标题栏 / 控件圆角），支持跟随系统 / 浅色 / 深色 / 跟随壁纸、主色、字体、圆角、纯色/渐变/图片背景与液态玻璃（本地 `third_party/kyant_glass` shader）；
+- `lib/theme_system/adaptive_cover_image.dart` 实现背景图自适应最小覆盖解码（对齐 `ResizeImagePolicy.cover` 思路），减少大图解码内存；
 - 默认模式（跟随系统 / 浅色 / 深色）下，`BackgroundReadabilityHost` 对绘制后的背景做 64×64 像素采样，并通过二分查找（`_solveVeilOpacity`）计算浅色白遮罩或深色黑遮罩达到 WCAG 4.5:1 对比度的最小透明度，在严格保留用户亮暗模式的前提下保障文字清晰可读；
-- 选择「跟随壁纸」时，启用 `readableSurfaceTheme`（`lib/theme_system/contrast_theme.dart`）按壁纸明暗动态切换前景与浮层对比度配色。
+- 选择「跟随壁纸」时，启用 `readableSurfaceTheme`（`lib/theme_system/contrast_theme.dart`）按壁纸明暗动态切换前景与浮层对比度配色；
+- `lib/ui/fancy_motion.dart` 提供果冻弹簧动画参数（`JellyMotion.defaultSpatial`）、`FancyReveal`（配合 `TabVisitScope` 每次切换页签重播从上往下入场）、`JellyTap` 与 `showJellyDialog`；首页模式切换使用液态玻璃 `LiquidBottomTabs`。
+- `lib/features/easter_egg/` 提供可插拔彩蛋槽位与注册表骨架（默认不注册具体彩蛋）。
+
+### 13. Windows 桌面端集成
+
+详见 [`docs/WINDOWS.md`](WINDOWS.md)，核心包括：
+
+- **控制器端口动态分配**（`lib/core/windows_bridge.dart`）：启动 `mihomo.exe` 时自动寻找空闲本地端口，避免与 Clash Party 等工具的 `7893` 端口冲突；
+- **单实例与版本冲突检查**（`lib/services/single_instance.dart`）：同版本重复启动时唤醒已有窗口，不同版本提示先关闭当前实例；
+- **自定义 / 原生标题栏**（`lib/ui/windows_title_bar.dart`、`windows/runner/flutter_window.cpp`）：通过 `nier/window` 通道支持原生 DWM 亮暗同步、透明/纯色/渐变/图片标题栏、边缘缩放、最大化不遮挡任务栏（`WM_GETMINMAXINFO`）与窗口四角独立圆角裁剪（`SetWindowRgn`）；
+- **统一关闭行为与托盘菜单**：原生与自定义标题栏共用「本次关闭窗口想要如何做？」询问弹窗（`取消` / `停止程序` / `关闭窗口` + `记住并以后不再询问`）；托盘右键菜单提供订阅二级菜单、连接/断开、模式切换与快速测速；
+- **Inno Setup 安装器**（`installer/nier.iss`、`installer/Languages/ChineseSimplified.isl`）：简体中文向导、固定 `AppId` 记忆目录、保留 `Make New Folder` 按钮并自动补齐 `\Nier` 子目录、`DisableDirPage=no`、安装/卸载前自动终止 `nier.exe` / `mihomo.exe`、排除 `data\` 用户数据目录实现无损覆盖升级。
 
 ### 13. 应用图标
 
