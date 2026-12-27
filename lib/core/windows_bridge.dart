@@ -76,12 +76,39 @@ class WindowsNierBridge implements NierBridge {
     await _coreHome!.create(recursive: true);
     if (!_staleCleaned) {
       _staleCleaned = true;
+      await _cleanupStaleCoreProcess();
       for (final name in ['mihomo.pid', 'mixed_port']) {
         try {
           final file = File(p.join(_coreHome!.path, name));
           if (await file.exists()) await file.delete();
         } catch (_) {}
       }
+    }
+  }
+
+  /// 在清理旧 `mihomo.pid` 前，先核验该 PID 是否仍为本应用启动的 mihomo.exe，
+  /// 若是（强制终止/崩溃/异常关机遗留）则精确结束，避免误伤其它代理软件的内核。
+  Future<void> _cleanupStaleCoreProcess() async {
+    try {
+      final pidFile = File(p.join(_coreHome!.path, 'mihomo.pid'));
+      if (!await pidFile.exists()) return;
+      final pid = int.tryParse((await pidFile.readAsString()).trim());
+      if (pid == null || pid <= 0) return;
+
+      final expectedExe = (await _coreExePath()).replaceAll("'", "''");
+      final script = '''
+\$proc = Get-CimInstance Win32_Process -Filter "ProcessId=$pid" -ErrorAction SilentlyContinue
+if (\$proc -and \$proc.Name -ieq 'mihomo.exe' -and \$proc.ExecutablePath -and (\$proc.ExecutablePath -ieq '$expectedExe')) {
+  Stop-Process -Id $pid -Force -ErrorAction SilentlyContinue
+}
+''';
+      await Process.run(
+        'powershell.exe',
+        ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', script],
+        runInShell: false,
+      ).timeout(const Duration(seconds: 6));
+    } catch (_) {
+      // 忽略校验或清理失败，不阻塞正常启动。
     }
   }
 
