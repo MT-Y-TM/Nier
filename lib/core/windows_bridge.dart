@@ -39,6 +39,18 @@ class WindowsNierBridge implements NierBridge {
   int _mixedPort = 0;
   int _apiPort = 0;
   String _controllerHost = '127.0.0.1';
+  String _apiSecret = '';
+
+  static String _generateApiSecret() {
+    final random = math.Random.secure();
+    final bytes = List<int>.generate(24, (_) => random.nextInt(256));
+    return bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+  }
+
+  Map<String, String> _authHeaders({bool json = false}) => {
+    if (_apiSecret.isNotEmpty) 'Authorization': 'Bearer $_apiSecret',
+    if (json) 'Content-Type': 'application/json',
+  };
   int _lastUpTotal = 0;
   int _lastDownTotal = 0;
   DateTime? _lastSampleAt;
@@ -204,6 +216,8 @@ class WindowsNierBridge implements NierBridge {
       _controllerHost = '127.0.0.1';
       // 动态分配空闲控制端口，避免与 Clash Party / Clash Verge 等其它 mihomo 实例冲突
       // （此前固定 7893 会误连到另一实例并显示对方的代理组）。
+      // 每次启动生成全新的随机秘钥，防止本机其他进程/网页未授权控制 mihomo 内核。
+      _apiSecret = _generateApiSecret();
       _apiPort = await _allocateFreeControllerPort(
         preferred: kernelSettings.controllerPort,
       );
@@ -294,7 +308,7 @@ class WindowsNierBridge implements NierBridge {
       final response = await _http
           .patch(
             Uri.parse('$_baseUrl/configs'),
-            headers: {'Content-Type': 'application/json'},
+            headers: _authHeaders(json: true),
             body: jsonEncode({'mode': mode.wire}),
           )
           .timeout(const Duration(seconds: 8));
@@ -353,7 +367,7 @@ class WindowsNierBridge implements NierBridge {
     raw['tproxy-port'] = 0;
     raw['allow-lan'] = false;
     raw['external-controller'] = '$_controllerHost:$apiPort';
-    raw['secret'] = '';
+    raw['secret'] = _apiSecret;
     raw['mode'] = _mode.wire;
     raw['profile'] = {
       ..._asMap(raw['profile']),
@@ -445,7 +459,7 @@ class WindowsNierBridge implements NierBridge {
       final response = await _http
           .put(
             Uri.parse('$_baseUrl/configs?force=true'),
-            headers: {'Content-Type': 'application/json'},
+            headers: _authHeaders(json: true),
             body: jsonEncode({'path': activeConfig.path}),
           )
           .timeout(const Duration(seconds: 15));
@@ -548,7 +562,7 @@ class WindowsNierBridge implements NierBridge {
     if (!_isRunning) return '';
     try {
       final response = await _http
-          .get(Uri.parse('$_baseUrl/connections'))
+          .get(Uri.parse('$_baseUrl/connections'), headers: _authHeaders())
           .timeout(const Duration(seconds: 8));
       if (response.statusCode == 200) return response.body;
     } catch (_) {}
@@ -575,7 +589,7 @@ class WindowsNierBridge implements NierBridge {
       final response = await _http
           .put(
             Uri.parse('$_baseUrl/proxies/${Uri.encodeComponent(group)}'),
-            headers: {'Content-Type': 'application/json'},
+            headers: _authHeaders(json: true),
             body: jsonEncode({'name': name}),
           )
           .timeout(const Duration(seconds: 8));
@@ -633,7 +647,7 @@ class WindowsNierBridge implements NierBridge {
           .get(Uri.parse(
             '$_baseUrl/group/${Uri.encodeComponent(group)}/delay'
             '?url=${Uri.encodeQueryComponent(_defaultTestUrl)}&timeout=5000',
-          ))
+          ), headers: _authHeaders())
           .timeout(const Duration(seconds: 12));
     } catch (_) {}
   }
@@ -645,7 +659,7 @@ class WindowsNierBridge implements NierBridge {
           .get(Uri.parse(
             '$_baseUrl/proxies/${Uri.encodeComponent(name)}/delay'
             '?url=${Uri.encodeQueryComponent(_defaultTestUrl)}&timeout=5000',
-          ))
+          ), headers: _authHeaders())
           .timeout(const Duration(seconds: 8));
       if (response.statusCode == 200) {
         final decoded = jsonDecode(response.body);
@@ -666,7 +680,7 @@ class WindowsNierBridge implements NierBridge {
           .get(Uri.parse(
             '$_baseUrl/proxies/${Uri.encodeComponent(name)}/delay'
             '?url=${Uri.encodeQueryComponent(_defaultTestUrl)}&timeout=5000',
-          ))
+          ), headers: _authHeaders())
           .timeout(const Duration(seconds: 8));
     } catch (_) {}
   }
@@ -675,7 +689,10 @@ class WindowsNierBridge implements NierBridge {
   Future<bool> closeConnection(String id) async {
     try {
       final response = await _http
-          .delete(Uri.parse('$_baseUrl/connections/${Uri.encodeComponent(id)}'))
+          .delete(
+            Uri.parse('$_baseUrl/connections/${Uri.encodeComponent(id)}'),
+            headers: _authHeaders(),
+          )
           .timeout(const Duration(seconds: 8));
       return response.statusCode >= 200 && response.statusCode < 300;
     } catch (_) {
@@ -687,7 +704,7 @@ class WindowsNierBridge implements NierBridge {
   Future<void> closeAllConnections() async {
     try {
       await _http
-          .delete(Uri.parse('$_baseUrl/connections'))
+          .delete(Uri.parse('$_baseUrl/connections'), headers: _authHeaders())
           .timeout(const Duration(seconds: 8));
     } catch (_) {}
   }
@@ -698,6 +715,7 @@ class WindowsNierBridge implements NierBridge {
       final response = await _http
           .put(
             Uri.parse('$_baseUrl/providers/${Uri.encodeComponent(type)}/${Uri.encodeComponent(name)}'),
+            headers: _authHeaders(),
           )
           .timeout(const Duration(seconds: 20));
       return response.statusCode >= 200 && response.statusCode < 300;
@@ -722,7 +740,7 @@ class WindowsNierBridge implements NierBridge {
 
   Future<Map<String, dynamic>> _apiGet(String path) async {
     final response = await _http
-        .get(Uri.parse('$_baseUrl$path'))
+        .get(Uri.parse('$_baseUrl$path'), headers: _authHeaders())
         .timeout(const Duration(seconds: 8));
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw HttpException('HTTP ${response.statusCode}');
@@ -737,7 +755,7 @@ class WindowsNierBridge implements NierBridge {
       if (_process == null) return false;
       try {
         final response = await _http
-            .get(Uri.parse('$_baseUrl/version'))
+            .get(Uri.parse('$_baseUrl/version'), headers: _authHeaders())
             .timeout(const Duration(milliseconds: 800));
         if (response.statusCode == 200) return true;
       } catch (_) {}
@@ -767,7 +785,7 @@ class WindowsNierBridge implements NierBridge {
     if (!_isRunning) return;
     try {
       final response = await _http
-          .get(Uri.parse('$_baseUrl/connections'))
+          .get(Uri.parse('$_baseUrl/connections'), headers: _authHeaders())
           .timeout(const Duration(seconds: 5));
       if (response.statusCode != 200) return;
       final decoded = jsonDecode(response.body);
