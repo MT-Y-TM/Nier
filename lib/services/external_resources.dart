@@ -225,9 +225,24 @@ class ExternalResourceService {
     return result;
   }
 
+  static Future<int> _readActiveLocalProxyPort() async {
+    try {
+      if (Platform.isWindows) {
+        final base = await appSupportDirectory();
+        final file = File(p.join(base.path, 'core-win', 'mixed_port'));
+        if (await file.exists()) {
+          final port = int.tryParse((await file.readAsString()).trim()) ?? 0;
+          if (port > 0) return port;
+        }
+      }
+    } catch (_) {}
+    return 0;
+  }
+
   static Future<void> update(
     ExternalResource resource, {
     List<String>? urlsOverride,
+    int? proxyPort,
     ExternalResourceCancelToken? cancelToken,
     ExternalDownloadProgressCallback? onProgress,
   }) async {
@@ -237,84 +252,94 @@ class ExternalResourceService {
     final urls = urlsOverride ??
         await loadCustomUrls(resource.id) ??
         resource.urls;
+    final activePort = proxyPort ?? await _readActiveLocalProxyPort();
+    // 代理运行中时优先经由本地 mixed-port（由 mihomo 按规则匹配），失败后自动回退直连。
+    final proxyAttempts = activePort > 0 ? <int>[activePort, 0] : <int>[0];
     Object? lastError;
     for (final url in urls) {
-      if (cancelToken?.isCancelled ?? false) {
-        throw ExternalResourceCancelledException(resource.label);
-      }
-      HttpClient? client;
-      try {
-        client = HttpClient()
-          ..connectionTimeout = const Duration(seconds: 20);
-        cancelToken?.attach(client);
-        final request = await client.getUrl(Uri.parse(url));
-        request.headers.set('User-Agent', 'Nier');
-        final response = await request.close();
+      for (final attemptPort in proxyAttempts) {
         if (cancelToken?.isCancelled ?? false) {
-          await response.drain<void>();
           throw ExternalResourceCancelledException(resource.label);
         }
-        if (response.statusCode < 200 || response.statusCode >= 300) {
-          lastError = 'HTTP ${response.statusCode}';
-          await response.drain<void>();
-          continue;
-        }
-        final totalBytes = response.contentLength > 0 ? response.contentLength : -1;
-        final sink = temp.openWrite();
-        var bytes = 0;
-        var lastReportAt = 0;
-        onProgress?.call(0, totalBytes);
-        await for (final chunk in response) {
+        HttpClient? client;
+        try {
+          client = HttpClient()
+            ..connectionTimeout = const Duration(seconds: 20);
+          if (attemptPort > 0) {
+            client.findProxy = (_) => 'PROXY 127.0.0.1:$attemptPort';
+          }
+          cancelToken?.attach(client);
+          final request = await client.getUrl(Uri.parse(url));
+          request.headers.set('User-Agent', 'Nier');
+          final response = await request.close();
           if (cancelToken?.isCancelled ?? false) {
-            await sink.close();
+            await response.drain<void>();
             throw ExternalResourceCancelledException(resource.label);
           }
-          bytes += chunk.length;
-          sink.add(chunk);
-          final now = DateTime.now().millisecondsSinceEpoch;
-          if (now - lastReportAt >= 120) {
-            lastReportAt = now;
-            onProgress?.call(bytes, totalBytes);
+          if (response.statusCode < 200 || response.statusCode >= 300) {
+            lastError = 'HTTP ${response.statusCode}';
+            await response.drain<void>();
+            continue;
           }
-        }
-        await sink.flush();
-        await sink.close();
-        onProgress?.call(bytes, totalBytes > 0 ? totalBytes : bytes);
-        if (bytes < 1024) {
-          lastError = '下载内容过小（$bytes 字节）';
-          continue;
-        }
-        // 拒绝 HTML 错误页伪装成的 200 响应。
-        if (await _isHtmlFile(temp)) {
-          lastError = '下载内容为 HTML 页面而非有效数据';
-          continue;
-        }
-        // 若上游提供 .sha256sum 校验文件，则执行严格 SHA-256 校验。
-        final checksumError = await _verifyRemoteSha256(
-          temp,
-          url,
-          cancelToken: cancelToken,
-        );
-        if (checksumError != null) {
-          lastError = checksumError;
-          continue;
-        }
-        await temp.rename(target.path);
-        return;
-      } on ExternalResourceCancelledException {
-        rethrow;
-      } catch (error) {
-        if (cancelToken?.isCancelled ?? false) {
-          throw ExternalResourceCancelledException(resource.label);
-        }
-        lastError = error;
-      } finally {
-        cancelToken?.detach();
-        client?.close(force: true);
-        if (await temp.exists()) {
-          try {
-            await temp.delete();
-          } catch (_) {}
+          final totalBytes =
+              response.contentLength > 0 ? response.contentLength : -1;
+          final sink = temp.openWrite();
+          var bytes = 0;
+          var lastReportAt = 0;
+          onProgress?.call(0, totalBytes);
+          await for (final chunk in response) {
+            if (cancelToken?.isCancelled ?? false) {
+              await sink.close();
+              throw ExternalResourceCancelledException(resource.label);
+            }
+            bytes += chunk.length;
+            sink.add(chunk);
+            final now = DateTime.now().millisecondsSinceEpoch;
+            if (now - lastReportAt >= 120) {
+              lastReportAt = now;
+              onProgress?.call(bytes, totalBytes);
+            }
+          }
+          await sink.flush();
+          await sink.close();
+          onProgress?.call(bytes, totalBytes > 0 ? totalBytes : bytes);
+          if (bytes < 1024) {
+            lastError = '下载内容过小（$bytes 字节）';
+            continue;
+          }
+          // 拒绝 HTML 错误页伪装成的 200 响应。
+          if (await _isHtmlFile(temp)) {
+            lastError = '下载内容为 HTML 页面而非有效数据';
+            continue;
+          }
+          // 若上游提供 .sha256sum 校验文件，则执行严格 SHA-256 校验。
+          final checksumError = await _verifyRemoteSha256(
+            temp,
+            url,
+            proxyPort: attemptPort,
+            cancelToken: cancelToken,
+          );
+          if (checksumError != null) {
+            lastError = checksumError;
+            continue;
+          }
+          await temp.rename(target.path);
+          return;
+        } on ExternalResourceCancelledException {
+          rethrow;
+        } catch (error) {
+          if (cancelToken?.isCancelled ?? false) {
+            throw ExternalResourceCancelledException(resource.label);
+          }
+          lastError = error;
+        } finally {
+          cancelToken?.detach();
+          client?.close(force: true);
+          if (await temp.exists()) {
+            try {
+              await temp.delete();
+            } catch (_) {}
+          }
         }
       }
     }
@@ -341,12 +366,16 @@ class ExternalResourceService {
   static Future<String?> _verifyRemoteSha256(
     File file,
     String fileUrl, {
+    int proxyPort = 0,
     ExternalResourceCancelToken? cancelToken,
   }) async {
     HttpClient? client;
     try {
       final sumUrl = '$fileUrl.sha256sum';
       client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
+      if (proxyPort > 0) {
+        client.findProxy = (_) => 'PROXY 127.0.0.1:$proxyPort';
+      }
       cancelToken?.attach(client);
       final req = await client.getUrl(Uri.parse(sumUrl));
       req.headers.set('User-Agent', 'Nier');

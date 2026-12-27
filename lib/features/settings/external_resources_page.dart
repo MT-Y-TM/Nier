@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../providers.dart';
 import '../../services/external_resources.dart';
 import '../../ui/app_layout.dart';
 import '../../ui/fancy_motion.dart';
@@ -64,9 +65,11 @@ class _ExternalResourcesPageState extends ConsumerState<ExternalResourcesPage> {
       _downloads[resource.id] = _ResourceDownloadState(cancelToken: token);
     });
     try {
+      final activeProxyPort = await ref.read(bridgeProvider).proxyPort();
       await ExternalResourceService.update(
         resource,
         urlsOverride: status.activeUrls,
+        proxyPort: activeProxyPort,
         cancelToken: token,
         onProgress: (received, total) {
           if (!mounted || !_downloads.containsKey(resource.id)) return;

@@ -6,11 +6,13 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
+import 'package:http/io_client.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../models/update_release.dart';
+import '../providers.dart';
 import 'app_paths.dart';
 import 'atom_release_parser.dart';
 
@@ -159,6 +161,7 @@ class GithubAppUpdateService implements AppUpdateService {
     this.repo = '',
     http.Client? client,
     Future<Directory> Function()? cacheDirectory,
+    this.proxyPort,
     this.checkTimeout = const Duration(seconds: 20),
     this.downloadTimeout = const Duration(minutes: 10),
   }) : _client = client ?? http.Client(),
@@ -182,8 +185,47 @@ class GithubAppUpdateService implements AppUpdateService {
   final http.Client _client;
   final Future<Directory> Function()? _cacheDirectory;
 
+  /// 返回当前运行中的本地代理端口（<= 0 表示未运行）。
+  final Future<int> Function()? proxyPort;
+
   String? _atomEtag;
   UpdateRelease? _cachedRelease;
+
+  Future<int> _activeProxyPort() async {
+    try {
+      final port = await proxyPort?.call() ?? 0;
+      return port > 0 ? port : 0;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  /// 若 Nier 代理正在运行，优先经由本地 mixed-port 发起请求（让 mihomo 按规则分流），
+  /// 失败时自动回退直连。
+  Future<({http.StreamedResponse response, http.Client? ownedClient})>
+  _sendPreferProxy(http.Request Function() buildRequest, Duration timeout) async {
+    final port = await _activeProxyPort();
+    if (port > 0) {
+      IOClient? proxied;
+      try {
+        final raw = HttpClient()
+          ..connectionTimeout = const Duration(seconds: 12)
+          ..findProxy = (_) => 'PROXY 127.0.0.1:$port';
+        proxied = IOClient(raw);
+        final res = await proxied.send(buildRequest()).timeout(timeout);
+        if (res.statusCode < 500) {
+          return (response: res, ownedClient: proxied);
+        }
+        await res.stream.drain<void>();
+        proxied.close();
+      } catch (error) {
+        proxied?.close();
+        debugPrint('[AppUpdate] 本地代理请求失败，回退直连: $error');
+      }
+    }
+    final res = await _client.send(buildRequest()).timeout(timeout);
+    return (response: res, ownedClient: null);
+  }
 
   @override
   bool get isConfigured => owner.trim().isNotEmpty && repo.trim().isNotEmpty;
@@ -241,17 +283,22 @@ class GithubAppUpdateService implements AppUpdateService {
     final uri = Uri.parse(
       'https://github.com/${owner.trim()}/${repo.trim()}/releases.atom',
     );
-    final request = http.Request('GET', uri);
-    request.headers.addAll({
-      'Accept': 'application/atom+xml, application/xml;q=0.9, */*;q=0.8',
-      'User-Agent': _userAgent,
-      'If-None-Match': ?_atomEtag,
-    });
+    http.Request buildRequest() {
+      final req = http.Request('GET', uri);
+      req.headers.addAll({
+        'Accept': 'application/atom+xml, application/xml;q=0.9, */*;q=0.8',
+        'User-Agent': _userAgent,
+        'If-None-Match': ?_atomEtag,
+      });
+      return req;
+    }
 
     late final http.Response response;
+    http.Client? ownedClient;
     try {
-      final streamed = await _client.send(request).timeout(checkTimeout);
-      response = await http.Response.fromStream(streamed);
+      final sent = await _sendPreferProxy(buildRequest, checkTimeout);
+      ownedClient = sent.ownedClient;
+      response = await http.Response.fromStream(sent.response);
     } on TimeoutException {
       throw const AppUpdateException(
         AppUpdateErrorType.networkUnavailable,
@@ -267,6 +314,8 @@ class GithubAppUpdateService implements AppUpdateService {
         AppUpdateErrorType.networkUnavailable,
         details: error.message,
       );
+    } finally {
+      ownedClient?.close();
     }
 
     if (response.statusCode == 304) {
@@ -302,7 +351,7 @@ class GithubAppUpdateService implements AppUpdateService {
     final uri = Uri.parse(
       'https://github.com/${owner.trim()}/${repo.trim()}/releases/latest',
     );
-    final request = http.Request('GET', uri)
+    http.Request buildRequest() => http.Request('GET', uri)
       ..followRedirects = false
       ..headers.addAll({
         'Accept': 'text/html,application/xhtml+xml',
@@ -310,9 +359,11 @@ class GithubAppUpdateService implements AppUpdateService {
       });
 
     late final http.Response response;
+    http.Client? ownedClient;
     try {
-      final streamed = await _client.send(request).timeout(checkTimeout);
-      response = await http.Response.fromStream(streamed);
+      final sent = await _sendPreferProxy(buildRequest, checkTimeout);
+      ownedClient = sent.ownedClient;
+      response = await http.Response.fromStream(sent.response);
     } on TimeoutException {
       throw const AppUpdateException(
         AppUpdateErrorType.networkUnavailable,
@@ -328,6 +379,8 @@ class GithubAppUpdateService implements AppUpdateService {
         AppUpdateErrorType.networkUnavailable,
         details: error.message,
       );
+    } finally {
+      ownedClient?.close();
     }
 
     final location = response.headers['location'] ?? '';
@@ -402,15 +455,21 @@ class GithubAppUpdateService implements AppUpdateService {
       );
     }
 
-    final request = http.Request('GET', Uri.parse(asset.browserDownloadUrl));
-    request.headers.addAll({
-      'Accept': 'application/octet-stream',
-      'User-Agent': _userAgent,
-    });
+    http.Request buildRequest() {
+      final req = http.Request('GET', Uri.parse(asset.browserDownloadUrl));
+      req.headers.addAll({
+        'Accept': 'application/octet-stream',
+        'User-Agent': _userAgent,
+      });
+      return req;
+    }
 
     RandomAccessFile? output;
+    http.Client? ownedClient;
     try {
-      final response = await _client.send(request).timeout(downloadTimeout);
+      final sent = await _sendPreferProxy(buildRequest, downloadTimeout);
+      ownedClient = sent.ownedClient;
+      final response = sent.response;
       if (response.statusCode != 200) {
         await response.stream.listen((_) {}).cancel();
         throw AppUpdateException(
@@ -516,6 +575,7 @@ class GithubAppUpdateService implements AppUpdateService {
         details: error.toString(),
       );
     } finally {
+      ownedClient?.close();
       try {
         await output?.close();
       } catch (error) {
@@ -614,12 +674,16 @@ class GithubAppUpdateService implements AppUpdateService {
   }
 
   Future<String?> _fetchExpectedSha256(String shaUrl) async {
+    http.Client? ownedClient;
     try {
-      final request = http.Request('GET', Uri.parse(shaUrl))
+      http.Request buildRequest() => http.Request('GET', Uri.parse(shaUrl))
         ..headers['User-Agent'] = _userAgent;
-      final streamed = await _client
-          .send(request)
-          .timeout(const Duration(seconds: 10));
+      final sent = await _sendPreferProxy(
+        buildRequest,
+        const Duration(seconds: 10),
+      );
+      ownedClient = sent.ownedClient;
+      final streamed = sent.response;
       if (streamed.statusCode != 200) {
         await streamed.stream.drain<void>();
         return null;
@@ -630,6 +694,8 @@ class GithubAppUpdateService implements AppUpdateService {
     } catch (error) {
       debugPrint('[AppUpdate] 未获取到 .sha256 校验文件，跳过哈希校验: $error');
       return null;
+    } finally {
+      ownedClient?.close();
     }
   }
 
@@ -703,7 +769,11 @@ String formatSpeed(double bytesPerSecond) {
 
 /// 默认更新服务：owner/repo 留空，主代理通过 override 或修改默认值注入。
 final appUpdateServiceProvider = Provider<AppUpdateService>((ref) {
-  final service = GithubAppUpdateService(owner: 'MT-Y-TM', repo: 'Nier');
+  final service = GithubAppUpdateService(
+    owner: 'MT-Y-TM',
+    repo: 'Nier',
+    proxyPort: () => ref.read(bridgeProvider).proxyPort(),
+  );
   ref.onDispose(service.dispose);
   return service;
 });
