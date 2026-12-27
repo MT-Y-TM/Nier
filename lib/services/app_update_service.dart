@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
@@ -468,6 +469,21 @@ class GithubAppUpdateService implements AppUpdateService {
           'actual=$actualBytes, asset=${asset.size}',
         );
       }
+      // 校验 GitHub Release 附带的 .sha256 文件，防止安装包被篡改或损坏。
+      final expectedSha = await _fetchExpectedSha256(
+        '${asset.browserDownloadUrl}.sha256',
+      );
+      if (expectedSha != null) {
+        final actualSha =
+            (await sha256.bind(partFile.openRead()).first).toString().toLowerCase();
+        if (actualSha != expectedSha) {
+          throw AppUpdateException(
+            AppUpdateErrorType.integrityMismatch,
+            details: 'SHA-256 校验失败（预期 ${expectedSha.substring(0, 8)}…，实际 ${actualSha.substring(0, 8)}…）',
+          );
+        }
+        debugPrint('[AppUpdate] SHA-256 校验通过: $actualSha');
+      }
 
       if (await apkFile.exists()) {
         await apkFile.delete();
@@ -595,6 +611,26 @@ class GithubAppUpdateService implements AppUpdateService {
         ? await appSupportDirectory()
         : await getTemporaryDirectory();
     return Directory(p.join(cache.path, 'updates'));
+  }
+
+  Future<String?> _fetchExpectedSha256(String shaUrl) async {
+    try {
+      final request = http.Request('GET', Uri.parse(shaUrl))
+        ..headers['User-Agent'] = _userAgent;
+      final streamed = await _client
+          .send(request)
+          .timeout(const Duration(seconds: 10));
+      if (streamed.statusCode != 200) {
+        await streamed.stream.drain<void>();
+        return null;
+      }
+      final body = await http.Response.fromStream(streamed);
+      final match = RegExp(r'([0-9a-fA-F]{64})').firstMatch(body.body);
+      return match?.group(1)?.toLowerCase();
+    } catch (error) {
+      debugPrint('[AppUpdate] 未获取到 .sha256 校验文件，跳过哈希校验: $error');
+      return null;
+    }
   }
 
   Future<bool> _isCompleteFile(File file, UpdateAsset asset) async {

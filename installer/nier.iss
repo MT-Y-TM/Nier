@@ -99,10 +99,26 @@ end;
 procedure KillRunningProcesses();
 var
   ResultCode: Integer;
+  AppDir: String;
+  PsCmd: String;
 begin
-  // 安装/升级前自动关闭 Nier 与 mihomo 内核进程，防止文件句柄被占用
-  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM nier.exe /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM mihomo.exe /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  // 仅关闭当前安装目录下的 Nier 与其自身启动的 mihomo 内核进程，
+  // 绝不误伤 Clash Party / Clash Verge 等其它软件正在使用的 mihomo.exe。
+  AppDir := RemoveBackslashUnlessRoot(ExpandConstant('{app}'));
+  PsCmd := '-NoProfile -ExecutionPolicy Bypass -Command "' +
+    '$app = ''' + AppDir + '''; ' +
+    '$targets = @(($app + ''\nier.exe'').ToLowerInvariant(), ($app + ''\core\mihomo.exe'').ToLowerInvariant()); ' +
+    'Get-CimInstance Win32_Process -Filter \"Name=''nier.exe'' OR Name=''mihomo.exe''\" -ErrorAction SilentlyContinue | ' +
+    'Where-Object { $_.ExecutablePath -and ($targets -contains $_.ExecutablePath.ToLowerInvariant()) } | ' +
+    'ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; ' +
+    '$pidFile = Join-Path $app ''data\core-win\mihomo.pid''; ' +
+    'if (Test-Path $pidFile) { ' +
+      '$p = 0; if ([int]::TryParse((Get-Content $pidFile -Raw).Trim(), [ref]$p) -and $p -gt 0) { ' +
+        '$proc = Get-CimInstance Win32_Process -Filter \"ProcessId=$p\" -ErrorAction SilentlyContinue; ' +
+        'if ($proc -and $proc.Name -ieq ''mihomo.exe'') { Stop-Process -Id $p -Force -ErrorAction SilentlyContinue } ' +
+      '} ' +
+    '}"';
+  Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), PsCmd, '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   Sleep(400);
 end;
 

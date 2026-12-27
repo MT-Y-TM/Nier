@@ -1,5 +1,7 @@
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -282,6 +284,21 @@ class ExternalResourceService {
           lastError = '下载内容过小（$bytes 字节）';
           continue;
         }
+        // 拒绝 HTML 错误页伪装成的 200 响应。
+        if (await _isHtmlFile(temp)) {
+          lastError = '下载内容为 HTML 页面而非有效数据';
+          continue;
+        }
+        // 若上游提供 .sha256sum 校验文件，则执行严格 SHA-256 校验。
+        final checksumError = await _verifyRemoteSha256(
+          temp,
+          url,
+          cancelToken: cancelToken,
+        );
+        if (checksumError != null) {
+          lastError = checksumError;
+          continue;
+        }
         await temp.rename(target.path);
         return;
       } on ExternalResourceCancelledException {
@@ -302,6 +319,59 @@ class ExternalResourceService {
       }
     }
     throw Exception('${resource.label} 更新失败：$lastError');
+  }
+
+  static Future<bool> _isHtmlFile(File file) async {
+    try {
+      final raf = await file.open();
+      try {
+        final head = await raf.read(64);
+        final text = ascii.decode(head, allowInvalid: true).trimLeft().toLowerCase();
+        return text.startsWith('<!doctype') || text.startsWith('<html');
+      } finally {
+        await raf.close();
+      }
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// 尝试拉取 `$url.sha256sum` 校验文件并验证本地 SHA-256。
+  /// 返回 null 表示校验通过或上游未提供校验文件；返回非空字符串表示校验失败。
+  static Future<String?> _verifyRemoteSha256(
+    File file,
+    String fileUrl, {
+    ExternalResourceCancelToken? cancelToken,
+  }) async {
+    HttpClient? client;
+    try {
+      final sumUrl = '$fileUrl.sha256sum';
+      client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
+      cancelToken?.attach(client);
+      final req = await client.getUrl(Uri.parse(sumUrl));
+      req.headers.set('User-Agent', 'Nier');
+      final res = await req.close().timeout(const Duration(seconds: 10));
+      if (res.statusCode < 200 || res.statusCode >= 300) {
+        await res.drain<void>();
+        return null;
+      }
+      final body = await utf8.decoder.bind(res).join();
+      final match = RegExp(r'([0-9a-fA-F]{64})').firstMatch(body);
+      if (match == null) return null;
+      final expected = match.group(1)!.toLowerCase();
+      final digest = await sha256.bind(file.openRead()).first;
+      final actual = digest.toString().toLowerCase();
+      if (actual != expected) {
+        return 'SHA-256 校验失败（预期 ${expected.substring(0, 8)}…，实际 ${actual.substring(0, 8)}…）';
+      }
+      return null;
+    } catch (_) {
+      // 网络无法访问校验文件时仅跳过远程哈希比对，保留大小与 HTML 头校验。
+      return null;
+    } finally {
+      cancelToken?.detach();
+      client?.close(force: true);
+    }
   }
 
   static Future<void> restoreBundled(ExternalResource resource) async {

@@ -1,5 +1,5 @@
 name: nier
-description: "Nier - Android Mihomo proxy client."
+description: "Nier - Cross-platform Android & Windows Mihomo proxy client with override modules, built-in MCP server, custom themes, and auto-update."
 publish_to: 'none'
 version: 0.2.2+22
 
@@ -24,6 +24,8 @@ dependencies:
   path: ^1.9.1
   # 网络（订阅导入）
   http: ^1.3.0
+  # SHA-256 完整性校验（应用更新 / 外部 Geo 资源）
+  crypto: ^3.0.3
   # YAML 解析/生成（配置覆写）
   yaml: ^3.1.3
   yaml_edit: ^2.2.2
