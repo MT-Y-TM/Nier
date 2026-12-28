@@ -48,7 +48,7 @@ class _MainShellState extends ConsumerState<MainShell> {
   double _lastExpandedSidebarWidth = _sidebarDefaultWidth;
   bool _draggingSidebar = false;
   bool _closePromptRegistered = false;
-  final PageController _mobilePageController = PageController();
+  late final PageController _mobilePageController;
   final List<SmoothScrollController?> _smoothScrollControllers = [
     for (var i = 0; i < 6; i++)
       Platform.isWindows
@@ -67,6 +67,10 @@ class _MainShellState extends ConsumerState<MainShell> {
   @override
   void initState() {
     super.initState();
+    final initialTab = ref.read(shellTabProvider);
+    _mobilePageController = PageController(initialPage: initialTab);
+    _lastActiveTab = initialTab;
+    _builtPages.add(initialTab);
     _loadSidebarWidth();
   }
 
