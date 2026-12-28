@@ -235,14 +235,38 @@ class CoreController extends StateNotifier<CoreRuntimeState> {
       }
       state = state.copyWith(busy: false);
       await refresh();
-      await _restoreProxySelections(profile);
-      onConfigReloaded?.call();
-      unawaited(_quickLatencyCheck(profile));
+      unawaited(_onConnectedReady(profile));
       return true;
     } catch (e) {
       state = state.copyWith(busy: false, message: '启动异常: $e');
       return false;
     }
+  }
+
+  /// 等待内核真正进入 running 状态（避免 Android startForegroundService
+  /// 立即返回 ok:true 时与 TUN/loadConfig 并发竞态），再恢复节点并测延迟。
+  Future<void> _onConnectedReady(Profile profile) async {
+    var running = state.status.state == CoreState.running;
+    for (var attempt = 0; !running && attempt < 40; attempt++) {
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      try {
+        final status = await _bridge.status();
+        if (status.state == CoreState.running) {
+          running = true;
+          break;
+        }
+        if (status.state == CoreState.stopped ||
+            status.state == CoreState.error) {
+          return;
+        }
+      } catch (_) {
+        return;
+      }
+    }
+    if (!running) return;
+    await _restoreProxySelections(profile);
+    onConfigReloaded?.call();
+    unawaited(_quickLatencyCheck(profile));
   }
 
 

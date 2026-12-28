@@ -115,11 +115,15 @@ func queryTraffic() trafficInfo {
 // ===== 代理组 =====
 
 func buildProxyItem(p C.Proxy) proxyItem {
-	// 优先读取统一测速地址 defaultTestURL 的结果；若无记录，再按排序后的键确定性回退，
-	// 避免 Go map 随机遍历导致同一节点的延迟在多次轮询间来回跳变。
+	// 优先读取统一测速地址 defaultTestURL 的结果；在 mihomo v1.19.34 中，
+	// 无历史记录时 LastDelayForTestUrl 会返回 0xffff (65535) 而不是 0。
+	// 因此当 delay == 0 或 >= 65535 时，先按排序键确定性回退到 ExtraDelayHistories()
+	// 里的有效记录；若仍无有效延迟且节点仍存活（mihomo 未测速默认 alive=true），
+	// 返回 0 以便 UI 展示「—」而非误报「超时」。
 	testURL := defaultTestURL
 	delay := int(p.LastDelayForTestUrl(testURL))
-	if delay == 0 {
+	alive := p.AliveForTestUrl(testURL)
+	if delay == 0 || delay >= 65535 {
 		histories := p.ExtraDelayHistories()
 		if len(histories) > 0 {
 			keys := make([]string, 0, len(histories))
@@ -130,12 +134,16 @@ func buildProxyItem(p C.Proxy) proxyItem {
 			}
 			sort.Strings(keys)
 			for _, k := range keys {
-				if d := int(p.LastDelayForTestUrl(k)); d > 0 {
+				if d := int(p.LastDelayForTestUrl(k)); d > 0 && d < 65535 {
 					testURL = k
 					delay = d
+					alive = p.AliveForTestUrl(k)
 					break
 				}
 			}
+		}
+		if delay >= 65535 && alive {
+			delay = 0
 		}
 	}
 	_, isGroup := p.Adapter().(outboundgroup.ProxyGroup)
@@ -143,7 +151,7 @@ func buildProxyItem(p C.Proxy) proxyItem {
 		Name:    p.Name(),
 		Type:    p.Type().String(),
 		Delay:   delay,
-		Alive:   p.AliveForTestUrl(testURL),
+		Alive:   alive,
 		IsGroup: isGroup,
 	}
 }
@@ -252,7 +260,9 @@ func testProxies(proxies []C.Proxy, concurrency int) {
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), healthCheckTimeout)
 			defer cancel()
-			_, _ = proxy.URLTest(ctx, defaultTestURL, nil)
+			if _, err := proxy.URLTest(ctx, defaultTestURL, nil); err != nil {
+				log.Debugln("[Nier] URLTest %s failed: %v", proxy.Name(), err)
+			}
 		}(px)
 	}
 	wg.Wait()
@@ -276,6 +286,10 @@ func healthCheck(name string, concurrency int) {
 	}
 	g, ok := p.Adapter().(outboundgroup.ProxyGroup)
 	if !ok {
+		// 支持单节点测延迟（如代理页点击节点延迟徽章）。
+		if isTestableProxy(name, p) {
+			testProxies([]C.Proxy{p}, 1)
+		}
 		return
 	}
 	concurrency = clampHealthCheckConcurrency(concurrency)
