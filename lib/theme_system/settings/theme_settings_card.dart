@@ -1,8 +1,11 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flex_color_picker/flex_color_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../features/easter_egg/mamba_easter_egg.dart';
 
 import '../app_theme_settings.dart';
 import '../liquid_glass_settings.dart';
@@ -324,7 +327,14 @@ class _ThemeSettingsCardBodyState
                                   current.copyWith(cornerRadius: value),
                             ),
                       );
-                      if (mounted) setState(() => _radiusPreview = null);
+                      if (mounted) {
+                        setState(() => _radiusPreview = null);
+                        final rounded = value.round();
+                        if (MambaEasterEgg.shouldTriggerForRadius(rounded) &&
+                            context.mounted) {
+                          unawaited(MambaEasterEgg.show(context));
+                        }
+                      }
                     }
                   : null,
             ),
