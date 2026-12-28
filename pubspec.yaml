@@ -1,7 +1,7 @@
 name: nier
 description: "Nier - Cross-platform Android & Windows Mihomo proxy client with override modules, built-in MCP server, custom themes, and auto-update."
 publish_to: 'none'
-version: 0.2.2+22
+version: 0.2.3+23
 
 environment:
   sdk: ^3.10.1
