@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import com.nier.client.vpn.NierTileService
 import com.nier.client.vpn.NierVpnService
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.embedding.engine.plugins.activity.ActivityAware
@@ -205,6 +206,7 @@ class NierPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChannel.
                     } else {
                         ctx.startService(intent)
                     }
+                    NierTileService.requestRefresh(ctx)
                     result.success(mapOf("ok" to true))
                 } catch (t: Throwable) {
                     result.success(mapOf("ok" to false, "error" to (t.message ?: t.toString())))
@@ -238,6 +240,7 @@ class NierPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChannel.
                     action = NierVpnService.ACTION_STOP
                 }
                 runCatching { ctx.startService(intent) }
+                NierTileService.requestRefresh(ctx)
                 result.success(null)
             }
 

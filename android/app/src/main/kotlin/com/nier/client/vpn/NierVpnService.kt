@@ -43,7 +43,10 @@ class NierVpnService : VpnService() {
         private const val TUN_IPV6_GATEWAY = "fdfe:dcba:9876::1"
         private const val TUN_IPV6_PREFIX = 126
         private const val TUN_PORTAL = "172.19.0.2"
-        private const val TUN_PORTAL6 = "fdfe:dcba:9876::2"
+        const val TUN_PORTAL6 = "fdfe:dcba:9876::2"
+
+        @Volatile
+        var isServiceAlive: Boolean = false
     }
 
     private val started = AtomicBoolean(false)
@@ -59,7 +62,10 @@ class NierVpnService : VpnService() {
 
     override fun onCreate() {
         super.onCreate()
+        isServiceAlive = true
+        CoreManager.attachContext(this)
         createNotificationChannel()
+        NierTileService.requestRefresh(this)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -81,6 +87,8 @@ class NierVpnService : VpnService() {
             stopSelf()
             return START_NOT_STICKY
         }
+        isServiceAlive = true
+        NierTileService.requestRefresh(this)
         startTunnel(configPath, ipv6)
         return START_NOT_STICKY
     }
@@ -196,22 +204,41 @@ class NierVpnService : VpnService() {
     }
 
     private fun shutDown(reason: String?) {
-        if (!started.compareAndSet(true, false)) return
+        if (!started.compareAndSet(true, false)) {
+            isServiceAlive = false
+            NierTileService.requestRefresh(this)
+            return
+        }
+        // 先立即通知磁贴切换为停止态并撤掉前台通知，再释放 Go 内核资源，
+        // 避免 shutdown() 阻塞导致通知栏/磁贴状态延迟。
+        isServiceAlive = false
         CoreManager.registerNotificationUpdater(null)
         networkObserver?.stop()
         networkObserver = null
         CoreManager.markStopping()
+        stopForegroundCompat()
         CoreManager.shutdown()
         runCatching { tunInterface?.close() }
         tunInterface = null
         CoreManager.onServiceDestroy()
         CoreManager.markStopped()
-        stopForegroundCompat()
         stopSelf()
         Log.i(TAG, "tunnel stopped: ${reason ?: "ok"}")
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        Log.i(TAG, "task removed")
+        // Recents swipe may tear down the service shortly after; sync tile state now.
+        if (!started.get()) {
+            isServiceAlive = false
+            CoreManager.markStopped()
+        }
+        NierTileService.requestRefresh(this)
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onDestroy() {
+        isServiceAlive = false
         runCatching { NierCore.nativeStopTun() }
         if (started.get()) {
             CoreManager.shutdown()
@@ -219,6 +246,7 @@ class NierVpnService : VpnService() {
         CoreManager.registerNotificationUpdater(null)
         CoreManager.onServiceDestroy()
         CoreManager.markStopped()
+        NierTileService.requestRefresh(this)
         runCatching { tunInterface?.close() }
         tunInterface = null
         super.onDestroy()

@@ -9,6 +9,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Process
 import android.util.Log
+import com.nier.client.vpn.NierTileService
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -182,8 +183,15 @@ object CoreManager : LogListener, SocketProtector {
         "coreAvailable" to NierCore.available
     )
 
+    fun attachContext(context: Context?) {
+        if (context != null) {
+            appContext = context.applicationContext
+        }
+    }
+
     private fun emitState() {
         emit(statusMap() + mapOf("type" to "state"))
+        NierTileService.requestRefresh(appContext)
     }
 
     fun markStarting() {
