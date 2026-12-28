@@ -191,6 +191,18 @@ class UpdateSettingsCard extends ConsumerWidget {
                   icon: const Icon(Icons.refresh, size: 18),
                   label: Text(state.isChecking ? '检查中…' : '检查更新'),
                 ),
+                if (state.isBusy)
+                  OutlinedButton.icon(
+                    key: const ValueKey('update-cancel-button'),
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size(156, 40),
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    onPressed: controller.cancel,
+                    icon: const Icon(Icons.close, size: 18),
+                    label: Text(state.isDownloading ? '取消下载' : '取消检查'),
+                  ),
                 if (configured &&
                     state.release != null &&
                     state.assetName != null &&

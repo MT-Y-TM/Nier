@@ -151,6 +151,9 @@ abstract class AppUpdateService {
   /// 清理缓存目录中已下载的 APK / 临时文件，返回删除数量。
   Future<int> clearCachedDownloads();
 
+  /// 取消当前正在进行的检查或下载请求。
+  void cancelActiveOperation();
+
   void dispose();
 }
 
@@ -190,6 +193,15 @@ class GithubAppUpdateService implements AppUpdateService {
 
   String? _atomEtag;
   UpdateRelease? _cachedRelease;
+  http.Client? _activeClient;
+  bool _cancelled = false;
+
+  @override
+  void cancelActiveOperation() {
+    _cancelled = true;
+    _activeClient?.close();
+    _activeClient = null;
+  }
 
   Future<int> _activeProxyPort() async {
     try {
@@ -204,6 +216,7 @@ class GithubAppUpdateService implements AppUpdateService {
   /// 失败时自动回退直连。
   Future<({http.StreamedResponse response, http.Client? ownedClient})>
   _sendPreferProxy(http.Request Function() buildRequest, Duration timeout) async {
+    _cancelled = false;
     final port = await _activeProxyPort();
     if (port > 0) {
       IOClient? proxied;
@@ -212,16 +225,39 @@ class GithubAppUpdateService implements AppUpdateService {
           ..connectionTimeout = const Duration(seconds: 12)
           ..findProxy = (_) => 'PROXY 127.0.0.1:$port';
         proxied = IOClient(raw);
+        _activeClient = proxied;
         final res = await proxied.send(buildRequest()).timeout(timeout);
+        if (_cancelled) {
+          await res.stream.drain<void>();
+          proxied.close();
+          throw const AppUpdateException(
+            AppUpdateErrorType.downloadFailed,
+            details: '已取消',
+          );
+        }
         if (res.statusCode < 500) {
           return (response: res, ownedClient: proxied);
         }
         await res.stream.drain<void>();
         proxied.close();
+        _activeClient = null;
       } catch (error) {
         proxied?.close();
+        _activeClient = null;
+        if (_cancelled) {
+          throw const AppUpdateException(
+            AppUpdateErrorType.downloadFailed,
+            details: '已取消',
+          );
+        }
         debugPrint('[AppUpdate] 本地代理请求失败，回退直连: $error');
       }
+    }
+    if (_cancelled) {
+      throw const AppUpdateException(
+        AppUpdateErrorType.downloadFailed,
+        details: '已取消',
+      );
     }
     final res = await _client.send(buildRequest()).timeout(timeout);
     return (response: res, ownedClient: null);
@@ -492,6 +528,12 @@ class GithubAppUpdateService implements AppUpdateService {
       var receivedBytes = 0;
       final stopwatch = Stopwatch()..start();
       await for (final chunk in response.stream.timeout(downloadTimeout)) {
+        if (_cancelled) {
+          throw const AppUpdateException(
+            AppUpdateErrorType.downloadFailed,
+            details: '已取消',
+          );
+        }
         await output.writeFrom(chunk);
         receivedBytes += chunk.length;
         if (totalBytes != null && receivedBytes > totalBytes) {
@@ -575,6 +617,9 @@ class GithubAppUpdateService implements AppUpdateService {
         details: error.toString(),
       );
     } finally {
+      if (identical(_activeClient, ownedClient)) {
+        _activeClient = null;
+      }
       ownedClient?.close();
       try {
         await output?.close();

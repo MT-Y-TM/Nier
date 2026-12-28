@@ -427,9 +427,9 @@ class _ProfileTile extends StatelessWidget {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     return Card(
+      clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onUse,
-        borderRadius: BorderRadius.circular(20),
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 12, 6),
           child: Column(

@@ -33,6 +33,7 @@ class AppUpdateController extends Notifier<AppUpdateState> {
 
   bool _busy = false;
   bool _disposed = false;
+  int _generation = 0;
 
   AppUpdateService get _service => ref.read(appUpdateServiceProvider);
 
@@ -72,6 +73,7 @@ class AppUpdateController extends Notifier<AppUpdateState> {
     }
 
     _busy = true;
+    final gen = ++_generation;
     final previous = state;
     _update(
       (current) =>
@@ -80,6 +82,7 @@ class AppUpdateController extends Notifier<AppUpdateState> {
     try {
       final currentVersion =
           previous.currentVersion ?? await _readCurrentVersion();
+      if (gen != _generation) return;
       debugPrint(
         '[AppUpdate] 开始检查更新（用户触发: $userInitiated，'
         '当前版本: $currentVersion）',
@@ -87,6 +90,7 @@ class AppUpdateController extends Notifier<AppUpdateState> {
       final release = await _service.checkForUpdate(
         currentVersion: currentVersion,
       );
+      if (gen != _generation) return;
       if (release == null) {
         _update(
           (current) => current.copyWith(
@@ -122,6 +126,7 @@ class AppUpdateController extends Notifier<AppUpdateState> {
         ),
       );
     } catch (error) {
+      if (gen != _generation) return;
       _update(
         (current) => current.copyWith(
           status: AppUpdateStatus.error,
@@ -129,17 +134,47 @@ class AppUpdateController extends Notifier<AppUpdateState> {
         ),
       );
     } finally {
-      _busy = false;
+      if (gen == _generation) {
+        _busy = false;
+      }
     }
   }
 
-  /// 下载最新 Release 的 Android APK（不直接安装）。
+  /// 取消当前正在进行的检查或下载，恢复到可再次发起的状态。
+  void cancel() {
+    if (!_busy && !state.isBusy) return;
+    _generation++;
+    _busy = false;
+    _service.cancelActiveOperation();
+    _update((current) {
+      if (current.status == AppUpdateStatus.downloading) {
+        return current.copyWith(
+          status: current.release != null
+              ? AppUpdateStatus.available
+              : AppUpdateStatus.idle,
+          clearDownloadProgress: true,
+          receivedBytes: 0,
+          clearTotalBytes: true,
+          clearError: true,
+        );
+      }
+      return current.copyWith(
+        status: current.release != null
+            ? AppUpdateStatus.available
+            : AppUpdateStatus.idle,
+        clearError: true,
+      );
+    });
+  }
+
+  /// 下载最新 Release 的安装包（不直接安装）。
   Future<void> downloadUpdate() async {
     final release = state.release;
     if (release == null || _busy || state.isBusy) {
       return;
     }
     _busy = true;
+    final gen = ++_generation;
     _update(
       (current) => current.copyWith(
         status: AppUpdateStatus.downloading,
@@ -154,6 +189,7 @@ class AppUpdateController extends Notifier<AppUpdateState> {
       final result = await _service.downloadUpdate(
         release,
         onProgress: (progress) {
+          if (gen != _generation) return;
           _update(
             (current) => current.copyWith(
               status: AppUpdateStatus.downloading,
@@ -166,6 +202,7 @@ class AppUpdateController extends Notifier<AppUpdateState> {
           );
         },
       );
+      if (gen != _generation) return;
       final asset = Platform.isWindows
           ? release.windowsSetupAsset
           : release.androidApkAsset;
@@ -185,6 +222,7 @@ class AppUpdateController extends Notifier<AppUpdateState> {
         '文件: ${result.filePath ?? '无'}',
       );
     } catch (error) {
+      if (gen != _generation) return;
       _update(
         (current) => current.copyWith(
           status: AppUpdateStatus.error,
@@ -193,7 +231,9 @@ class AppUpdateController extends Notifier<AppUpdateState> {
         ),
       );
     } finally {
-      _busy = false;
+      if (gen == _generation) {
+        _busy = false;
+      }
     }
   }
 
