@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/bridge.dart';
 import '../core/windows_bridge.dart';
@@ -64,6 +65,19 @@ class CurrentProfileController extends StateNotifier<String?> {
     } catch (_) {
       // 忽略读取失败
     }
+  }
+
+  /// 直接从磁盘读取当前选中的配置 id，避免启动早期与异步 `_load()` 竞态。
+  static Future<String?> readPersistedId() async {
+    try {
+      final store = await ProfileStore.instance();
+      final file = File(p.join(store.root.parent.path, 'current_profile'));
+      if (await file.exists()) {
+        final content = (await file.readAsString()).trim();
+        return content.isEmpty ? null : content;
+      }
+    } catch (_) {}
+    return null;
   }
 
   Future<void> select(String? id) async {
@@ -153,6 +167,25 @@ class CoreController extends StateNotifier<CoreRuntimeState> {
   final Future<List<ProxyGroup>?> Function()? runBackgroundHealthCheck;
   StreamSubscription<Map<String, dynamic>>? _subscription;
 
+  /// 记录上一次用户期望的连接状态（仅由主动连接/断开更新，关机或退出进程时不覆盖）。
+  static const lastConnectedPrefsKey = 'nier.core.last_connected.v1';
+
+  static Future<bool> lastConnectedFromPrefs() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return prefs.getBool(lastConnectedPrefsKey) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<void> _setLastConnected(bool connected) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(lastConnectedPrefsKey, connected);
+    } catch (_) {}
+  }
+
   /// 连接失败自动测速切换的冷却时间（20 秒内不重复触发，防止死循环）。
   static const Duration autoFailoverCooldown = Duration(seconds: 20);
   DateTime? _lastAutoFailoverAt;
@@ -234,6 +267,7 @@ class CoreController extends StateNotifier<CoreRuntimeState> {
         return false;
       }
       state = state.copyWith(busy: false);
+      unawaited(_setLastConnected(true));
       await refresh();
       unawaited(_onConnectedReady(profile));
       return true;
@@ -395,6 +429,7 @@ class CoreController extends StateNotifier<CoreRuntimeState> {
   Future<void> disconnect() async {
     if (state.busy) return;
     state = state.copyWith(busy: true, clearMessage: true);
+    unawaited(_setLastConnected(false));
     try {
       await _bridge.stopVpn();
     } catch (e) {

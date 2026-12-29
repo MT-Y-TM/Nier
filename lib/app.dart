@@ -13,6 +13,7 @@ import 'ui/global_font.dart';
 import 'ui/windows_title_bar.dart';
 import 'services/app_performance_settings.dart';
 import 'services/ui_motion_settings.dart';
+import 'core/models.dart';
 import 'core/windows_bridge.dart';
 import 'services/automation_scheduler.dart';
 import 'services/windows_integration.dart';
@@ -38,7 +39,29 @@ class _NierAppState extends ConsumerState<NierApp> with WidgetsBindingObserver {
       ref.read(windowsIntegrationProvider);
       WidgetsBinding.instance.addPostFrameCallback((_) {
         unawaited(integration.applyAutostartVisibility());
+        unawaited(_restoreLastConnectionIfNeeded());
       });
+    }
+  }
+
+  /// Windows 重启/重新打开后，若上次退出或关机前处于已连接状态，自动恢复连接
+  /// （无论系统代理还是 TUN 模式均生效；若用户主动点击断开则不会自动连接）。
+  Future<void> _restoreLastConnectionIfNeeded() async {
+    try {
+      if (!await CoreController.lastConnectedFromPrefs()) return;
+      final profiles = await ref.read(profilesProvider.future);
+      if (profiles.isEmpty || !mounted) return;
+      final core = ref.read(coreControllerProvider);
+      if (core.status.state == CoreState.running || core.busy) return;
+      final persistedId = await CurrentProfileController.readPersistedId();
+      final id = persistedId ?? ref.read(currentProfileIdProvider);
+      final target = profiles.firstWhere(
+        (p) => p.id == id,
+        orElse: () => profiles.first,
+      );
+      await ref.read(coreControllerProvider.notifier).connect(target);
+    } catch (_) {
+      // 自动恢复连接失败不影响应用正常启动
     }
   }
 
