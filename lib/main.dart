@@ -23,17 +23,18 @@ Future<void> main(List<String> args) async {
   }
   await configurePortableStorage();
 
-  // Windows TUN 兜底自动提权：仅当本地记录已开启 TUN 模式且当前非管理员时自动申请提权重启；
+  // Windows TUN 提权校验：仅当本地记录已开启 TUN 模式时才申请管理员权限；
+  // 启动阶段（包括开机自启与手动启动）只要未获得管理员权限，无论提权成功、失败或用户取消，
+  // 都不再继续启动当前非提权实例（应用内点击「以管理员身份重启」并取消的流程仍保留当前窗口）。
   // 正常系统代理模式（tunEnabled == false）不检查、不弹 UAC。
-  if (Platform.isWindows && !isElevatedRelaunch) {
+  if (Platform.isWindows) {
     final kernelSettings = await kernelSettingsFromPrefs();
     if (kernelSettings.tunEnabled && !await WindowsAdmin.isAdmin()) {
-      final ok = await WindowsAdmin.relaunchElevated(extraArgs: args);
-      if (ok) {
-        await SingleInstanceGuard.dispose();
-        exit(0);
+      if (!isElevatedRelaunch) {
+        await WindowsAdmin.relaunchElevated(extraArgs: args);
       }
-      // 用户取消 UAC 时不再循环弹窗，继续以普通权限启动以便关闭 TUN 或手动提权。
+      await SingleInstanceGuard.dispose();
+      exit(0);
     }
   }
 
