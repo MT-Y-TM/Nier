@@ -1,10 +1,16 @@
+import 'dart:async';
+import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:path/path.dart' as p;
 
 import '../../providers.dart';
 import '../../services/app_routing_settings.dart';
+import '../../services/windows_apps.dart';
+import '../../ui/windows_title_bar.dart';
 
 /// 从已安装应用中选择一个或多个应用（供分流模板使用）。
 Future<Set<String>?> showInstalledAppPicker(
@@ -42,15 +48,20 @@ class _InstalledAppPickerSheetState
   bool _loading = true;
   bool _showSystem = false;
   String? _error;
+  StreamSubscription<List<String>>? _dropSub;
 
   @override
   void initState() {
     super.initState();
+    if (Platform.isWindows) {
+      _dropSub = WindowsTitleBarBridge.onFilesDropped.listen(_handleDropped);
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) => _load());
   }
 
   @override
   void dispose() {
+    _dropSub?.cancel();
     _searchCtrl.dispose();
     super.dispose();
   }
@@ -60,8 +71,23 @@ class _InstalledAppPickerSheetState
       final raw = await ref.read(bridgeProvider).listInstalledApps();
       final apps = await parseAndSortAppsInIsolate(raw, _pinnedOnEnter);
       if (!mounted) return;
+      final existing = {for (final a in apps) a.packageName.toLowerCase()};
+      final extras = <InstalledApp>[];
+      for (final entry in _selected) {
+        if (existing.contains(entry.toLowerCase())) continue;
+        final label = (entry.contains(r'\') || entry.contains('/'))
+            ? p.basenameWithoutExtension(entry)
+            : entry;
+        extras.add(
+          InstalledApp(
+            packageName: entry,
+            label: label.isEmpty ? entry : label,
+            isSystem: false,
+          ),
+        );
+      }
       setState(() {
-        _apps = apps;
+        _apps = extras.isEmpty ? apps : <InstalledApp>[...extras, ...apps];
         _loading = false;
       });
     } catch (error) {
@@ -71,6 +97,96 @@ class _InstalledAppPickerSheetState
         _error = '$error';
       });
     }
+  }
+
+  Future<void> _handleDropped(List<String> paths) async {
+    if (!Platform.isWindows || !mounted) return;
+    final resolved = await WindowsApps.resolvePaths(paths);
+    if (!mounted || resolved.isEmpty) return;
+    _addResolved(resolved);
+  }
+
+  Future<void> _pickExeOrShortcut() async {
+    final result = await FilePicker.platform.pickFiles(
+      dialogTitle: '选择应用 (.exe) 或快捷方式 (.lnk)',
+      type: FileType.custom,
+      allowedExtensions: const ['exe', 'lnk'],
+      allowMultiple: true,
+    );
+    if (result == null || result.files.isEmpty) return;
+    await _handleDropped(
+      result.files.map((f) => f.path).whereType<String>().toList(),
+    );
+  }
+
+  Future<void> _addManualEntry() async {
+    final ctrl = TextEditingController();
+    final value = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('添加应用路径或进程名'),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          decoration: const InputDecoration(
+            hintText: r'例如 C:\Program Files\App\app.exe 或 msedge.exe',
+            border: OutlineInputBorder(),
+          ),
+          onSubmitted: (v) => Navigator.of(context).pop(v),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(ctrl.text),
+            child: const Text('添加'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (value == null || !mounted) return;
+    final cleaned = value.trim().replaceAll('"', '');
+    if (cleaned.isEmpty) return;
+    if (cleaned.toLowerCase().endsWith('.lnk')) {
+      await _handleDropped([cleaned]);
+      return;
+    }
+    final label = (cleaned.contains(r'\') || cleaned.contains('/'))
+        ? p.basenameWithoutExtension(cleaned)
+        : cleaned;
+    _addResolved([
+      InstalledApp(
+        packageName: cleaned,
+        label: label.isEmpty ? cleaned : label,
+        isSystem: false,
+      ),
+    ]);
+  }
+
+  void _addResolved(List<InstalledApp> resolved) {
+    final existing = {
+      for (final a in _apps) a.packageName.toLowerCase(): a,
+    };
+    final added = <InstalledApp>[];
+    for (final app in resolved) {
+      final key = app.packageName.toLowerCase();
+      final target = existing[key];
+      if (target != null) {
+        _selected.add(target.packageName);
+      } else {
+        existing[key] = app;
+        added.add(app);
+        _selected.add(app.packageName);
+      }
+    }
+    setState(() {
+      if (added.isNotEmpty) {
+        _apps = <InstalledApp>[...added, ..._apps];
+      }
+    });
   }
 
   Future<Uint8List?> _iconFor(String packageName) {
@@ -113,14 +229,34 @@ class _InstalledAppPickerSheetState
         child: TextField(
           controller: _searchCtrl,
           onChanged: (_) => setState(() {}),
-          decoration: const InputDecoration(
+          decoration: InputDecoration(
             isDense: true,
-            hintText: '搜索应用名称或包名',
-            prefixIcon: Icon(Icons.search, size: 20),
-            border: OutlineInputBorder(),
+            hintText: Platform.isWindows ? '搜索应用名称、进程名或路径' : '搜索应用名称或包名',
+            prefixIcon: const Icon(Icons.search, size: 20),
+            border: const OutlineInputBorder(),
           ),
         ),
       ),
+      if (Platform.isWindows)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              OutlinedButton.icon(
+                onPressed: _pickExeOrShortcut,
+                icon: const Icon(Icons.folder_open_outlined, size: 18),
+                label: const Text('选择 .exe / .lnk'),
+              ),
+              OutlinedButton.icon(
+                onPressed: _addManualEntry,
+                icon: const Icon(Icons.edit_outlined, size: 18),
+                label: const Text('输入路径 / 进程名'),
+              ),
+            ],
+          ),
+        ),
       Padding(
         padding: const EdgeInsets.symmetric(horizontal: 12),
         child: Row(
@@ -195,7 +331,7 @@ class _InstalledAppPickerSheetState
                         radius: 18,
                         backgroundColor: theme.colorScheme.surfaceContainerHighest,
                         child: Icon(
-                          Icons.android,
+                          Platform.isWindows ? Icons.apps : Icons.android,
                           size: 20,
                           color: theme.colorScheme.primary,
                         ),

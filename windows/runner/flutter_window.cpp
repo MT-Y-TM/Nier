@@ -3,8 +3,10 @@
 
 #include <dwmapi.h>
 #include <objbase.h>
+#include <shellapi.h>
 #include <UIAutomation.h>
 #include <optional>
+#include <vector>
 
 #include "flutter/generated_plugin_registrant.h"
 #include <flutter/method_channel.h>
@@ -27,6 +29,7 @@ bool g_custom_title_bar = false;
 bool g_hide_on_close = false;
 bool g_force_quit = false;
 bool g_anim_follow_cursor = false;
+flutter::MethodChannel<flutter::EncodableValue>* g_window_channel = nullptr;
 int g_corner_tl = 0;
 int g_corner_tr = 0;
 int g_corner_bl = 0;
@@ -586,7 +589,13 @@ bool FlutterWindow::OnCreate() {
       std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
           flutter_controller_->engine()->messenger(), "nier/window",
           &flutter::StandardMethodCodec::GetInstance());
+  g_window_channel = window_channel.get();
   HWND hwnd = GetHandle();
+  DragAcceptFiles(hwnd, TRUE);
+  ChangeWindowMessageFilterEx(hwnd, WM_DROPFILES, MSGFLT_ALLOW, nullptr);
+  ChangeWindowMessageFilterEx(hwnd, 0x0049 /* WM_COPYGLOBALDATA */,
+                              MSGFLT_ALLOW, nullptr);
+  ChangeWindowMessageFilterEx(hwnd, WM_COPYDATA, MSGFLT_ALLOW, nullptr);
   window_channel->SetMethodCallHandler(
       [hwnd](const flutter::MethodCall<flutter::EncodableValue>& call,
              std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>>
@@ -766,6 +775,8 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  DragAcceptFiles(GetHandle(), FALSE);
+  g_window_channel = nullptr;
   SaveWindowBounds(GetHandle());
   g_genie.Cancel();
   CleanupWindowsCore();
@@ -780,6 +791,37 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  if (message == WM_DROPFILES) {
+    HDROP hdrop = reinterpret_cast<HDROP>(wparam);
+    const UINT count = DragQueryFileW(hdrop, 0xFFFFFFFF, nullptr, 0);
+    flutter::EncodableList paths;
+    paths.reserve(count);
+    for (UINT i = 0; i < count; ++i) {
+      const UINT len = DragQueryFileW(hdrop, i, nullptr, 0);
+      if (len == 0) continue;
+      std::wstring wpath(len + 1, L'\0');
+      DragQueryFileW(hdrop, i, wpath.data(), len + 1);
+      wpath.resize(len);
+      const int utf8_len = WideCharToMultiByte(
+          CP_UTF8, 0, wpath.c_str(), static_cast<int>(wpath.size()), nullptr, 0,
+          nullptr, nullptr);
+      if (utf8_len > 0) {
+        std::string utf8(utf8_len, '\0');
+        WideCharToMultiByte(CP_UTF8, 0, wpath.c_str(),
+                            static_cast<int>(wpath.size()), utf8.data(),
+                            utf8_len, nullptr, nullptr);
+        paths.emplace_back(std::move(utf8));
+      }
+    }
+    DragFinish(hdrop);
+    if (!paths.empty() && g_window_channel != nullptr) {
+      g_window_channel->InvokeMethod(
+          "onFilesDropped",
+          std::make_unique<flutter::EncodableValue>(std::move(paths)));
+    }
+    return 0;
+  }
+
   // Intercept taskbar button minimize / restore / maximize clicks so they
   // also play the real Genie animation toward/from the taskbar button.
   if (message == WM_SYSCOMMAND && g_custom_title_bar && !g_genie.IsAnimating() &&

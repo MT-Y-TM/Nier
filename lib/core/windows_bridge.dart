@@ -9,6 +9,7 @@ import 'package:path/path.dart' as p;
 import '../services/app_paths.dart';
 import '../services/kernel_settings.dart';
 import '../services/windows_admin.dart';
+import '../services/windows_apps.dart';
 import 'package:yaml/yaml.dart';
 
 import '../services/config_composer.dart';
@@ -263,6 +264,8 @@ if (\$proc -and \$proc.Name -ieq 'mihomo.exe' -and \$proc.ExecutablePath -and (\
         mixedPort: _mixedPort,
         apiPort: _apiPort,
         kernelSettings: kernelSettings,
+        routingMode: routingMode,
+        routingPackages: routingPackages,
       );
       await activeConfig.writeAsString(runtimeYaml);
       _groupOrder = _readGroupOrder(runtimeYaml);
@@ -386,6 +389,8 @@ if (\$proc -and \$proc.Name -ieq 'mihomo.exe' -and \$proc.ExecutablePath -and (\
     required int mixedPort,
     required int apiPort,
     KernelSettings? kernelSettings,
+    String routingMode = 'off',
+    List<String> routingPackages = const [],
   }) async {
     final loaded = loadYaml(await File(sourcePath).readAsString());
     final raw = <String, dynamic>{};
@@ -445,7 +450,73 @@ if (\$proc -and \$proc.Name -ieq 'mihomo.exe' -and \$proc.ExecutablePath -and (\
       }
       raw['dns'] = dns;
     }
+    _applyAppRoutingRules(
+      raw,
+      mode: routingMode,
+      packages: routingPackages,
+    );
+    _ensureFindProcessModeIfNeeded(raw);
     return YamlWriter.write(raw);
+  }
+
+  /// 当规则中包含任意 PROCESS-* 匹配（来自应用分流、覆写或自定义分流模板）时，
+  /// 确保启用 `find-process-mode: always`，否则 Windows 内核无法可靠识别进程路径/名称。
+  void _ensureFindProcessModeIfNeeded(Map<String, dynamic> raw) {
+    final current = raw['find-process-mode']?.toString().trim().toLowerCase();
+    if (current != null && current.isNotEmpty && current != 'off') return;
+    final rules = raw['rules'];
+    if (rules is! Iterable) return;
+    final hasProcessRule = rules.any((entry) {
+      final upper = '$entry'.toUpperCase();
+      return upper.contains('PROCESS-NAME') || upper.contains('PROCESS-PATH');
+    });
+    if (hasProcessRule) {
+      raw['find-process-mode'] = 'always';
+    }
+  }
+
+  /// 将 Windows 应用分流规则注入到 mihomo 配置的 `rules` 顶部。
+  /// - `block`（所选应用直连）：前置 `PROCESS-PATH` / `PROCESS-NAME` → `DIRECT`。
+  /// - `allow`（仅代理所选）：前置 `NOT,(OR,(...)),DIRECT`，使未选应用直连，
+  ///   已选应用继续按原订阅规则分流。
+  void _applyAppRoutingRules(
+    Map<String, dynamic> raw, {
+    required String mode,
+    required List<String> packages,
+  }) {
+    final cleaned = packages
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toList(growable: false);
+    if (mode == 'off' || cleaned.isEmpty) return;
+
+    raw['find-process-mode'] = 'always';
+    final existingRules = <String>[
+      if (raw['rules'] is Iterable)
+        ...(raw['rules'] as Iterable).map((e) => '$e'),
+    ];
+
+    String matcherFor(String entry) {
+      final isPath = entry.contains(r'\') || entry.contains('/');
+      return isPath ? 'PROCESS-PATH,$entry' : 'PROCESS-NAME,$entry';
+    }
+
+    if (mode == 'block') {
+      final blockRules = cleaned
+          .map((entry) => '${matcherFor(entry)},DIRECT')
+          .toList(growable: false);
+      raw['rules'] = <String>[...blockRules, ...existingRules];
+      return;
+    }
+
+    if (mode == 'allow') {
+      final matchers = cleaned.map(matcherFor).toList(growable: false);
+      final allowGuard = matchers.length == 1
+          ? 'NOT,((${matchers.first})),DIRECT'
+          : 'NOT,((OR,(${matchers.map((m) => '($m)').join(',')}) )),DIRECT'
+              .replaceAll(' )),', ')),');
+      raw['rules'] = <String>[allowGuard, ...existingRules];
+    }
   }
 
   Object? _plain(Object? value) {
@@ -782,14 +853,15 @@ if (\$proc -and \$proc.Name -ieq 'mihomo.exe' -and \$proc.ExecutablePath -and (\
   }
 
   // ---------------------------------------------------------------------------
-  // 应用列表：Windows 不支持 Android 的应用分流
+  // 应用列表：Windows 端通过开始菜单 + 注册表枚举，并支持图标提取
   // ---------------------------------------------------------------------------
 
   @override
-  Future<String> listInstalledApps() async => '[]';
+  Future<String> listInstalledApps() => WindowsApps.listInstalledApps();
 
   @override
-  Future<Uint8List?> appIcon(String packageName) async => null;
+  Future<Uint8List?> appIcon(String packageName) =>
+      WindowsApps.extractIcon(packageName);
 
   // ---------------------------------------------------------------------------
   // HTTP / 轮询 / 日志

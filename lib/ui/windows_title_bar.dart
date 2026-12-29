@@ -13,10 +13,38 @@ class WindowsTitleBarBridge {
   WindowsTitleBarBridge._();
 
   static const _channel = MethodChannel('nier/window');
+  static final _droppedFilesController =
+      StreamController<List<String>>.broadcast();
+  static bool _handlerRegistered = false;
   static bool? _lastDark;
   static bool? _lastCustom;
   static String? _lastRadii;
   static bool? _lastFollowCursor;
+
+  /// Windows 原生拖入文件事件流（用于应用分流拖入 `.lnk` / `.exe`）。
+  static Stream<List<String>> get onFilesDropped {
+    _ensureHandler();
+    return _droppedFilesController.stream;
+  }
+
+  static void _ensureHandler() {
+    if (_handlerRegistered || !Platform.isWindows) return;
+    _handlerRegistered = true;
+    _channel.setMethodCallHandler((call) async {
+      if (call.method == 'onFilesDropped') {
+        final raw = call.arguments;
+        if (raw is List) {
+          final paths = raw
+              .whereType<String>()
+              .where((s) => s.trim().isNotEmpty)
+              .toList(growable: false);
+          if (paths.isNotEmpty) {
+            _droppedFilesController.add(paths);
+          }
+        }
+      }
+    });
+  }
 
   // Win32 WM_NCHITTEST 缩放边缘常量
   static const int htLeft = 10;
@@ -38,6 +66,7 @@ class WindowsTitleBarBridge {
     bool followCursor = false,
   }) async {
     if (!Platform.isWindows) return;
+    _ensureHandler();
     try {
       if (_lastDark != dark) {
         _lastDark = dark;
@@ -69,6 +98,7 @@ class WindowsTitleBarBridge {
 
   static Future<void> startDrag() async {
     if (!Platform.isWindows) return;
+    _ensureHandler();
     try {
       await _channel.invokeMethod<void>('startDrag');
     } catch (_) {}
@@ -76,6 +106,7 @@ class WindowsTitleBarBridge {
 
   static Future<void> startResize(int edge) async {
     if (!Platform.isWindows) return;
+    _ensureHandler();
     try {
       await _channel.invokeMethod<void>('startResize', edge);
     } catch (_) {}
@@ -83,6 +114,7 @@ class WindowsTitleBarBridge {
 
   static Future<void> minimize() async {
     if (!Platform.isWindows) return;
+    _ensureHandler();
     try {
       await _channel.invokeMethod<void>('minimize');
     } catch (_) {}
@@ -90,6 +122,7 @@ class WindowsTitleBarBridge {
 
   static Future<void> toggleMaximize() async {
     if (!Platform.isWindows) return;
+    _ensureHandler();
     try {
       await _channel.invokeMethod<void>('toggleMaximize');
     } catch (_) {}
@@ -97,6 +130,7 @@ class WindowsTitleBarBridge {
 
   static Future<void> close() async {
     if (!Platform.isWindows) return;
+    _ensureHandler();
     try {
       await _channel.invokeMethod<void>('close');
     } catch (_) {}
@@ -105,6 +139,7 @@ class WindowsTitleBarBridge {
   /// 通知 Windows 回收进程空闲工作集内存（不影响子进程 mihomo 代理）。
   static Future<void> trimMemory() async {
     if (!Platform.isWindows) return;
+    _ensureHandler();
     try {
       await _channel.invokeMethod<void>('trimMemory');
     } catch (_) {}
@@ -113,6 +148,7 @@ class WindowsTitleBarBridge {
   /// 同步原生层「关闭窗口时隐藏到后台而不是退出」开关。
   static Future<void> setHideOnClose(bool hideOnClose) async {
     if (!Platform.isWindows) return;
+    _ensureHandler();
     try {
       await _channel.invokeMethod<void>('setHideOnClose', hideOnClose);
     } catch (_) {}
@@ -121,6 +157,7 @@ class WindowsTitleBarBridge {
   /// 播放隐藏到托盘动画并隐藏窗口、回收空闲内存。
   static Future<void> hideToTray() async {
     if (!Platform.isWindows) return;
+    _ensureHandler();
     try {
       await _channel.invokeMethod<void>('hideToTray');
     } catch (_) {}
@@ -129,6 +166,7 @@ class WindowsTitleBarBridge {
   /// 播放从托盘恢复窗口动画并激活窗口。
   static Future<void> restoreFromTray() async {
     if (!Platform.isWindows) return;
+    _ensureHandler();
     try {
       await _channel.invokeMethod<void>('restoreFromTray');
     } catch (_) {}
@@ -137,6 +175,7 @@ class WindowsTitleBarBridge {
   /// 真正退出 Windows 进程（绕过 WM_CLOSE 隐藏拦截）。
   static Future<void> forceQuit() async {
     if (!Platform.isWindows) return;
+    _ensureHandler();
     try {
       await _channel.invokeMethod<void>('forceQuit');
     } catch (_) {}

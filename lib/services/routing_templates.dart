@@ -49,14 +49,16 @@ class RoutingTemplate {
     );
   }
 
-  /// 生成规则：应用使用 PROCESS-NAME，网址/域名使用 DOMAIN-SUFFIX。
+  /// 生成规则：完整路径使用 PROCESS-PATH，应用名/包名使用 PROCESS-NAME，网址/域名使用 DOMAIN-SUFFIX。
   List<String> buildRules() {
     final rules = <String>[];
     for (final app in apps) {
       final value = app.trim();
       if (value.isEmpty) continue;
+      final isPath = value.contains(r'\') || value.contains('/');
+      final ruleType = isPath ? 'PROCESS-PATH' : 'PROCESS-NAME';
       for (final target in targets) {
-        rules.add('PROCESS-NAME,$value,$target');
+        rules.add('$ruleType,$value,$target');
       }
     }
     for (final raw in domains) {
