@@ -350,6 +350,761 @@ class _AppNetworkMonitorPageState extends ConsumerState<AppNetworkMonitorPage> {
   String _formatTime(DateTime t) =>
       '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}:${t.second.toString().padLeft(2, '0')}';
 
+  void _toggleHost(String host) {
+    setState(() {
+      if (!_selectedHosts.remove(host)) {
+        _selectedHosts.add(host);
+      }
+    });
+  }
+
+  void _toggleSelectAll(List<_DomainAggregate> domains, bool allSelected) {
+    setState(() {
+      if (allSelected) {
+        for (final d in domains) {
+          _selectedHosts.remove(d.host);
+        }
+      } else {
+        _selectedHosts.addAll(domains.map((d) => d.host));
+      }
+    });
+  }
+
+  void _invertSelection(List<_DomainAggregate> domains) {
+    setState(() {
+      for (final d in domains) {
+        if (!_selectedHosts.remove(d.host)) {
+          _selectedHosts.add(d.host);
+        }
+      }
+    });
+  }
+
+  ({int all, int direct, int proxy, int reject}) _filterCounts() {
+    var direct = 0;
+    var proxy = 0;
+    var reject = 0;
+    for (final d in _domains.values) {
+      if (d.isReject) {
+        reject++;
+      } else if (d.isDirect) {
+        direct++;
+      } else {
+        proxy++;
+      }
+    }
+    return (
+      all: _domains.length,
+      direct: direct,
+      proxy: proxy,
+      reject: reject,
+    );
+  }
+
+  Widget _chainBadge(ThemeData theme, _DomainAggregate item) {
+    final (label, color) = item.isReject
+        ? ('拒绝', theme.colorScheme.error)
+        : item.isDirect
+            ? ('直连', Colors.teal)
+            : ('代理', theme.colorScheme.primary);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Text(
+        label,
+        style: theme.textTheme.labelSmall?.copyWith(
+          color: color,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+    );
+  }
+
+  Widget _emptyProcessHint(ThemeData theme) {
+    if (!_sawAnyWithoutProcess || _domains.isNotEmpty) {
+      return const SizedBox.shrink();
+    }
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 6, 12, 4),
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: theme.colorScheme.surfaceContainerLow,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: theme.colorScheme.outlineVariant),
+        ),
+        child: Wrap(
+          spacing: 10,
+          runSpacing: 6,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(
+              '暂未捕获到该应用的进程连接；若刚更新配置，重连即可启用进程识别。',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+            OutlinedButton.icon(
+              onPressed: () async {
+                final profiles = await ref.read(profilesProvider.future);
+                if (profiles.isEmpty) return;
+                final id = await CurrentProfileController.readPersistedId();
+                final target = profiles.firstWhere(
+                  (p) => p.id == id,
+                  orElse: () => profiles.first,
+                );
+                final core = ref.read(coreControllerProvider.notifier);
+                await core.disconnect();
+                await core.connect(target);
+              },
+              icon: const Icon(Icons.refresh, size: 16),
+              label: const Text('重连并启用'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildWideTableBody(
+    ThemeData theme,
+    List<_DomainAggregate> domains,
+    List<_RawLogRecord> logs,
+    bool allSelected,
+  ) {
+    final counts = _filterCounts();
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 10, 12, 8),
+                child: Row(
+                  children: [
+                    SizedBox(
+                      width: 240,
+                      child: SegmentedButton<_MonitorView>(
+                        segments: [
+                          ButtonSegment(
+                            value: _MonitorView.uniqueDomains,
+                            label: Text('去重 (${_domains.length})', maxLines: 1),
+                          ),
+                          ButtonSegment(
+                            value: _MonitorView.rawLogs,
+                            label: Text('日志 (${_rawLogs.length})', maxLines: 1),
+                          ),
+                        ],
+                        showSelectedIcon: false,
+                        selected: {_view},
+                        onSelectionChanged: (v) =>
+                            setState(() => _view = v.first),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: TextField(
+                        controller: _searchCtrl,
+                        onChanged: (_) => setState(() {}),
+                        decoration: const InputDecoration(
+                          isDense: true,
+                          hintText: '筛选域名 / 链路 / 规则',
+                          prefixIcon: Icon(Icons.search, size: 18),
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                    ),
+                    if (_view == _MonitorView.uniqueDomains) ...[
+                      const SizedBox(width: 8),
+                      TextButton(
+                        onPressed: domains.isEmpty
+                            ? null
+                            : () => _toggleSelectAll(domains, allSelected),
+                        child: Text(allSelected ? '取消全选' : '全选'),
+                      ),
+                      TextButton(
+                        onPressed: domains.isEmpty
+                            ? null
+                            : () => _invertSelection(domains),
+                        child: const Text('反选'),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              _emptyProcessHint(theme),
+              if (_view == _MonitorView.uniqueDomains) ...[
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 6,
+                  ),
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.surfaceContainerLow,
+                    border: Border(
+                      top: BorderSide(color: theme.colorScheme.outlineVariant),
+                      bottom: BorderSide(color: theme.colorScheme.outlineVariant),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      const SizedBox(width: 36),
+                      Expanded(
+                        flex: 4,
+                        child: Text('域名 / 目标',
+                            style: theme.textTheme.labelSmall),
+                      ),
+                      SizedBox(
+                        width: 56,
+                        child: Text('协议', style: theme.textTheme.labelSmall),
+                      ),
+                      SizedBox(
+                        width: 54,
+                        child: Text('次数', style: theme.textTheme.labelSmall),
+                      ),
+                      Expanded(
+                        flex: 3,
+                        child:
+                            Text('规则 → 链路', style: theme.textTheme.labelSmall),
+                      ),
+                      SizedBox(
+                        width: 112,
+                        child: Text(
+                          '流量',
+                          textAlign: TextAlign.end,
+                          style: theme.textTheme.labelSmall,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: domains.isEmpty
+                      ? Center(
+                          child: Text(
+                            '正在监听 ${widget.app.label} 的网络请求…',
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        )
+                      : ListView.separated(
+                          itemCount: domains.length,
+                          separatorBuilder: (_, _) => Divider(
+                            height: 1,
+                            color: theme.colorScheme.outlineVariant
+                                .withValues(alpha: 0.5),
+                          ),
+                          itemBuilder: (context, index) {
+                            final item = domains[index];
+                            final checked = _selectedHosts.contains(item.host);
+                            return InkWell(
+                              onTap: () => _toggleHost(item.host),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 16,
+                                  vertical: 6,
+                                ),
+                                child: Row(
+                                  children: [
+                                    SizedBox(
+                                      width: 36,
+                                      child: Checkbox(
+                                        value: checked,
+                                        onChanged: (_) =>
+                                            _toggleHost(item.host),
+                                      ),
+                                    ),
+                                    Expanded(
+                                      flex: 4,
+                                      child: Row(
+                                        children: [
+                                          _chainBadge(theme, item),
+                                          const SizedBox(width: 8),
+                                          Expanded(
+                                            child: Text(
+                                              item.host,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: theme.textTheme.bodyMedium,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    SizedBox(
+                                      width: 56,
+                                      child: Text(
+                                        item.lastNetwork,
+                                        style: theme.textTheme.labelSmall,
+                                      ),
+                                    ),
+                                    SizedBox(
+                                      width: 54,
+                                      child: Text(
+                                        '${item.hitCount}',
+                                        style: theme.textTheme.bodySmall,
+                                      ),
+                                    ),
+                                    Expanded(
+                                      flex: 3,
+                                      child: Text(
+                                        '${item.lastRule} → ${item.lastChain.isEmpty ? '-' : item.lastChain}',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: theme.textTheme.bodySmall
+                                            ?.copyWith(
+                                          color: theme
+                                              .colorScheme.onSurfaceVariant,
+                                        ),
+                                      ),
+                                    ),
+                                    SizedBox(
+                                      width: 112,
+                                      child: Text(
+                                        '↑${TrafficInfo.formatBytes(item.upload)} ↓${TrafficInfo.formatBytes(item.download)}',
+                                        textAlign: TextAlign.end,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: theme.textTheme.labelSmall,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                ),
+              ] else ...[
+                Expanded(
+                  child: logs.isEmpty
+                      ? Center(
+                          child: Text(
+                            '暂无实时请求日志',
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        )
+                      : ListView.separated(
+                          itemCount: logs.length,
+                          separatorBuilder: (_, _) => Divider(
+                            height: 1,
+                            color: theme.colorScheme.outlineVariant
+                                .withValues(alpha: 0.5),
+                          ),
+                          itemBuilder: (context, index) {
+                            final rec = logs[index];
+                            final selected = _selectedHosts.contains(rec.host);
+                            return InkWell(
+                              onTap: () => _toggleHost(rec.host),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 16,
+                                  vertical: 7,
+                                ),
+                                child: Row(
+                                  children: [
+                                    SizedBox(
+                                      width: 72,
+                                      child: Text(
+                                        _formatTime(rec.seenAt),
+                                        style: theme.textTheme.labelSmall,
+                                      ),
+                                    ),
+                                    SizedBox(
+                                      width: 52,
+                                      child: Text(
+                                        rec.network,
+                                        style: theme.textTheme.labelSmall,
+                                      ),
+                                    ),
+                                    Expanded(
+                                      flex: 4,
+                                      child: Text(
+                                        rec.host,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                    Expanded(
+                                      flex: 3,
+                                      child: Text(
+                                        '${rec.rule} → ${rec.chain.isEmpty ? '-' : rec.chain}',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: theme.textTheme.bodySmall
+                                            ?.copyWith(
+                                          color: theme
+                                              .colorScheme.onSurfaceVariant,
+                                        ),
+                                      ),
+                                    ),
+                                    Icon(
+                                      selected
+                                          ? Icons.check_circle
+                                          : Icons.add_circle_outline,
+                                      size: 18,
+                                      color: selected
+                                          ? theme.colorScheme.primary
+                                          : theme.colorScheme.onSurfaceVariant,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        VerticalDivider(
+          width: 1,
+          color: theme.colorScheme.outlineVariant,
+        ),
+        SizedBox(
+          width: 300,
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('快速筛选', style: theme.textTheme.titleSmall),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final (filter, label, count) in [
+                      (_ChainFilter.all, '全部', counts.all),
+                      (_ChainFilter.direct, '直连', counts.direct),
+                      (_ChainFilter.proxy, '代理', counts.proxy),
+                      (_ChainFilter.reject, '拒绝', counts.reject),
+                    ])
+                      FilterChip(
+                        label: Text('$label $count'),
+                        selected: _chainFilter == filter,
+                        onSelected: (_) => setState(() {
+                          _chainFilter = filter;
+                          _view = _MonitorView.uniqueDomains;
+                        }),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                Row(
+                  children: [
+                    Text(
+                      '已选域名 (${_selectedHosts.length})',
+                      style: theme.textTheme.titleSmall,
+                    ),
+                    const Spacer(),
+                    if (_selectedHosts.isNotEmpty)
+                      TextButton(
+                        onPressed: () => setState(_selectedHosts.clear),
+                        child: const Text('清空'),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Expanded(
+                  child: _selectedHosts.isEmpty
+                      ? Center(
+                          child: Text(
+                            '勾选左侧域名后\n可一键导出为覆写模板',
+                            textAlign: TextAlign.center,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        )
+                      : ListView(
+                          children: [
+                            for (final host in (_selectedHosts.toList()..sort()))
+                              ListTile(
+                                dense: true,
+                                contentPadding: EdgeInsets.zero,
+                                title: Text(
+                                  host,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.bodySmall,
+                                ),
+                                trailing: IconButton(
+                                  icon: const Icon(Icons.close, size: 16),
+                                  onPressed: () =>
+                                      setState(() => _selectedHosts.remove(host)),
+                                ),
+                              ),
+                          ],
+                        ),
+                ),
+                const SizedBox(height: 8),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.icon(
+                    onPressed: _selectedHosts.isEmpty ? null : _exportToOverride,
+                    icon: const Icon(Icons.rule_folder_outlined, size: 18),
+                    label: Text(
+                      _selectedHosts.isEmpty
+                          ? '请先选择域名'
+                          : '导出 ${_selectedHosts.length} 条为覆写模板',
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildCompactBody(
+    ThemeData theme,
+    List<_DomainAggregate> domains,
+    List<_RawLogRecord> logs,
+    bool allSelected, {
+    required bool isPhone,
+  }) {
+    final counts = _filterCounts();
+    return Column(
+      children: [
+        Padding(
+          padding: AppLayout.pagePadding(context, top: 8, bottom: 6),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (isPhone) ...[
+                SizedBox(
+                  width: double.infinity,
+                  child: SegmentedButton<_MonitorView>(
+                    segments: [
+                      ButtonSegment(
+                        value: _MonitorView.uniqueDomains,
+                        label: Text('域名 (${_domains.length})', maxLines: 1),
+                      ),
+                      ButtonSegment(
+                        value: _MonitorView.rawLogs,
+                        label: Text('日志 (${_rawLogs.length})', maxLines: 1),
+                      ),
+                    ],
+                    showSelectedIcon: false,
+                    selected: {_view},
+                    onSelectionChanged: (v) => setState(() => _view = v.first),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _searchCtrl,
+                  onChanged: (_) => setState(() {}),
+                  decoration: const InputDecoration(
+                    isDense: true,
+                    hintText: '筛选域名或规则',
+                    prefixIcon: Icon(Icons.search, size: 18),
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+              ] else
+                Row(
+                  children: [
+                    SizedBox(
+                      width: 220,
+                      child: SegmentedButton<_MonitorView>(
+                        segments: [
+                          ButtonSegment(
+                            value: _MonitorView.uniqueDomains,
+                            label: Text('域名 (${_domains.length})', maxLines: 1),
+                          ),
+                          ButtonSegment(
+                            value: _MonitorView.rawLogs,
+                            label: Text('日志 (${_rawLogs.length})', maxLines: 1),
+                          ),
+                        ],
+                        showSelectedIcon: false,
+                        selected: {_view},
+                        onSelectionChanged: (v) =>
+                            setState(() => _view = v.first),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: TextField(
+                        controller: _searchCtrl,
+                        onChanged: (_) => setState(() {}),
+                        decoration: const InputDecoration(
+                          isDense: true,
+                          hintText: '筛选域名 / 链路 / 规则',
+                          prefixIcon: Icon(Icons.search, size: 18),
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              if (_view == _MonitorView.uniqueDomains) ...[
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    Expanded(
+                      child: SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          children: [
+                            for (final (filter, label, count) in [
+                              (_ChainFilter.all, '全部', counts.all),
+                              (_ChainFilter.direct, '直连', counts.direct),
+                              (_ChainFilter.proxy, '代理', counts.proxy),
+                              (_ChainFilter.reject, '拒绝', counts.reject),
+                            ]) ...[
+                              FilterChip(
+                                visualDensity: VisualDensity.compact,
+                                label: Text(
+                                  isPhone ? label : '$label $count',
+                                ),
+                                selected: _chainFilter == filter,
+                                onSelected: (_) =>
+                                    setState(() => _chainFilter = filter),
+                              ),
+                              const SizedBox(width: 6),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+                    PopupMenuButton<String>(
+                      tooltip: '批量选择',
+                      icon: const Icon(Icons.checklist, size: 20),
+                      onSelected: (action) {
+                        if (action == 'all') {
+                          _toggleSelectAll(domains, allSelected);
+                        } else if (action == 'invert') {
+                          _invertSelection(domains);
+                        } else if (action == 'clear') {
+                          setState(_selectedHosts.clear);
+                        }
+                      },
+                      itemBuilder: (_) => [
+                        PopupMenuItem(
+                          value: 'all',
+                          enabled: domains.isNotEmpty,
+                          child: Text(allSelected ? '取消全选' : '全选当前'),
+                        ),
+                        PopupMenuItem(
+                          value: 'invert',
+                          enabled: domains.isNotEmpty,
+                          child: const Text('反选当前'),
+                        ),
+                        PopupMenuItem(
+                          value: 'clear',
+                          enabled: _selectedHosts.isNotEmpty,
+                          child: const Text('清空已选'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
+        _emptyProcessHint(theme),
+        Expanded(
+          child: _view == _MonitorView.uniqueDomains
+              ? (domains.isEmpty
+                  ? Center(
+                      child: Text(
+                        '正在监听 ${widget.app.label}…',
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    )
+                  : ListView.builder(
+                      itemCount: domains.length,
+                      itemBuilder: (context, index) {
+                        final item = domains[index];
+                        final checked = _selectedHosts.contains(item.host);
+                        final subtitle = isPhone
+                            ? '${item.lastNetwork} · ${item.hitCount}次 · ${item.lastChain.isEmpty ? '-' : item.lastChain}'
+                            : '${item.lastNetwork} · ${item.hitCount}次 · ${item.lastRule} → ${item.lastChain.isEmpty ? '-' : item.lastChain} · ↓${TrafficInfo.formatBytes(item.download)}';
+                        return CheckboxListTile(
+                          dense: true,
+                          value: checked,
+                          onChanged: (_) => _toggleHost(item.host),
+                          title: Row(
+                            children: [
+                              _chainBadge(theme, item),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  item.host,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            ],
+                          ),
+                          subtitle: Text(
+                            subtitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        );
+                      },
+                    ))
+              : (logs.isEmpty
+                  ? Center(
+                      child: Text(
+                        '暂无实时请求日志',
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    )
+                  : ListView.builder(
+                      itemCount: logs.length,
+                      itemBuilder: (context, index) {
+                        final rec = logs[index];
+                        final selected = _selectedHosts.contains(rec.host);
+                        return ListTile(
+                          dense: true,
+                          title: Text(
+                            rec.host,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          subtitle: Text(
+                            '${_formatTime(rec.seenAt)} · ${rec.network} · ${rec.chain.isEmpty ? '-' : rec.chain}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          trailing: Icon(
+                            selected
+                                ? Icons.check_circle
+                                : Icons.add_circle_outline,
+                            size: 20,
+                            color: selected
+                                ? theme.colorScheme.primary
+                                : theme.colorScheme.onSurfaceVariant,
+                          ),
+                          onTap: () => _toggleHost(rec.host),
+                        );
+                      },
+                    )),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -357,6 +1112,9 @@ class _AppNetworkMonitorPageState extends ConsumerState<AppNetworkMonitorPage> {
     final logs = _filteredLogs;
     final allSelected =
         domains.isNotEmpty && domains.every((d) => _selectedHosts.contains(d.host));
+    final width = MediaQuery.sizeOf(context).width;
+    final isWide = width >= 840;
+    final isPhone = width < 560;
 
     return Scaffold(
       appBar: AppBar(
@@ -368,14 +1126,15 @@ class _AppNetworkMonitorPageState extends ConsumerState<AppNetworkMonitorPage> {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
-            Text(
-              widget.app.packageName,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.labelSmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
+            if (!isPhone)
+              Text(
+                widget.app.packageName,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
               ),
-            ),
           ],
         ),
         actions: [
@@ -391,229 +1150,16 @@ class _AppNetworkMonitorPageState extends ConsumerState<AppNetworkMonitorPage> {
           ),
         ],
       ),
-      body: Column(
-        children: [
-          Padding(
-            padding: AppLayout.pagePadding(context, top: 8, bottom: 8),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                SizedBox(
-                  width: double.infinity,
-                  child: SegmentedButton<_MonitorView>(
-                    segments: [
-                      ButtonSegment(
-                        value: _MonitorView.uniqueDomains,
-                        label: Text('去重域名 (${_domains.length})', maxLines: 1),
-                      ),
-                      ButtonSegment(
-                        value: _MonitorView.rawLogs,
-                        label: Text('实时日志 (${_rawLogs.length})', maxLines: 1),
-                      ),
-                    ],
-                    showSelectedIcon: false,
-                    selected: {_view},
-                    onSelectionChanged: (v) => setState(() => _view = v.first),
-                  ),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: _searchCtrl,
-                  onChanged: (_) => setState(() {}),
-                  decoration: const InputDecoration(
-                    isDense: true,
-                    hintText: '筛选域名 / 链路 / 规则',
-                    prefixIcon: Icon(Icons.search, size: 20),
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                if (_view == _MonitorView.uniqueDomains) ...[
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 4,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      for (final (filter, label) in const [
-                        (_ChainFilter.all, '全部'),
-                        (_ChainFilter.direct, '直连'),
-                        (_ChainFilter.proxy, '代理'),
-                        (_ChainFilter.reject, '拒绝'),
-                      ])
-                        FilterChip(
-                          label: Text(label),
-                          selected: _chainFilter == filter,
-                          onSelected: (_) => setState(() => _chainFilter = filter),
-                        ),
-                    ],
-                  ),
-                  Row(
-                    children: [
-                      TextButton(
-                        onPressed: domains.isEmpty
-                            ? null
-                            : () => setState(() {
-                                  if (allSelected) {
-                                    for (final d in domains) {
-                                      _selectedHosts.remove(d.host);
-                                    }
-                                  } else {
-                                    _selectedHosts.addAll(domains.map((d) => d.host));
-                                  }
-                                }),
-                        child: Text(allSelected ? '取消全选' : '全选当前'),
-                      ),
-                      TextButton(
-                        onPressed: domains.isEmpty
-                            ? null
-                            : () => setState(() {
-                                  for (final d in domains) {
-                                    if (!_selectedHosts.remove(d.host)) {
-                                      _selectedHosts.add(d.host);
-                                    }
-                                  }
-                                }),
-                        child: const Text('反选'),
-                      ),
-                      const Spacer(),
-                      if (_selectedHosts.isNotEmpty)
-                        TextButton(
-                          onPressed: () => setState(_selectedHosts.clear),
-                          child: const Text('清空'),
-                        ),
-                    ],
-                  ),
-                ],
-                if (_sawAnyWithoutProcess && _domains.isEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 6),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          '暂未捕获到该应用的进程连接。请确认应用正在联网；若刚刚更新或切换了配置，点击下方按钮重连即可启用进程识别。',
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: theme.colorScheme.onSurfaceVariant,
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        OutlinedButton.icon(
-                          onPressed: () async {
-                            final profiles =
-                                await ref.read(profilesProvider.future);
-                            if (profiles.isEmpty) return;
-                            final id =
-                                await CurrentProfileController.readPersistedId();
-                            final target = profiles.firstWhere(
-                              (p) => p.id == id,
-                              orElse: () => profiles.first,
-                            );
-                            final core =
-                                ref.read(coreControllerProvider.notifier);
-                            await core.disconnect();
-                            await core.connect(target);
-                          },
-                          icon: const Icon(Icons.refresh, size: 18),
-                          label: const Text('重连并启用进程识别'),
-                        ),
-                      ],
-                    ),
-                  ),
-              ],
+      body: isWide
+          ? _buildWideTableBody(theme, domains, logs, allSelected)
+          : _buildCompactBody(
+              theme,
+              domains,
+              logs,
+              allSelected,
+              isPhone: isPhone,
             ),
-          ),
-          Expanded(
-            child: _view == _MonitorView.uniqueDomains
-                ? (domains.isEmpty
-                    ? Center(
-                        child: Text(
-                          '正在监听 ${widget.app.label} 的网络请求…',
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                            color: theme.colorScheme.onSurfaceVariant,
-                          ),
-                        ),
-                      )
-                    : ListView.builder(
-                        itemCount: domains.length,
-                        itemBuilder: (context, index) {
-                          final item = domains[index];
-                          final checked = _selectedHosts.contains(item.host);
-                          return CheckboxListTile(
-                            dense: true,
-                            value: checked,
-                            onChanged: (v) => setState(() {
-                              if (v ?? false) {
-                                _selectedHosts.add(item.host);
-                              } else {
-                                _selectedHosts.remove(item.host);
-                              }
-                            }),
-                            title: Text(
-                              item.host,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            subtitle: Text(
-                              '${item.lastNetwork} · ${item.hitCount} 次 · ${item.lastRule} → ${item.lastChain.isEmpty ? '-' : item.lastChain} · ↑${TrafficInfo.formatBytes(item.upload)} ↓${TrafficInfo.formatBytes(item.download)}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          );
-                        },
-                      ))
-                : (logs.isEmpty
-                    ? Center(
-                        child: Text(
-                          '暂无实时请求日志',
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                            color: theme.colorScheme.onSurfaceVariant,
-                          ),
-                        ),
-                      )
-                    : ListView.builder(
-                        itemCount: logs.length,
-                        itemBuilder: (context, index) {
-                          final rec = logs[index];
-                          final selected = _selectedHosts.contains(rec.host);
-                          return ListTile(
-                            dense: true,
-                            leading: Text(
-                              _formatTime(rec.seenAt),
-                              style: theme.textTheme.labelSmall,
-                            ),
-                            title: Text(
-                              rec.host,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            subtitle: Text(
-                              '${rec.network} · ${rec.rule} → ${rec.chain.isEmpty ? '-' : rec.chain}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            trailing: Icon(
-                              selected
-                                  ? Icons.check_circle
-                                  : Icons.add_circle_outline,
-                              size: 20,
-                              color: selected
-                                  ? theme.colorScheme.primary
-                                  : theme.colorScheme.onSurfaceVariant,
-                            ),
-                            onTap: () => setState(() {
-                              if (!selected) {
-                                _selectedHosts.add(rec.host);
-                              } else {
-                                _selectedHosts.remove(rec.host);
-                              }
-                            }),
-                          );
-                        },
-                      )),
-          ),
-        ],
-      ),
-      bottomNavigationBar: _selectedHosts.isEmpty
+      bottomNavigationBar: isWide || _selectedHosts.isEmpty
           ? null
           : SafeArea(
               child: Padding(
