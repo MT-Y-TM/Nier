@@ -1,9 +1,13 @@
+import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../services/kernel_settings.dart';
+import '../../services/windows_admin.dart';
 import '../../ui/app_layout.dart';
 import '../../ui/fancy_motion.dart';
+import '../../ui/windows_title_bar.dart';
 
 /// 内核设置：Clash 系默认端口与 IPv6。监听地址由应用内部固定。
 class KernelSettingsPage extends ConsumerStatefulWidget {
@@ -17,6 +21,8 @@ class _KernelSettingsPageState extends ConsumerState<KernelSettingsPage> {
   late final TextEditingController _mixedCtrl;
   late final TextEditingController _socksCtrl;
   late final TextEditingController _httpCtrl;
+  late final TextEditingController _tunMtuCtrl;
+  bool? _isAdmin;
 
   @override
   void initState() {
@@ -25,6 +31,12 @@ class _KernelSettingsPageState extends ConsumerState<KernelSettingsPage> {
     _mixedCtrl = TextEditingController(text: '${settings.mixedPort}');
     _socksCtrl = TextEditingController(text: '${settings.socksPort}');
     _httpCtrl = TextEditingController(text: '${settings.httpPort}');
+    _tunMtuCtrl = TextEditingController(text: '${settings.tunMtu}');
+    if (Platform.isWindows) {
+      WindowsAdmin.isAdmin().then((admin) {
+        if (mounted) setState(() => _isAdmin = admin);
+      });
+    }
   }
 
   @override
@@ -32,6 +44,7 @@ class _KernelSettingsPageState extends ConsumerState<KernelSettingsPage> {
     _mixedCtrl.dispose();
     _socksCtrl.dispose();
     _httpCtrl.dispose();
+    _tunMtuCtrl.dispose();
     super.dispose();
   }
 
@@ -50,14 +63,26 @@ class _KernelSettingsPageState extends ConsumerState<KernelSettingsPage> {
       return;
     }
     final current = ref.read(kernelSettingsProvider);
+    final mtu = int.tryParse(_tunMtuCtrl.text.trim()) ?? current.tunMtu;
     await ref.read(kernelSettingsProvider.notifier).save(
           current.copyWith(
             mixedPort: mixed,
             socksPort: socks,
             httpPort: http,
+            tunMtu: mtu.clamp(1280, 9000),
           ),
         );
-    _snack('内核端口已保存，重新连接后生效');
+    _snack('内核设置已保存，重新连接后生效');
+  }
+
+  Future<void> _relaunchAsAdmin() async {
+    final ok = await WindowsAdmin.relaunchElevated();
+    if (!mounted) return;
+    if (ok) {
+      await WindowsTitleBarBridge.forceQuit();
+    } else {
+      _snack('未获得管理员权限，已取消重启');
+    }
   }
 
   Future<void> _resetDefaults() async {
@@ -179,13 +204,109 @@ class _KernelSettingsPageState extends ConsumerState<KernelSettingsPage> {
               ),
             ),
           ),
+          if (Platform.isWindows) ...[
+            const SizedBox(height: 12),
+            FancyReveal(
+              index: 2,
+              child: Card(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SwitchListTile(
+                      value: settings.tunEnabled,
+                      onChanged: (value) => notifier.update(
+                        (current) => current.copyWith(tunEnabled: value),
+                      ),
+                      secondary: Icon(
+                        Icons.vpn_lock_outlined,
+                        color: theme.colorScheme.primary,
+                      ),
+                      title: const Text('TUN 模式（虚拟网卡）'),
+                      subtitle: Text(
+                        _isAdmin == true
+                            ? '管理员权限：已获取（修改后重新连接生效）'
+                            : '需要管理员权限创建 Wintun 虚拟网卡',
+                      ),
+                    ),
+                    if (_isAdmin == false)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                        child: OutlinedButton.icon(
+                          onPressed: _relaunchAsAdmin,
+                          icon: const Icon(Icons.admin_panel_settings_outlined),
+                          label: const Text('以管理员身份重启'),
+                        ),
+                      ),
+                    if (settings.tunEnabled) ...[
+                      const Divider(height: 1),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('网络栈', style: theme.textTheme.labelMedium),
+                            const SizedBox(height: 8),
+                            SegmentedButton<String>(
+                              segments: const [
+                                ButtonSegment(value: 'mixed', label: Text('mixed')),
+                                ButtonSegment(value: 'system', label: Text('system')),
+                                ButtonSegment(value: 'gvisor', label: Text('gvisor')),
+                              ],
+                              selected: {settings.tunStack},
+                              onSelectionChanged: (sel) => notifier.update(
+                                (c) => c.copyWith(tunStack: sel.first),
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            _portField(_tunMtuCtrl, 'MTU（1280～9000）'),
+                          ],
+                        ),
+                      ),
+                      SwitchListTile(
+                        dense: true,
+                        value: settings.tunStrictRoute,
+                        onChanged: (v) => notifier.update(
+                          (c) => c.copyWith(tunStrictRoute: v),
+                        ),
+                        title: const Text('严格路由（strict-route）'),
+                      ),
+                      SwitchListTile(
+                        dense: true,
+                        value: settings.tunAutoRoute,
+                        onChanged: (v) => notifier.update(
+                          (c) => c.copyWith(tunAutoRoute: v),
+                        ),
+                        title: const Text('自动路由（auto-route）'),
+                      ),
+                      SwitchListTile(
+                        dense: true,
+                        value: settings.tunAutoDetectInterface,
+                        onChanged: (v) => notifier.update(
+                          (c) => c.copyWith(tunAutoDetectInterface: v),
+                        ),
+                        title: const Text('自动检测出口网卡'),
+                      ),
+                      SwitchListTile(
+                        dense: true,
+                        value: settings.tunSkipSystemProxy,
+                        onChanged: (v) => notifier.update(
+                          (c) => c.copyWith(tunSkipSystemProxy: v),
+                        ),
+                        title: const Text('TUN 时跳过系统代理设置'),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ],
           const SizedBox(height: 16),
           FancyReveal(
-            index: 2,
+            index: 3,
             child: FilledButton.icon(
               onPressed: _save,
               icon: const Icon(Icons.save_outlined),
-              label: const Text('保存端口设置'),
+              label: const Text('保存设置'),
             ),
           ),
           const SizedBox(height: 8),

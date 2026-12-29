@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import '../services/app_paths.dart';
 import '../services/kernel_settings.dart';
+import '../services/windows_admin.dart';
 import 'package:yaml/yaml.dart';
 
 import '../services/config_composer.dart';
@@ -239,6 +240,11 @@ if (\$proc -and \$proc.Name -ieq 'mihomo.exe' -and \$proc.ExecutablePath -and (\
       await _restoreSystemProxyIfNeeded();
 
       final kernelSettings = await kernelSettingsFromPrefs();
+      if (kernelSettings.tunEnabled && !await WindowsAdmin.isAdmin()) {
+        const msg = '启用 TUN 模式需要管理员权限，请先在「内核设置」中点击「以管理员身份重启」';
+        _setState(CoreState.error, error: msg);
+        return {'ok': false, 'error': msg};
+      }
       _mixedPort = kernelSettings.mixedEnabled ? kernelSettings.mixedPort : 0;
       _controllerHost = '127.0.0.1';
       // 动态分配空闲控制端口，避免与 Clash Party / Clash Verge 等其它 mihomo 实例冲突
@@ -303,7 +309,9 @@ if (\$proc -and \$proc.Name -ieq 'mihomo.exe' -and \$proc.ExecutablePath -and (\
       _lastUpTotal = 0;
       _lastDownTotal = 0;
       _traffic = const TrafficInfo();
-      await _enableSystemProxy();
+      if (!kernelSettings.tunEnabled || !kernelSettings.tunSkipSystemProxy) {
+        await _enableSystemProxy();
+      }
       _startPolling();
       _setState(CoreState.running);
       return {'ok': true};
@@ -400,21 +408,43 @@ if (\$proc -and \$proc.Name -ieq 'mihomo.exe' -and \$proc.ExecutablePath -and (\
       ..._asMap(raw['profile']),
       'store-selected': true,
     };
-    raw['tun'] = {
-      ..._asMap(raw['tun']),
-      'enable': false,
-    };
-    final dns = _asMap(raw['dns']);
-    dns.remove('listen');
-    dns.remove('bind-address');
-    // 系统代理模式不使用 fallback-filter 的 geosite 分流；部分 GeoSite.dat
-    // 缺少 gfw 列表会导致整个配置解析失败，因此 Windows 端移除该项。
-    final fallbackFilter = _asMap(dns['fallback-filter']);
-    if (fallbackFilter.isNotEmpty) {
-      fallbackFilter.remove('geosite');
-      dns['fallback-filter'] = fallbackFilter;
+    if (settings.tunEnabled) {
+      // 对齐 Clash Verge Rev / Clash Party 的 Windows TUN 标准配置。
+      raw['tun'] = {
+        ..._asMap(raw['tun']),
+        'enable': true,
+        'stack': settings.tunStack,
+        'auto-route': settings.tunAutoRoute,
+        'auto-detect-interface': settings.tunAutoDetectInterface,
+        'strict-route': settings.tunStrictRoute,
+        'dns-hijack': const ['any:53'],
+        'mtu': settings.tunMtu,
+      };
+      // Windows TUN 必须开启 DNS（fake-ip 防止 DNS 泄漏与域名解析失败）。
+      final dns = _asMap(raw['dns']);
+      dns['enable'] = true;
+      dns.putIfAbsent('enhanced-mode', () => 'fake-ip');
+      dns.putIfAbsent('fake-ip-range', () => '198.18.0.1/16');
+      dns.putIfAbsent('default-nameserver', () => const ['223.5.5.5', '119.29.29.29']);
+      dns.putIfAbsent('nameserver', () => const ['223.5.5.5', '119.29.29.29']);
+      raw['dns'] = dns;
+    } else {
+      raw['tun'] = {
+        ..._asMap(raw['tun']),
+        'enable': false,
+      };
+      final dns = _asMap(raw['dns']);
+      dns.remove('listen');
+      dns.remove('bind-address');
+      // 系统代理模式不使用 fallback-filter 的 geosite 分流；部分 GeoSite.dat
+      // 缺少 gfw 列表会导致整个配置解析失败，因此 Windows 端移除该项。
+      final fallbackFilter = _asMap(dns['fallback-filter']);
+      if (fallbackFilter.isNotEmpty) {
+        fallbackFilter.remove('geosite');
+        dns['fallback-filter'] = fallbackFilter;
+      }
+      raw['dns'] = dns;
     }
-    raw['dns'] = dns;
     return YamlWriter.write(raw);
   }
 

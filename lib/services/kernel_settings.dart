@@ -18,6 +18,13 @@ class KernelSettings {
     this.controllerHost = '127.0.0.1',
     this.controllerPort = 7893,
     this.ipv6 = false,
+    this.tunEnabled = false,
+    this.tunStack = 'mixed',
+    this.tunStrictRoute = true,
+    this.tunAutoRoute = true,
+    this.tunAutoDetectInterface = true,
+    this.tunSkipSystemProxy = true,
+    this.tunMtu = 9000,
   });
 
   final bool mixedEnabled;
@@ -29,6 +36,14 @@ class KernelSettings {
   final String controllerHost;
   final int controllerPort;
   final bool ipv6;
+  // Windows TUN 虚拟网卡设置（参考 Clash Verge Rev / Clash Party 标准字段）
+  final bool tunEnabled;
+  final String tunStack;
+  final bool tunStrictRoute;
+  final bool tunAutoRoute;
+  final bool tunAutoDetectInterface;
+  final bool tunSkipSystemProxy;
+  final int tunMtu;
 
   KernelSettings copyWith({
     bool? mixedEnabled,
@@ -40,6 +55,13 @@ class KernelSettings {
     String? controllerHost,
     int? controllerPort,
     bool? ipv6,
+    bool? tunEnabled,
+    String? tunStack,
+    bool? tunStrictRoute,
+    bool? tunAutoRoute,
+    bool? tunAutoDetectInterface,
+    bool? tunSkipSystemProxy,
+    int? tunMtu,
   }) {
     return KernelSettings(
       mixedEnabled: mixedEnabled ?? this.mixedEnabled,
@@ -51,6 +73,14 @@ class KernelSettings {
       controllerHost: controllerHost ?? this.controllerHost,
       controllerPort: controllerPort ?? this.controllerPort,
       ipv6: ipv6 ?? this.ipv6,
+      tunEnabled: tunEnabled ?? this.tunEnabled,
+      tunStack: tunStack ?? this.tunStack,
+      tunStrictRoute: tunStrictRoute ?? this.tunStrictRoute,
+      tunAutoRoute: tunAutoRoute ?? this.tunAutoRoute,
+      tunAutoDetectInterface:
+          tunAutoDetectInterface ?? this.tunAutoDetectInterface,
+      tunSkipSystemProxy: tunSkipSystemProxy ?? this.tunSkipSystemProxy,
+      tunMtu: (tunMtu ?? this.tunMtu).clamp(1280, 9000),
     );
   }
 
@@ -64,6 +94,13 @@ class KernelSettings {
     'controllerHost': controllerHost,
     'controllerPort': controllerPort,
     'ipv6': ipv6,
+    'tunEnabled': tunEnabled,
+    'tunStack': tunStack,
+    'tunStrictRoute': tunStrictRoute,
+    'tunAutoRoute': tunAutoRoute,
+    'tunAutoDetectInterface': tunAutoDetectInterface,
+    'tunSkipSystemProxy': tunSkipSystemProxy,
+    'tunMtu': tunMtu,
   };
 
   factory KernelSettings.fromJson(Map<String, dynamic>? json) {
@@ -73,6 +110,17 @@ class KernelSettings {
           ? parsed
           : fallback;
     }
+
+    int clampMtu(dynamic value, int fallback) {
+      final parsed = value is num ? value.toInt() : int.tryParse('$value');
+      if (parsed == null) return fallback;
+      return parsed.clamp(1280, 9000);
+    }
+
+    final rawStack = (json?['tunStack'] as String?)?.trim().toLowerCase();
+    final stack = const {'mixed', 'system', 'gvisor'}.contains(rawStack)
+        ? rawStack!
+        : 'mixed';
 
     return KernelSettings(
       mixedEnabled: json?['mixedEnabled'] as bool? ?? true,
@@ -87,6 +135,13 @@ class KernelSettings {
           : '127.0.0.1',
       controllerPort: port(json?['controllerPort'], 7893),
       ipv6: json?['ipv6'] as bool? ?? false,
+      tunEnabled: json?['tunEnabled'] as bool? ?? false,
+      tunStack: stack,
+      tunStrictRoute: json?['tunStrictRoute'] as bool? ?? true,
+      tunAutoRoute: json?['tunAutoRoute'] as bool? ?? true,
+      tunAutoDetectInterface: json?['tunAutoDetectInterface'] as bool? ?? true,
+      tunSkipSystemProxy: json?['tunSkipSystemProxy'] as bool? ?? true,
+      tunMtu: clampMtu(json?['tunMtu'], 9000),
     );
   }
 
