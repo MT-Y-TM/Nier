@@ -59,6 +59,8 @@ class GenieAnimator {
   RECT overlay_rect_{};
 
   uint32_t* src_pixels_ = nullptr;
+  HDC src_dc_ = nullptr;
+  HBITMAP src_dib_ = nullptr;
   int src_w_ = 0;
   int src_h_ = 0;
   RECT src_rect_{};

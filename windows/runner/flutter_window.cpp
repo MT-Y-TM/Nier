@@ -24,6 +24,8 @@ namespace {
 // the native caption/frame on top of a custom title bar for a frame.
 constexpr UINT kMsgNcUahDrawCaption = 0x00AE;
 constexpr UINT kMsgNcUahDrawFrame = 0x00AF;
+constexpr UINT_PTR kResizeDebounceTimerId = 0x5244;
+constexpr UINT kResizeDebounceMs = 140;
 
 bool g_custom_title_bar = false;
 bool g_hide_on_close = false;
@@ -393,14 +395,12 @@ void StartGenieToggleMaximize(HWND hwnd) {
   g_suppress_restore_anim = true;
   const bool started = g_genie.Start(
       hwnd, want_restore ? GenieMode::kUnmaximize : GenieMode::kMaximize, cur,
-      target, nullptr, [hwnd, want_restore, target]() {
+      target, nullptr, [hwnd, want_restore]() {
         g_anim_is_maximized = !want_restore;
-        SetWindowPos(hwnd, nullptr, target.left, target.top,
-                     target.right - target.left, target.bottom - target.top,
-                     SWP_NOZORDER | SWP_FRAMECHANGED);
         ApplyWindowCornerRegion(hwnd);
-        // Wait for DWM to composite the resized frame at alpha=0, then reveal
-        // BEFORE the overlay window is destroyed -> zero flicker!
+        // Wait for DWM to composite the pre-resized frame at alpha=0, then
+        // reveal BEFORE the overlay window is destroyed -> zero flicker and
+        // no redundant second layout pass!
         DwmFlush();
         SetWindowOpacity(hwnd, 255);
         SetForegroundWindow(hwnd);
@@ -408,10 +408,11 @@ void StartGenieToggleMaximize(HWND hwnd) {
       });
   if (started) {
     SetWindowOpacity(hwnd, 0);
-    // Pre-resize while invisible so Flutter has already repainted by frame end.
+    // Resize ONCE while invisible so Flutter finishes layout during the
+    // fast Accordion overlay animation instead of stuttering at the end.
     SetWindowPos(hwnd, nullptr, target.left, target.top,
                  target.right - target.left, target.bottom - target.top,
-                 SWP_NOZORDER | SWP_NOACTIVATE);
+                 SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
   } else {
     g_suppress_restore_anim = false;
   }
@@ -775,6 +776,7 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  KillTimer(GetHandle(), kResizeDebounceTimerId);
   DragAcceptFiles(GetHandle(), FALSE);
   g_window_channel = nullptr;
   SaveWindowBounds(GetHandle());
@@ -937,7 +939,26 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
 
   switch (message) {
     case WM_SIZE:
+      if (!g_genie.IsAnimating()) {
+        // Debounce expensive HRGN corner region rebuilds while dragging borders.
+        SetTimer(hwnd, kResizeDebounceTimerId, kResizeDebounceMs, nullptr);
+      }
+      break;
+    case WM_EXITSIZEMOVE:
+      KillTimer(hwnd, kResizeDebounceTimerId);
       ApplyWindowCornerRegion(hwnd);
+      if (!g_anim_is_maximized && !IsZoomed(hwnd) && !IsIconic(hwnd)) {
+        SaveWindowBounds(hwnd);
+      }
+      break;
+    case WM_TIMER:
+      if (wparam == kResizeDebounceTimerId) {
+        KillTimer(hwnd, kResizeDebounceTimerId);
+        if (!g_genie.IsAnimating()) {
+          ApplyWindowCornerRegion(hwnd);
+        }
+        return 0;
+      }
       break;
     case WM_FONTCHANGE:
       flutter_controller_->engine()->ReloadSystemFonts();

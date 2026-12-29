@@ -241,7 +241,7 @@ bool GenieAnimator::Start(HWND target_hwnd,
   switch (mode) {
     case GenieMode::kMaximize:
     case GenieMode::kUnmaximize:
-      duration_ms_ = 260;
+      duration_ms_ = 220;
       break;
     case GenieMode::kCrtOff:
       duration_ms_ = 290;
@@ -282,6 +282,29 @@ bool GenieAnimator::Start(HWND target_hwnd,
     ReleaseOverlay();
     if (cb) cb();
     return false;
+  }
+
+  // Create a cached source DIB for hardware-fast StretchBlt during Accordion
+  // maximize/unmaximize (eliminates per-frame CPU bilinear sampling lag).
+  if (mode == GenieMode::kMaximize || mode == GenieMode::kUnmaximize) {
+    HDC screen_dc = GetDC(nullptr);
+    src_dc_ = CreateCompatibleDC(screen_dc);
+    BITMAPINFO bmi{};
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth = src_w_;
+    bmi.bmiHeader.biHeight = -src_h_;
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+    void* sbits = nullptr;
+    src_dib_ = CreateDIBSection(src_dc_, &bmi, DIB_RGB_COLORS, &sbits, nullptr, 0);
+    ReleaseDC(nullptr, screen_dc);
+    if (src_dib_ && sbits) {
+      std::memcpy(sbits, src_pixels_,
+                  static_cast<size_t>(src_w_) * static_cast<size_t>(src_h_) *
+                      sizeof(uint32_t));
+      SelectObject(src_dc_, src_dib_);
+    }
   }
 
   active_ = true;
@@ -466,67 +489,60 @@ void GenieAnimator::RenderFrame(double raw) {
       }
     }
   } else {
-    // Maximize / Unmaximize: silky EaseOutQuint rect morph with subtle rounded
-    // edge feathering and smooth bilinear horizontal/vertical sampling (no
-    // jarring bow flip or nearest-neighbor tearing).
-    const double p = EaseOutQuint(raw);
-    const double cur_l =
-        Lerp(src_rect_.left, dst_rect_.left, p) - overlay_rect_.left;
-    const double cur_r =
-        Lerp(src_rect_.right, dst_rect_.right, p) - overlay_rect_.left;
-    const double cur_t =
-        Lerp(src_rect_.top, dst_rect_.top, p) - overlay_rect_.top;
-    const double cur_b =
-        Lerp(src_rect_.bottom, dst_rect_.bottom, p) - overlay_rect_.top;
-    const double cur_w = cur_r - cur_l;
-    const double cur_h = cur_b - cur_t;
+    // Maximize / Unmaximize: Accordion-style elastic unfolding using fast GDI
+    // StretchBlt (sub-millisecond per frame instead of CPU bilinear loops).
+    // Stagger horizontal and vertical curves slightly for an organic liquid
+    // accordion feel while keeping both precomputed rects exact.
+    const bool is_max = (mode_ == GenieMode::kMaximize);
+    auto accordion_spring = [](double t) -> double {
+      if (t <= 0.0) return 0.0;
+      if (t >= 1.0) return 1.0;
+      // Fast critically-bouncy spring approximation (tiny ~1.4% overshoot).
+      const double inv = 1.0 - t;
+      const double base = 1.0 - inv * inv * inv * inv;
+      const double wobble = std::sin(t * kPi) * 0.014 * inv;
+      return base + wobble;
+    };
+    const double t_x = Clamp01(is_max ? (raw - 0.05) / 0.95 : raw / 0.95);
+    const double t_y = Clamp01(is_max ? raw / 0.95 : (raw - 0.05) / 0.95);
+    const double px = accordion_spring(t_x);
+    const double py = accordion_spring(t_y);
 
-    if (cur_w >= 1.0 && cur_h >= 1.0) {
-      const int y0 = std::max(0, static_cast<int>(std::floor(cur_t)));
-      const int y1 = std::min(overlay_h_, static_cast<int>(std::ceil(cur_b)));
-      const int x0 = std::max(0, static_cast<int>(std::floor(cur_l)));
-      const int x1 = std::min(overlay_w_, static_cast<int>(std::ceil(cur_r)));
-      const double inv_h = (src_h_ - 1) / cur_h;
-      const double inv_w = (src_w_ - 1) / cur_w;
+    const double src_cx = (src_rect_.left + src_rect_.right) * 0.5;
+    const double dst_cx = (dst_rect_.left + dst_rect_.right) * 0.5;
+    const double src_cy = (src_rect_.top + src_rect_.bottom) * 0.5;
+    const double dst_cy = (dst_rect_.top + dst_rect_.bottom) * 0.5;
 
-      for (int y = y0; y < y1; ++y) {
-        const double fy = std::clamp((y - cur_t) * inv_h, 0.0,
-                                     static_cast<double>(src_h_ - 1));
-        const int sy0 = static_cast<int>(fy);
-        const int sy1 = std::min(sy0 + 1, src_h_ - 1);
-        const int wy = static_cast<int>((fy - sy0) * 256.0);
-        const int iwy = 256 - wy;
-        const uint32_t* srow0 = src_pixels_ + static_cast<size_t>(sy0) * src_w_;
-        const uint32_t* srow1 = src_pixels_ + static_cast<size_t>(sy1) * src_w_;
-        uint32_t* drow = dst_pixels_ + static_cast<size_t>(y) * overlay_w_;
+    const double cur_cx = Lerp(src_cx, dst_cx, px) - overlay_rect_.left;
+    const double cur_cy = Lerp(src_cy, dst_cy, py) - overlay_rect_.top;
+    const double cur_w =
+        std::max(1.0, Lerp(src_rect_.right - src_rect_.left,
+                           dst_rect_.right - dst_rect_.left, px));
+    const double cur_h =
+        std::max(1.0, Lerp(src_rect_.bottom - src_rect_.top,
+                           dst_rect_.bottom - dst_rect_.top, py));
 
-        for (int x = x0; x < x1; ++x) {
-          const double fx = std::clamp((x - cur_l) * inv_w, 0.0,
-                                       static_cast<double>(src_w_ - 1));
-          const int sx0 = static_cast<int>(fx);
-          const int sx1 = std::min(sx0 + 1, src_w_ - 1);
-          const int wx = static_cast<int>((fx - sx0) * 256.0);
-          const int iwx = 256 - wx;
+    int x0 = static_cast<int>(std::lround(cur_cx - cur_w * 0.5));
+    int y0 = static_cast<int>(std::lround(cur_cy - cur_h * 0.5));
+    int w = static_cast<int>(std::lround(cur_w));
+    int h = static_cast<int>(std::lround(cur_h));
 
-          const uint32_t p00 = srow0[sx0];
-          const uint32_t p10 = srow0[sx1];
-          const uint32_t p01 = srow1[sx0];
-          const uint32_t p11 = srow1[sx1];
+    if (x0 < 0) {
+      w += x0;
+      x0 = 0;
+    }
+    if (y0 < 0) {
+      h += y0;
+      y0 = 0;
+    }
+    if (x0 + w > overlay_w_) w = overlay_w_ - x0;
+    if (y0 + h > overlay_h_) h = overlay_h_ - y0;
 
-          const int r0 = (((p00 >> 16) & 0xFF) * iwx + ((p10 >> 16) & 0xFF) * wx) >> 8;
-          const int g0 = (((p00 >> 8) & 0xFF) * iwx + ((p10 >> 8) & 0xFF) * wx) >> 8;
-          const int b0 = ((p00 & 0xFF) * iwx + (p10 & 0xFF) * wx) >> 8;
-
-          const int r1 = (((p01 >> 16) & 0xFF) * iwx + ((p11 >> 16) & 0xFF) * wx) >> 8;
-          const int g1 = (((p01 >> 8) & 0xFF) * iwx + ((p11 >> 8) & 0xFF) * wx) >> 8;
-          const int b1 = ((p01 & 0xFF) * iwx + (p11 & 0xFF) * wx) >> 8;
-
-          const uint32_t r = static_cast<uint32_t>((r0 * iwy + r1 * wy) >> 8);
-          const uint32_t g = static_cast<uint32_t>((g0 * iwy + g1 * wy) >> 8);
-          const uint32_t b = static_cast<uint32_t>((b0 * iwy + b1 * wy) >> 8);
-          drow[x] = 0xFF000000u | (r << 16) | (g << 8) | b;
-        }
-      }
+    if (w > 0 && h > 0 && src_dc_ != nullptr) {
+      SetStretchBltMode(mem_dc_, COLORONCOLOR);
+      StretchBlt(mem_dc_, x0, y0, w, h, src_dc_, 0, 0, src_w_, src_h_,
+                 SRCCOPY);
+      GdiFlush();
     }
   }
 
@@ -556,6 +572,14 @@ void GenieAnimator::ReleaseOverlay() {
   if (mem_dc_) {
     DeleteDC(mem_dc_);
     mem_dc_ = nullptr;
+  }
+  if (src_dib_) {
+    DeleteObject(src_dib_);
+    src_dib_ = nullptr;
+  }
+  if (src_dc_) {
+    DeleteDC(src_dc_);
+    src_dc_ = nullptr;
   }
   dst_pixels_ = nullptr;
   if (src_pixels_) {
