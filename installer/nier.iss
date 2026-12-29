@@ -96,16 +96,9 @@ begin
   Result := True;
 end;
 
-procedure KillRunningProcesses();
-var
-  ResultCode: Integer;
-  AppDir: String;
-  PsCmd: String;
+function BuildKillCommand(const AppDir: String): String;
 begin
-  // 仅关闭当前安装目录下的 Nier 与其自身启动的 mihomo 内核进程，
-  // 绝不误伤 Clash Party / Clash Verge 等其它软件正在使用的 mihomo.exe。
-  AppDir := RemoveBackslashUnlessRoot(ExpandConstant('{app}'));
-  PsCmd := '-NoProfile -ExecutionPolicy Bypass -Command "' +
+  Result := '-NoProfile -ExecutionPolicy Bypass -Command "' +
     '$app = ''' + AppDir + '''; ' +
     '$targets = @(($app + ''\nier.exe'').ToLowerInvariant(), ($app + ''\core\mihomo.exe'').ToLowerInvariant()); ' +
     'Get-CimInstance Win32_Process -Filter \"Name=''nier.exe'' OR Name=''mihomo.exe''\" -ErrorAction SilentlyContinue | ' +
@@ -118,8 +111,53 @@ begin
         'if ($proc -and $proc.Name -ieq ''mihomo.exe'') { Stop-Process -Id $p -Force -ErrorAction SilentlyContinue } ' +
       '} ' +
     '}"';
+end;
+
+function IsTargetProcessAlive(const AppDir: String): Boolean;
+var
+  ResultCode: Integer;
+  CheckCmd: String;
+begin
+  // 通过尝试读取并重命名/打开核心可执行文件判断目标进程是否仍占用（兼容无管理员查询权限场景）
+  CheckCmd := '-NoProfile -ExecutionPolicy Bypass -Command "' +
+    '$files = @(''' + AppDir + '\nier.exe'', ''' + AppDir + '\core\mihomo.exe''); ' +
+    'foreach ($f in $files) { ' +
+      'if (Test-Path -LiteralPath $f) { ' +
+        'try { $s = [System.IO.File]::Open($f, ''Open'', ''ReadWrite'', ''None''); $s.Close() } ' +
+        'catch { exit 1 } ' +
+      '} ' +
+    '} ' +
+    'exit 0"';
+  Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), CheckCmd, '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Result := (ResultCode <> 0);
+end;
+
+procedure KillRunningProcesses();
+var
+  ResultCode: Integer;
+  AppDir: String;
+  PsCmd: String;
+  Retry: Integer;
+begin
+  // 仅关闭当前安装目录下的 Nier 与其自身启动的 mihomo 内核进程，
+  // 绝不误伤 Clash Party / Clash Verge 等其它软件正在使用的 mihomo.exe。
+  AppDir := RemoveBackslashUnlessRoot(ExpandConstant('{app}'));
+  PsCmd := BuildKillCommand(AppDir);
   Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), PsCmd, '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  Sleep(400);
+  Sleep(500);
+
+  // 若目标进程以管理员权限运行（例如 TUN 模式），普通权限安装器无法结束它，
+  // 会导致覆盖 mihomo.exe 时报错代码 5（拒绝访问）。此时按需申请一次提权仅用于结束自身进程。
+  if IsTargetProcessAlive(AppDir) and (not IsAdminInstallMode()) then
+  begin
+    ShellExec('runas', ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), PsCmd, '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    for Retry := 1 to 10 do
+    begin
+      Sleep(300);
+      if not IsTargetProcessAlive(AppDir) then
+        Break;
+    end;
+  end;
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;

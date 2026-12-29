@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/models.dart';
+import '../../providers.dart';
 import '../../services/kernel_settings.dart';
 import '../../services/single_instance.dart';
 import '../../services/windows_admin.dart';
@@ -26,6 +28,7 @@ class _KernelSettingsPageState extends ConsumerState<KernelSettingsPage> {
   late final TextEditingController _tunMtuCtrl;
   bool? _isAdmin;
   bool _relaunching = false;
+  bool _saving = false;
 
   @override
   void initState() {
@@ -58,6 +61,7 @@ class _KernelSettingsPageState extends ConsumerState<KernelSettingsPage> {
   }
 
   Future<void> _save() async {
+    if (_saving) return;
     final mixed = _parsePort(_mixedCtrl);
     final socks = _parsePort(_socksCtrl);
     final http = _parsePort(_httpCtrl);
@@ -65,17 +69,75 @@ class _KernelSettingsPageState extends ConsumerState<KernelSettingsPage> {
       _snack('端口必须是 1～65535 的整数');
       return;
     }
+    setState(() => _saving = true);
+    // 提前捕获依赖对象与 ScaffoldMessenger，确保用户保存后立即退出页面时重载任务仍会完整执行。
+    final settingsNotifier = ref.read(kernelSettingsProvider.notifier);
     final current = ref.read(kernelSettingsProvider);
+    final core = ref.read(coreControllerProvider.notifier);
+    final wasRunning =
+        ref.read(coreControllerProvider).status.state == CoreState.running;
+    final profilesFuture = ref.read(profilesProvider.future);
+    final fallbackId = ref.read(currentProfileIdProvider);
+    final integration = Platform.isWindows
+        ? ref.read(windowsIntegrationProvider.notifier)
+        : null;
+    final messenger = ScaffoldMessenger.of(context);
+
     final mtu = int.tryParse(_tunMtuCtrl.text.trim()) ?? current.tunMtu;
-    await ref.read(kernelSettingsProvider.notifier).save(
-          current.copyWith(
-            mixedPort: mixed,
-            socksPort: socks,
-            httpPort: http,
-            tunMtu: mtu.clamp(1280, 9000),
+    final next = current.copyWith(
+      mixedPort: mixed,
+      socksPort: socks,
+      httpPort: http,
+      tunMtu: mtu.clamp(1280, 9000),
+    );
+    try {
+      await settingsNotifier.save(next);
+      if (integration != null) {
+        await integration.syncStartupPrivilegeMode(
+          requireAdmin: next.tunEnabled,
+        );
+      }
+      if (!wasRunning) {
+        messenger.showSnackBar(
+          const SnackBar(
+            duration: Duration(seconds: 3),
+            content: Text('内核设置已保存'),
           ),
         );
-    _snack('内核设置已保存，重新连接后生效');
+        return;
+      }
+      messenger.showSnackBar(
+        const SnackBar(
+          duration: Duration(seconds: 3),
+          content: Text('内核设置已保存，正在重新加载配置…'),
+        ),
+      );
+      final profiles = await profilesFuture;
+      if (profiles.isEmpty) return;
+      final persistedId = await CurrentProfileController.readPersistedId();
+      final id = persistedId ?? fallbackId;
+      final target = profiles.firstWhere(
+        (p) => p.id == id,
+        orElse: () => profiles.first,
+      );
+      await core.disconnect();
+      final ok = await core.connect(target);
+      messenger.showSnackBar(
+        SnackBar(
+          duration: const Duration(seconds: 3),
+          content: Text(ok ? '已应用新内核设置并重新连接' : '重新连接失败，请检查日志或权限'),
+        ),
+      );
+    } catch (e) {
+      messenger.showSnackBar(
+        SnackBar(
+          duration: const Duration(seconds: 3),
+          content: Text('重新加载配置失败：$e'),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
   }
 
   Future<void> _relaunchAsAdmin() async {
@@ -327,16 +389,22 @@ class _KernelSettingsPageState extends ConsumerState<KernelSettingsPage> {
           FancyReveal(
             index: 3,
             child: FilledButton.icon(
-              onPressed: _save,
-              icon: const Icon(Icons.save_outlined),
-              label: const Text('保存设置'),
+              onPressed: _saving ? null : _save,
+              icon: _saving
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.save_outlined),
+              label: Text(_saving ? '正在应用…' : '保存设置'),
             ),
           ),
           const SizedBox(height: 8),
           FancyReveal(
             index: 3,
             child: Text(
-              'Clash 默认：混合 7890 / SOCKS 7891 / HTTP 7892。修改后需重新连接生效。',
+              'Clash 默认：混合 7890 / SOCKS 7891 / HTTP 7892。保存后若正在运行将自动重新加载配置。',
               style: theme.textTheme.bodySmall?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
               ),
