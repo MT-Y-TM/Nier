@@ -48,6 +48,7 @@ class _MainShellState extends ConsumerState<MainShell> {
   double _lastExpandedSidebarWidth = _sidebarDefaultWidth;
   bool _draggingSidebar = false;
   bool _closePromptRegistered = false;
+  bool _programmaticPageChange = false;
   late final PageController _mobilePageController;
   final List<SmoothScrollController?> _smoothScrollControllers = [
     for (var i = 0; i < 6; i++)
@@ -202,7 +203,9 @@ class _MainShellState extends ConsumerState<MainShell> {
 
   Widget _pageFor(int index) {
     final content = TabVisitScope(
-      visitCount: _tabVisits[index],
+      // Android 底部标签使用横向滑动的 PageView：切页时相邻页面已实时滑入视野，
+      // 固定 visitCount 避免滑到位后触发 FancyReveal 重置透明度导致“先闪一下再重播”。
+      visitCount: Platform.isAndroid ? 1 : _tabVisits[index],
       child: _pages[index],
     );
     final smooth = _smoothScrollControllers[index];
@@ -288,11 +291,14 @@ class _MainShellState extends ConsumerState<MainShell> {
       if (!Platform.isAndroid || !_mobilePageController.hasClients) return;
       final current = _mobilePageController.page?.round();
       if (current == next) return;
-      _mobilePageController.animateToPage(
-        next,
-        duration: const Duration(milliseconds: 260),
-        curve: Curves.easeOutCubic,
-      );
+      _programmaticPageChange = true;
+      _mobilePageController
+          .animateToPage(
+            next,
+            duration: const Duration(milliseconds: 280),
+            curve: Curves.easeOutCubic,
+          )
+          .whenComplete(() => _programmaticPageChange = false);
     });
     ref.listen<HealthCheckState>(
       healthCheckControllerProvider,
@@ -318,14 +324,43 @@ class _MainShellState extends ConsumerState<MainShell> {
         final pages = SafeArea(
           bottom: false,
           child: Platform.isAndroid
-              ? PageView(
+              ? PageView.builder(
                   controller: _mobilePageController,
-                  onPageChanged: (value) =>
-                      ref.read(shellTabProvider.notifier).state = value,
-                  children: [
-                    for (var i = 0; i < _pages.length; i++)
-                      _KeepAlivePage(child: _pageFor(i)),
-                  ],
+                  itemCount: _pages.length,
+                  physics: const ClampingScrollPhysics(),
+                  onPageChanged: (value) {
+                    if (_programmaticPageChange) return;
+                    if (ref.read(shellTabProvider) != value) {
+                      ref.read(shellTabProvider.notifier).state = value;
+                    }
+                  },
+                  itemBuilder: (context, i) {
+                    final pageChild = _KeepAlivePage(child: _pageFor(i));
+                    return AnimatedBuilder(
+                      animation: _mobilePageController,
+                      child: pageChild,
+                      builder: (context, child) {
+                        double pageOffset = 0;
+                        if (_mobilePageController.hasClients &&
+                            _mobilePageController.position.haveDimensions) {
+                          final currentPage = _mobilePageController.page ??
+                              _mobilePageController.initialPage.toDouble();
+                          pageOffset = (currentPage - i).clamp(-1.0, 1.0);
+                        }
+                        final dist = pageOffset.abs();
+                        // 轻柔的缩放 + 透明度景深过渡，避免滑动时闪烁或生硬跳切。
+                        final scale = 1.0 - (dist * 0.035);
+                        final opacity = 1.0 - (dist * 0.18);
+                        return Opacity(
+                          opacity: opacity.clamp(0.0, 1.0),
+                          child: Transform.scale(
+                            scale: scale,
+                            child: child,
+                          ),
+                        );
+                      },
+                    );
+                  },
                 )
               : Stack(
                   children: [
