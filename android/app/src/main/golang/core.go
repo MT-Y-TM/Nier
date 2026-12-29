@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/metacubex/mihomo/component/process"
 	"github.com/metacubex/mihomo/component/resolver"
 	"github.com/metacubex/mihomo/config"
 	C "github.com/metacubex/mihomo/constant"
@@ -17,11 +18,12 @@ import (
 )
 
 var (
-	coreMu     sync.Mutex
-	lastErr    string
-	coreInited bool
-	configPath string
-	logLevelDB = log.INFO
+	coreMu            sync.Mutex
+	lastErr           string
+	coreInited        bool
+	configPath        string
+	androidSdkVersion int
+	logLevelDB        = log.INFO
 )
 
 var defaultNameServers = []string{
@@ -82,6 +84,8 @@ func initCore(home, versionName string, sdkVersion int) {
 
 	C.SetHomeDir(home)
 	C.Version = mihomoCoreVersion
+	androidSdkVersion = sdkVersion
+	process.DefaultPackageNameResolver = resolveAndroidPackageName
 
 	coreInited = true
 	log.Infoln("[NIER] core initialized, home: %s, version: %s, sdk: %d", home, versionName, sdkVersion)
@@ -107,6 +111,7 @@ func patchRawConfig(raw *config.RawConfig) {
 
 	raw.Profile.StoreSelected = true
 	raw.Profile.StoreFakeIP = true
+	raw.FindProcessMode = process.FindProcessAlways
 
 	if !raw.DNS.Enable {
 		raw.DNS = config.DefaultRawConfig().DNS

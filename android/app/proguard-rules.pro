@@ -3,6 +3,7 @@
 -keep class com.nier.client.core.NierCore { *; }
 -keep interface com.nier.client.core.SocketProtector { *; }
 -keep interface com.nier.client.core.LogListener { *; }
+-keep interface com.nier.client.core.ProcessResolver { *; }
 -keepclasseswithmembernames class * {
     native <methods>;
 }

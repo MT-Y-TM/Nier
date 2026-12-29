@@ -78,6 +78,8 @@ object NierCore {
     external fun nativeSetSocketProtector(protector: SocketProtector?)
 
     external fun nativeSetLogListener(listener: LogListener?)
+
+    external fun nativeSetProcessResolver(resolver: ProcessResolver?)
 }
 
 /** 内核 socket 保护回调：交给 VpnService.protect 避免流量回环。 */
@@ -88,4 +90,10 @@ interface SocketProtector {
 /** 内核日志回调。 */
 interface LogListener {
     fun onLog(json: String)
+}
+
+/** Android 进程/包名解析回调（供单应用监控与 PROCESS-NAME 规则使用）。 */
+interface ProcessResolver {
+    fun resolveProcess(protocol: Int, srcIp: String, srcPort: Int, dstIp: String, dstPort: Int): String?
+    fun resolveUidPackage(uid: Int): String?
 }

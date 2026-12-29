@@ -17,6 +17,12 @@ int nierProtectFd(int fd);
 // nierEmitLog 把一条 JSON 日志推送给 Kotlin 侧的 LogListener，并释放 json。
 void nierEmitLog(char* json);
 
+// nierResolveProcess 通过 ConnectivityManager.getConnectionOwnerUid 解析包名（API 29+），返回字符串由调用方 free。
+char* nierResolveProcess(int protocol, char* srcIp, int srcPort, char* dstIp, int dstPort);
+
+// nierResolveUidPackage 将 Linux UID 映射为 Android 包名，返回字符串由调用方 free。
+char* nierResolveUidPackage(int uid);
+
 // ===== Go 导出函数（exports.go） =====
 
 void nierInit(char* home, char* versionName, int sdkVersion);

@@ -7,6 +7,7 @@ import 'package:flutter_localizations/flutter_localizations.dart'
     hide GlobalMaterialLocalizations, GlobalCupertinoLocalizations;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'features/connections/app_network_monitor_page.dart';
 import 'features/shell/main_shell.dart';
 import 'providers.dart';
 import 'ui/global_font.dart';
@@ -88,6 +89,13 @@ class _NierAppState extends ConsumerState<NierApp> with WidgetsBindingObserver {
     if (backgrounded) {
       // Android / Windows 后台或最小化时统一释放 UI 树、图片缓存与多余日志，
       // 保留代理内核、VPN 与后台调度器正常运行。
+      // 若正在打开「单应用网络监控」页，则保留路由树与轮询，以便切去目标应用复现请求后回来查看。
+      if (ref.read(appMonitorActiveProvider)) {
+        PaintingBinding.instance.imageCache
+          ..clear()
+          ..clearLiveImages();
+        return;
+      }
       if (!Platform.isWindows && !ref.read(releaseMemoryInBackgroundProvider)) {
         return;
       }
@@ -144,7 +152,8 @@ class _NierAppState extends ConsumerState<NierApp> with WidgetsBindingObserver {
       builder: (context, child) {
         // 后台/最小化时卸载重型 UI 树（壁纸、液态玻璃、各页面列表与定时器）并停用 Ticker，
         // 只保留极轻占位，确保核心网络代理完全不受影响且大幅降低 GPU/内存占用。
-        if (ref.watch(appBackgroundedProvider)) {
+        if (ref.watch(appBackgroundedProvider) &&
+            !ref.watch(appMonitorActiveProvider)) {
           return const TickerMode(
             enabled: false,
             child: SizedBox.shrink(),

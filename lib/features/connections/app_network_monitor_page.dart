@@ -61,6 +61,11 @@ class _RawLogRecord {
   final DateTime seenAt;
 }
 
+/// 标记当前是否有单应用网络监控页处于打开状态。
+/// 打开期间即使应用切到后台（例如 Android 无小窗模式切去目标应用复现请求），
+/// 也保留页面路由与后台轮询，避免切回 Nier 时监控页被卸载清空。
+final appMonitorActiveProvider = StateProvider<bool>((ref) => false);
+
 /// 跨平台单应用网络监控页：
 /// 仅针对选中的单个应用采集连接记录、自动去重域名、支持快速多选并导出为
 /// 新建覆写模块或合并入已有覆写模块的自定义分流模板。
@@ -91,16 +96,25 @@ class _AppNetworkMonitorPageState extends ConsumerState<AppNetworkMonitorPage> {
   bool _sawAnyWithoutProcess = false;
   _MonitorView _view = _MonitorView.uniqueDomains;
   _ChainFilter _chainFilter = _ChainFilter.all;
+  StateController<bool>? _monitorActiveCtrl;
 
   @override
   void initState() {
     super.initState();
+    _monitorActiveCtrl = ref.read(appMonitorActiveProvider.notifier);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _monitorActiveCtrl?.state = true;
+    });
     _poll();
     _timer = Timer.periodic(const Duration(seconds: 1), (_) => _poll());
   }
 
   @override
   void dispose() {
+    final ctrl = _monitorActiveCtrl;
+    if (ctrl != null) {
+      Future.microtask(() => ctrl.state = false);
+    }
     _timer?.cancel();
     _searchCtrl.dispose();
     super.dispose();

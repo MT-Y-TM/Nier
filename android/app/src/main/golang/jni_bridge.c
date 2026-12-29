@@ -15,6 +15,10 @@ static jmethodID g_protect_method = NULL;
 static jobject g_log_listener = NULL;
 static jmethodID g_log_method = NULL;
 
+static jobject g_process_resolver = NULL;
+static jmethodID g_resolve_process_method = NULL;
+static jmethodID g_resolve_uid_method = NULL;
+
 static JNIEnv* nier_get_env(void) {
     JNIEnv* env = NULL;
     if (g_vm == NULL) {
@@ -66,6 +70,51 @@ void nierEmitLog(char* json) {
         }
     }
     free(json);
+}
+
+static char* nier_copy_string(JNIEnv* env, jstring str);
+
+char* nierResolveProcess(int protocol, char* srcIp, int srcPort, char* dstIp, int dstPort) {
+    JNIEnv* env = nier_get_env();
+    if (env == NULL || g_process_resolver == NULL || g_resolve_process_method == NULL) {
+        return NULL;
+    }
+    jstring jSrc = (*env)->NewStringUTF(env, srcIp != NULL ? srcIp : "");
+    jstring jDst = (*env)->NewStringUTF(env, dstIp != NULL ? dstIp : "");
+    jstring jRes = (jstring)(*env)->CallObjectMethod(
+        env, g_process_resolver, g_resolve_process_method,
+        (jint)protocol, jSrc, (jint)srcPort, jDst, (jint)dstPort);
+    if ((*env)->ExceptionCheck(env) == JNI_TRUE) {
+        (*env)->ExceptionClear(env);
+        jRes = NULL;
+    }
+    if (jSrc != NULL) (*env)->DeleteLocalRef(env, jSrc);
+    if (jDst != NULL) (*env)->DeleteLocalRef(env, jDst);
+    if (jRes == NULL) {
+        return NULL;
+    }
+    char* out = nier_copy_string(env, jRes);
+    (*env)->DeleteLocalRef(env, jRes);
+    return out;
+}
+
+char* nierResolveUidPackage(int uid) {
+    JNIEnv* env = nier_get_env();
+    if (env == NULL || g_process_resolver == NULL || g_resolve_uid_method == NULL) {
+        return NULL;
+    }
+    jstring jRes = (jstring)(*env)->CallObjectMethod(
+        env, g_process_resolver, g_resolve_uid_method, (jint)uid);
+    if ((*env)->ExceptionCheck(env) == JNI_TRUE) {
+        (*env)->ExceptionClear(env);
+        jRes = NULL;
+    }
+    if (jRes == NULL) {
+        return NULL;
+    }
+    char* out = nier_copy_string(env, jRes);
+    (*env)->DeleteLocalRef(env, jRes);
+    return out;
 }
 
 static char* nier_copy_string(JNIEnv* env, jstring str) {
@@ -329,5 +378,39 @@ Java_com_nier_client_core_NierCore_nativeSetLogListener(JNIEnv* env, jobject thi
     }
     g_log_method = method;
     g_log_listener = (*env)->NewGlobalRef(env, listener);
+    (*env)->DeleteLocalRef(env, clazz);
+}
+
+JNIEXPORT void JNICALL
+Java_com_nier_client_core_NierCore_nativeSetProcessResolver(JNIEnv* env, jobject thiz, jobject resolver) {
+    (void)thiz;
+    if (g_process_resolver != NULL) {
+        (*env)->DeleteGlobalRef(env, g_process_resolver);
+        g_process_resolver = NULL;
+        g_resolve_process_method = NULL;
+        g_resolve_uid_method = NULL;
+    }
+    if (resolver == NULL) {
+        return;
+    }
+    jclass clazz = (*env)->GetObjectClass(env, resolver);
+    jmethodID procMethod = (*env)->GetMethodID(
+        env, clazz, "resolveProcess",
+        "(ILjava/lang/String;ILjava/lang/String;I)Ljava/lang/String;");
+    if (procMethod == NULL || (*env)->ExceptionCheck(env) == JNI_TRUE) {
+        (*env)->ExceptionClear(env);
+        (*env)->DeleteLocalRef(env, clazz);
+        return;
+    }
+    jmethodID uidMethod = (*env)->GetMethodID(
+        env, clazz, "resolveUidPackage", "(I)Ljava/lang/String;");
+    if (uidMethod == NULL || (*env)->ExceptionCheck(env) == JNI_TRUE) {
+        (*env)->ExceptionClear(env);
+        (*env)->DeleteLocalRef(env, clazz);
+        return;
+    }
+    g_resolve_process_method = procMethod;
+    g_resolve_uid_method = uidMethod;
+    g_process_resolver = (*env)->NewGlobalRef(env, resolver);
     (*env)->DeleteLocalRef(env, clazz);
 }

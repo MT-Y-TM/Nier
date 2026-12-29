@@ -12,10 +12,14 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"strings"
 	"syscall"
 	"time"
+	"unsafe"
 
 	"github.com/metacubex/mihomo/component/dialer"
+	"github.com/metacubex/mihomo/component/process"
+	constant "github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/log"
 )
 
@@ -45,6 +49,60 @@ func isTunInternalAddress(address string) bool {
 		return tunSubnet4.Contains(addr.Unmap())
 	}
 	return tunSubnet6.Contains(addr)
+}
+
+// resolveAndroidPackageName 为 Mihomo 提供 Android 包名识别能力：
+// - API 29+ (Android 10+)：优先调用 Kotlin ConnectivityManager.getConnectionOwnerUid
+// - API 24-28 (Android 9 及以下，或兜底)：通过 /proc/net/* 查询 socket UID 再映射为包名
+func resolveAndroidPackageName(metadata *constant.Metadata) (string, error) {
+	if metadata == nil || !metadata.SrcIP.IsValid() {
+		return "", process.ErrNotFound
+	}
+	netName := strings.ToLower(metadata.NetWork.String())
+	if androidSdkVersion >= 29 && metadata.DstIP.IsValid() {
+		proto := 0
+		if netName == "tcp" {
+			proto = 6
+		} else if netName == "udp" {
+			proto = 17
+		}
+		if proto != 0 {
+			cSrc := C.CString(metadata.SrcIP.Unmap().String())
+			cDst := C.CString(metadata.DstIP.Unmap().String())
+			res := C.nierResolveProcess(
+				C.int(proto),
+				cSrc,
+				C.int(metadata.SrcPort),
+				cDst,
+				C.int(metadata.DstPort),
+			)
+			C.free(unsafe.Pointer(cSrc))
+			C.free(unsafe.Pointer(cDst))
+			if res != nil {
+				pkg := C.GoString(res)
+				C.free(unsafe.Pointer(res))
+				if pkg != "" {
+					return pkg, nil
+				}
+			}
+		}
+	}
+	uid, _, err := process.FindProcessName(netName, metadata.SrcIP.Unmap(), int(metadata.SrcPort))
+	if uid > 0 {
+		res := C.nierResolveUidPackage(C.int(uid))
+		if res != nil {
+			pkg := C.GoString(res)
+			C.free(unsafe.Pointer(res))
+			if pkg != "" {
+				return pkg, nil
+			}
+		}
+	}
+	if err != nil {
+		log.Debugln("[NIER] resolveAndroidPackageName(%s %s:%d -> %s:%d) uid=%d err=%v",
+			netName, metadata.SrcIP, metadata.SrcPort, metadata.DstIP, metadata.DstPort, uid, err)
+	}
+	return "", process.ErrNotFound
 }
 
 func cJSON(v any) *C.char {

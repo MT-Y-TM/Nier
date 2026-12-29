@@ -3,7 +3,9 @@ package com.nier.client.core
 import android.app.ActivityManager
 import android.content.Context
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
 import android.net.VpnService
+import android.os.Build
 import android.os.Debug
 import android.os.Handler
 import android.os.Looper
@@ -13,6 +15,8 @@ import com.nier.client.vpn.NierTileService
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.net.InetSocketAddress
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 
 /**
@@ -20,7 +24,7 @@ import java.util.concurrent.Executors
  *
  * 位于应用主进程；NierVpnService 与 Flutter UI 共享同一进程。
  */
-object CoreManager : LogListener, SocketProtector {
+object CoreManager : LogListener, SocketProtector, ProcessResolver {
 
     private const val TAG = "NierCore"
     const val MODE_DIRECT = "direct"
@@ -72,7 +76,41 @@ object CoreManager : LogListener, SocketProtector {
         Thread(r, "nier-health").apply { isDaemon = true }
     }
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val uidPackageCache = ConcurrentHashMap<Int, String>()
     private var trafficTimer: Runnable? = null
+
+    override fun resolveProcess(
+        protocol: Int,
+        srcIp: String,
+        srcPort: Int,
+        dstIp: String,
+        dstPort: Int
+    ): String? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
+        val ctx = appContext ?: return null
+        return runCatching {
+            val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return null
+            val uid = cm.getConnectionOwnerUid(
+                protocol,
+                InetSocketAddress(srcIp, srcPort),
+                InetSocketAddress(dstIp, dstPort)
+            )
+            if (uid <= 0) null else resolveUidPackage(uid)
+        }.getOrNull()
+    }
+
+    override fun resolveUidPackage(uid: Int): String? {
+        if (uid <= 0) return null
+        uidPackageCache[uid]?.let { return it.ifEmpty { null } }
+        val ctx = appContext ?: return null
+        val pkg = runCatching {
+            ctx.packageManager.getPackagesForUid(uid)?.firstOrNull()
+        }.getOrNull()
+        if (uidPackageCache.size > 512) uidPackageCache.clear()
+        uidPackageCache[uid] = pkg ?: ""
+        return pkg
+    }
 
     fun attach(context: Context): CoreManager {
         appContext = context.applicationContext
@@ -108,6 +146,7 @@ object CoreManager : LogListener, SocketProtector {
         NierCore.nativeInit(home.absolutePath, versionName, android.os.Build.VERSION.SDK_INT)
         NierCore.nativeSetSocketProtector(this)
         NierCore.nativeSetLogListener(this)
+        NierCore.nativeSetProcessResolver(this)
         NierCore.nativeSubscribeLog()
         coreInitialized = true
         mode = runCatching { NierCore.nativeQueryMode() }.getOrDefault(MODE_RULE)
