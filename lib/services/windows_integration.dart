@@ -13,8 +13,10 @@ import '../providers.dart';
 import '../ui/windows_title_bar.dart';
 import 'app_performance_settings.dart';
 import 'health_check_controller.dart';
+import 'kernel_settings.dart';
 import 'profile_store.dart';
 import 'single_instance.dart';
+import 'windows_admin.dart';
 
 /// 关闭窗口弹窗的选择结果。
 class CloseWindowDecision {
@@ -219,12 +221,15 @@ class WindowsIntegrationController
   }
 
   Future<void> _initStartup(SharedPreferences prefs) async {
-    if (!LaunchAtLogin.isSupported()) return;
-    final launcher = LaunchAtLogin.createWithIdAndDisplayName('Nier', 'Nier');
-    if (launcher == null) return;
-    _launchAtLogin = launcher;
-    launcher.setProgram(Platform.resolvedExecutable, const ['--autostart']);
-    final actual = launcher.isEnabled;
+    final launcher = LaunchAtLogin.isSupported()
+        ? LaunchAtLogin.createWithIdAndDisplayName('Nier', 'Nier')
+        : null;
+    if (launcher != null) {
+      _launchAtLogin = launcher;
+      launcher.setProgram(Platform.resolvedExecutable, const ['--autostart']);
+    }
+    final elevatedTask = await WindowsAdmin.isElevatedTaskEnabled();
+    final actual = (launcher?.isEnabled ?? false) || elevatedTask;
     if (actual != prefs.getBool(_startupKey)) {
       state = state.copyWith(startup: actual);
       await _persist();
@@ -511,16 +516,81 @@ class WindowsIntegrationController
   Future<String?> setStartup(bool enabled) async {
     if (!Platform.isWindows) return null;
     final launcher = _launchAtLogin;
-    if (launcher == null) return '当前系统不支持开机自启动';
     try {
-      launcher.setProgram(Platform.resolvedExecutable, const ['--autostart']);
-      final ok = enabled ? launcher.enable() : launcher.disable();
-      if (!ok) return '开机自启动设置失败';
-      state = state.copyWith(startup: launcher.isEnabled);
-      await _persist();
-      return null;
+      if (enabled) {
+        final kernel = await kernelSettingsFromPrefs();
+        if (kernel.tunEnabled) {
+          final taskOk = await WindowsAdmin.enableElevatedTask(
+            args: const ['--autostart'],
+          );
+          if (taskOk) {
+            if (launcher != null && launcher.isEnabled) {
+              launcher.disable();
+            }
+            state = state.copyWith(startup: true);
+            await _persist();
+            return null;
+          }
+          // 未获得管理员权限时退回普通自启（下次启动仍会按 TUN 标记自动弹 UAC）。
+        } else {
+          await WindowsAdmin.disableElevatedTask();
+        }
+        if (launcher == null) return '当前系统不支持开机自启动';
+        launcher.setProgram(Platform.resolvedExecutable, const ['--autostart']);
+        final ok = launcher.enable();
+        if (!ok) return '开机自启动设置失败';
+        state = state.copyWith(startup: launcher.isEnabled);
+        await _persist();
+        return null;
+      } else {
+        await WindowsAdmin.disableElevatedTask();
+        if (launcher != null) {
+          launcher.setProgram(
+            Platform.resolvedExecutable,
+            const ['--autostart'],
+          );
+          launcher.disable();
+        }
+        final stillElevated = await WindowsAdmin.isElevatedTaskEnabled();
+        final actual = (launcher?.isEnabled ?? false) || stillElevated;
+        state = state.copyWith(startup: actual);
+        await _persist();
+        if (actual) {
+          return '关闭最高权限开机自启需要管理员权限';
+        }
+        return null;
+      }
     } catch (error) {
       return '开机自启动设置失败：$error';
+    }
+  }
+
+  /// 根据是否需要管理员权限（TUN 模式开关）同步开机自启方式：
+  /// - 开启 TUN：优先使用计划任务 Highest 静默提权启动，并移除普通注册表自启避免双开；
+  /// - 关闭 TUN（普通系统代理）：切回普通用户自启，不要求管理员权限。
+  Future<void> syncStartupPrivilegeMode({required bool requireAdmin}) async {
+    if (!Platform.isWindows || !state.startup) return;
+    final launcher = _launchAtLogin;
+    try {
+      if (requireAdmin) {
+        final taskOk = await WindowsAdmin.enableElevatedTask(
+          args: const ['--autostart'],
+        );
+        if (taskOk && launcher != null && launcher.isEnabled) {
+          launcher.disable();
+        }
+      } else {
+        await WindowsAdmin.disableElevatedTask();
+        if (launcher != null && !launcher.isEnabled) {
+          launcher.setProgram(
+            Platform.resolvedExecutable,
+            const ['--autostart'],
+          );
+          launcher.enable();
+        }
+      }
+    } catch (error) {
+      debugPrint('[WindowsIntegration] syncStartupPrivilegeMode failed: $error');
     }
   }
 

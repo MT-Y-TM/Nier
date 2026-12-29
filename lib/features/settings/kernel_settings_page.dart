@@ -4,7 +4,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../services/kernel_settings.dart';
+import '../../services/single_instance.dart';
 import '../../services/windows_admin.dart';
+import '../../services/windows_integration.dart';
 import '../../ui/app_layout.dart';
 import '../../ui/fancy_motion.dart';
 import '../../ui/windows_title_bar.dart';
@@ -23,6 +25,7 @@ class _KernelSettingsPageState extends ConsumerState<KernelSettingsPage> {
   late final TextEditingController _httpCtrl;
   late final TextEditingController _tunMtuCtrl;
   bool? _isAdmin;
+  bool _relaunching = false;
 
   @override
   void initState() {
@@ -76,11 +79,16 @@ class _KernelSettingsPageState extends ConsumerState<KernelSettingsPage> {
   }
 
   Future<void> _relaunchAsAdmin() async {
+    if (_relaunching) return;
+    setState(() => _relaunching = true);
     final ok = await WindowsAdmin.relaunchElevated();
     if (!mounted) return;
     if (ok) {
+      // 先释放单实例锁再退出旧进程，确保新提权进程不会因锁冲突被拦截退出。
+      await SingleInstanceGuard.dispose();
       await WindowsTitleBarBridge.forceQuit();
     } else {
+      setState(() => _relaunching = false);
       _snack('未获得管理员权限，已取消重启');
     }
   }
@@ -214,9 +222,14 @@ class _KernelSettingsPageState extends ConsumerState<KernelSettingsPage> {
                   children: [
                     SwitchListTile(
                       value: settings.tunEnabled,
-                      onChanged: (value) => notifier.update(
-                        (current) => current.copyWith(tunEnabled: value),
-                      ),
+                      onChanged: (value) async {
+                        await notifier.update(
+                          (current) => current.copyWith(tunEnabled: value),
+                        );
+                        await ref
+                            .read(windowsIntegrationProvider.notifier)
+                            .syncStartupPrivilegeMode(requireAdmin: value);
+                      },
                       secondary: Icon(
                         Icons.vpn_lock_outlined,
                         color: theme.colorScheme.primary,
@@ -225,16 +238,26 @@ class _KernelSettingsPageState extends ConsumerState<KernelSettingsPage> {
                       subtitle: Text(
                         _isAdmin == true
                             ? '管理员权限：已获取（修改后重新连接生效）'
-                            : '需要管理员权限创建 Wintun 虚拟网卡',
+                            : '开启后启动时将自动申请管理员权限以创建 Wintun 虚拟网卡',
                       ),
                     ),
                     if (_isAdmin == false)
                       Padding(
                         padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
                         child: OutlinedButton.icon(
-                          onPressed: _relaunchAsAdmin,
-                          icon: const Icon(Icons.admin_panel_settings_outlined),
-                          label: const Text('以管理员身份重启'),
+                          onPressed: _relaunching ? null : _relaunchAsAdmin,
+                          icon: _relaunching
+                              ? const SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(Icons.admin_panel_settings_outlined),
+                          label: Text(
+                            _relaunching ? '正在重启…' : '以管理员身份重启',
+                          ),
                         ),
                       ),
                     if (settings.tunEnabled) ...[

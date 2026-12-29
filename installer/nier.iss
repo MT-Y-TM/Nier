@@ -129,7 +129,11 @@ begin
 end;
 
 function InitializeUninstall(): Boolean;
+var
+  ResultCode: Integer;
 begin
   KillRunningProcesses();
+  // 卸载时顺便清理可能存在的最高权限开机自启计划任务
+  Exec(ExpandConstant('{sys}\schtasks.exe'), '/Delete /TN "Nier" /F', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   Result := True;
 end;

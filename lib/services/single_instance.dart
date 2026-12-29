@@ -36,7 +36,11 @@ class SingleInstanceGuard {
 
   /// 启动时检查是否已有实例在运行。
   /// 返回 `true` 表示当前进程可以继续启动；返回 `false` 表示应立即退出。
-  static Future<bool> ensureSingleInstance() async {
+  /// 当 [waitForPrevious] 为 `true`（例如提权重启）时，会先等待旧实例释放锁再继续。
+  static Future<bool> ensureSingleInstance({
+    bool waitForPrevious = false,
+    int? waitPid,
+  }) async {
     if (!Platform.isWindows) return true;
 
     String currentVersion = '0.0.0';
@@ -47,6 +51,10 @@ class SingleInstanceGuard {
 
     final lockFile = await _resolveLockFile();
     _lockFile = lockFile;
+
+    if (waitForPrevious) {
+      await _waitForPreviousExit(lockFile, waitPid: waitPid);
+    }
 
     if (await lockFile.exists()) {
       try {
@@ -77,6 +85,31 @@ class SingleInstanceGuard {
 
     await _startServer(lockFile, currentVersion);
     return true;
+  }
+
+  /// 等待提权重启前的旧实例释放锁文件并退出，避免新进程被自身单实例锁拦截。
+  static Future<void> _waitForPreviousExit(
+    File lockFile, {
+    int? waitPid,
+  }) async {
+    for (var i = 0; i < 40; i++) {
+      if (!await lockFile.exists()) return;
+      try {
+        final raw = await lockFile.readAsString();
+        final data = jsonDecode(raw) as Map<String, dynamic>;
+        final lockPid = (data['pid'] as num?)?.toInt();
+        final port = (data['port'] as num?)?.toInt() ?? 0;
+        if (waitPid != null && lockPid != null && lockPid != waitPid) {
+          return;
+        }
+        if (port <= 0) return;
+        final alive = await _probeInstance(port);
+        if (alive == null) return;
+      } catch (_) {
+        return;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+    }
   }
 
   static Future<String?> _probeInstance(int port) async {
