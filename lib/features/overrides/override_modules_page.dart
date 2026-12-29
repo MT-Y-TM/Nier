@@ -8,6 +8,7 @@ import '../../services/override_store.dart';
 import '../../services/profile_store.dart';
 import '../../services/runtime_actions.dart';
 import '../../ui/app_layout.dart';
+import '../../ui/nier_menu.dart';
 import '../../ui/fancy_motion.dart';
 import 'override_module_editor_page.dart';
 import 'override_providers.dart';
@@ -223,15 +224,37 @@ class _ModuleCard extends ConsumerWidget {
                       ],
                     ),
                   ),
-                  PopupMenuButton<String>(
+                  NierMenuButton<String>(
                     tooltip: '更多操作',
                     onSelected: (action) => _onAction(context, ref, action),
-                    itemBuilder: (context) => [
-                      const PopupMenuItem(value: 'mount', child: Text('挂载与作用范围')),
-                      const PopupMenuItem(value: 'rename', child: Text('重命名')),
-                      const PopupMenuItem(value: 'up', child: Text('上移')),
-                      const PopupMenuItem(value: 'down', child: Text('下移')),
-                      const PopupMenuItem(value: 'delete', child: Text('删除')),
+                    items: const [
+                      NierMenuItem(
+                        value: 'mount',
+                        label: '挂载与作用范围',
+                        icon: Icons.link_rounded,
+                      ),
+                      NierMenuItem(
+                        value: 'rename',
+                        label: '重命名',
+                        icon: Icons.edit_outlined,
+                      ),
+                      NierMenuItem(
+                        value: 'up',
+                        label: '上移',
+                        icon: Icons.arrow_upward_rounded,
+                      ),
+                      NierMenuItem(
+                        value: 'down',
+                        label: '下移',
+                        icon: Icons.arrow_downward_rounded,
+                      ),
+                      NierMenuItem(
+                        value: 'delete',
+                        label: '删除',
+                        icon: Icons.delete_outline_rounded,
+                        destructive: true,
+                        dividerBefore: true,
+                      ),
                     ],
                   ),
                 ],

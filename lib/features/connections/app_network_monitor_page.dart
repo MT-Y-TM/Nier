@@ -12,6 +12,7 @@ import '../../services/override_store.dart';
 import '../../services/profile_store.dart';
 import '../../services/routing_templates.dart';
 import '../../ui/app_layout.dart';
+import '../../ui/nier_menu.dart';
 import '../../ui/nier_select.dart';
 
 enum _MonitorView { uniqueDomains, rawLogs }
@@ -995,8 +996,9 @@ class _AppNetworkMonitorPageState extends ConsumerState<AppNetworkMonitorPage> {
                         ),
                       ),
                     ),
-                    PopupMenuButton<String>(
+                    NierMenuButton<String>(
                       tooltip: '批量选择',
+                      menuWidth: 160,
                       icon: const Icon(Icons.checklist, size: 20),
                       onSelected: (action) {
                         if (action == 'all') {
@@ -1007,21 +1009,28 @@ class _AppNetworkMonitorPageState extends ConsumerState<AppNetworkMonitorPage> {
                           setState(_selectedHosts.clear);
                         }
                       },
-                      itemBuilder: (_) => [
-                        PopupMenuItem(
+                      items: [
+                        NierMenuItem(
                           value: 'all',
+                          label: allSelected ? '取消全选' : '全选当前',
+                          icon: allSelected
+                              ? Icons.deselect_rounded
+                              : Icons.select_all_rounded,
                           enabled: domains.isNotEmpty,
-                          child: Text(allSelected ? '取消全选' : '全选当前'),
                         ),
-                        PopupMenuItem(
+                        NierMenuItem(
                           value: 'invert',
+                          label: '反选当前',
+                          icon: Icons.flip_rounded,
                           enabled: domains.isNotEmpty,
-                          child: const Text('反选当前'),
                         ),
-                        PopupMenuItem(
+                        NierMenuItem(
                           value: 'clear',
+                          label: '清空已选',
+                          icon: Icons.clear_all_rounded,
                           enabled: _selectedHosts.isNotEmpty,
-                          child: const Text('清空已选'),
+                          destructive: true,
+                          dividerBefore: true,
                         ),
                       ],
                     ),

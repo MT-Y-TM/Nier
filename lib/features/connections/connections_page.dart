@@ -8,6 +8,7 @@ import '../../providers.dart';
 import '../../theme_system/theme_system.dart';
 import '../../ui/app_layout.dart';
 import '../../ui/fancy_motion.dart';
+import '../../ui/nier_menu.dart';
 import '../overrides/app_picker.dart';
 import 'app_network_monitor_page.dart';
 
@@ -233,20 +234,16 @@ class _ConnectionsPageState extends ConsumerState<ConnectionsPage> {
               const SizedBox(height: 10),
               Row(
                 children: [
-                  PopupMenuButton<ConnectionSortField>(
+                  NierMenuButton<ConnectionSortField>(
                     tooltip: '排序条件',
-                    initialValue: _sortField,
+                    menuWidth: 168,
                     onSelected: (value) => setState(() => _sortField = value),
-                    itemBuilder: (context) => [
+                    items: [
                       for (final value in ConnectionSortField.values)
-                        PopupMenuItem<ConnectionSortField>(
+                        NierMenuItem<ConnectionSortField>(
                           value: value,
-                          child: Row(
-                            children: [
-                              Expanded(child: Text(value.label)),
-                              if (value == _sortField) const Icon(Icons.check, size: 18),
-                            ],
-                          ),
+                          label: value.label,
+                          selected: value == _sortField,
                         ),
                     ],
                     child: Container(

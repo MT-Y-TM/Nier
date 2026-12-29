@@ -12,6 +12,7 @@ import '../../services/proxy_selection_store.dart';
 import '../../services/ui_motion_settings.dart';
 import '../../ui/app_layout.dart';
 import '../../ui/fancy_motion.dart';
+import '../../ui/nier_menu.dart';
 import 'proxies_providers.dart';
 
 /// 代理页：按当前模式展示分组、查看/切换节点、测延迟。
@@ -110,21 +111,17 @@ class _ProxiesPageState extends ConsumerState<ProxiesPage> {
                       onPressed: () => ref.read(proxyViewSettingsProvider.notifier).setGrid(!grid),
                       icon: Icon(grid ? Icons.view_list_outlined : Icons.grid_view_outlined),
                     ),
-                    PopupMenuButton<ProxyNodeSort>(
+                    NierMenuButton<ProxyNodeSort>(
                       tooltip: '节点排序',
+                      menuWidth: 168,
                       icon: const Icon(Icons.sort),
-                      initialValue: sort,
                       onSelected: (value) => ref.read(proxyViewSettingsProvider.notifier).setSort(value),
-                      itemBuilder: (context) => [
+                      items: [
                         for (final value in ProxyNodeSort.values)
-                          PopupMenuItem<ProxyNodeSort>(
+                          NierMenuItem<ProxyNodeSort>(
                             value: value,
-                            child: Row(
-                              children: [
-                                Expanded(child: Text(value.label)),
-                                if (value == sort) const Icon(Icons.check, size: 18),
-                              ],
-                            ),
+                            label: value.label,
+                            selected: value == sort,
                           ),
                       ],
                     ),

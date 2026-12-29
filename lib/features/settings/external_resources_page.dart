@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../providers.dart';
 import '../../services/external_resources.dart';
 import '../../ui/app_layout.dart';
+import '../../ui/nier_menu.dart';
 import '../../ui/fancy_motion.dart';
 
 class _ResourceDownloadState {
@@ -398,22 +399,41 @@ class _ResourceCard extends StatelessWidget {
                     onPressed: restoring ? null : onUpdate,
                     icon: const Icon(Icons.download_outlined),
                   ),
-                PopupMenuButton<String>(
+                NierMenuButton<String>(
                   enabled: !restoring,
+                  tooltip: '更多操作',
                   onSelected: (value) {
                     if (value == 'update') onUpdate();
                     if (value == 'cancel') onCancel();
                     if (value == 'edit') onEditUrls();
                     if (value == 'restore') onRestore();
                   },
-                  itemBuilder: (context) => [
+                  items: [
                     if (!downloading)
-                      const PopupMenuItem(value: 'update', child: Text('更新此资源'))
+                      const NierMenuItem(
+                        value: 'update',
+                        label: '更新此资源',
+                        icon: Icons.refresh_rounded,
+                      )
                     else
-                      const PopupMenuItem(value: 'cancel', child: Text('取消下载')),
-                    const PopupMenuItem(value: 'edit', child: Text('编辑下载来源')),
+                      const NierMenuItem(
+                        value: 'cancel',
+                        label: '取消下载',
+                        icon: Icons.close_rounded,
+                        destructive: true,
+                      ),
+                    const NierMenuItem(
+                      value: 'edit',
+                      label: '编辑下载来源',
+                      icon: Icons.link_rounded,
+                    ),
                     if (status.hasExternal && !downloading)
-                      const PopupMenuItem(value: 'restore', child: Text('恢复内置版本')),
+                      const NierMenuItem(
+                        value: 'restore',
+                        label: '恢复内置版本',
+                        icon: Icons.restore_rounded,
+                        dividerBefore: true,
+                      ),
                   ],
                 ),
               ],
