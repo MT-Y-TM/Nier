@@ -1,0 +1,808 @@
+import 'dart:async';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../core/models.dart';
+import '../../models/override_module.dart';
+import '../../providers.dart';
+import '../../services/app_routing_settings.dart';
+import '../../services/config_composer.dart';
+import '../../services/override_store.dart';
+import '../../services/profile_store.dart';
+import '../../services/routing_templates.dart';
+import '../../ui/app_layout.dart';
+
+enum _MonitorView { uniqueDomains, rawLogs }
+
+enum _ChainFilter { all, direct, proxy, reject }
+
+class _DomainAggregate {
+  _DomainAggregate({
+    required this.host,
+    required this.lastChain,
+    required this.lastRule,
+    required this.lastNetwork,
+    required this.lastSeen,
+  });
+
+  final String host;
+  String lastChain;
+  String lastRule;
+  String lastNetwork;
+  DateTime lastSeen;
+  int hitCount = 1;
+  int upload = 0;
+  int download = 0;
+
+  bool get isDirect => lastChain.toUpperCase().contains('DIRECT');
+  bool get isReject => lastChain.toUpperCase().contains('REJECT');
+}
+
+class _RawLogRecord {
+  const _RawLogRecord({
+    required this.key,
+    required this.host,
+    required this.network,
+    required this.chain,
+    required this.rule,
+    required this.upload,
+    required this.download,
+    required this.seenAt,
+  });
+
+  final String key;
+  final String host;
+  final String network;
+  final String chain;
+  final String rule;
+  final int upload;
+  final int download;
+  final DateTime seenAt;
+}
+
+/// 跨平台单应用网络监控页：
+/// 仅针对选中的单个应用采集连接记录、自动去重域名、支持快速多选并导出为
+/// 新建覆写模块或合并入已有覆写模块的自定义分流模板。
+class AppNetworkMonitorPage extends ConsumerStatefulWidget {
+  const AppNetworkMonitorPage({super.key, required this.app});
+
+  final InstalledApp app;
+
+  @override
+  ConsumerState<AppNetworkMonitorPage> createState() =>
+      _AppNetworkMonitorPageState();
+}
+
+class _AppNetworkMonitorPageState extends ConsumerState<AppNetworkMonitorPage> {
+  static const int _maxUniqueDomains = 500;
+  static const int _maxRawLogs = 300;
+
+  final _searchCtrl = TextEditingController();
+  final Map<String, _DomainAggregate> _domains = {};
+  final List<_RawLogRecord> _rawLogs = [];
+  final Set<String> _seenConnIds = {};
+  final Set<String> _selectedHosts = {};
+  final Map<String, ({int up, int down})> _connBytes = {};
+
+  Timer? _timer;
+  bool _polling = false;
+  bool _paused = false;
+  bool _sawAnyWithoutProcess = false;
+  _MonitorView _view = _MonitorView.uniqueDomains;
+  _ChainFilter _chainFilter = _ChainFilter.all;
+
+  @override
+  void initState() {
+    super.initState();
+    _poll();
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) => _poll());
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _poll() async {
+    if (_paused || _polling) return;
+    if (ref.read(coreControllerProvider).status.state != CoreState.running) {
+      return;
+    }
+    _polling = true;
+    try {
+      final snapshot = await ref.read(bridgeProvider).queryConnections();
+      if (!mounted || _paused) return;
+      final now = DateTime.now();
+      var anyMissingProcess = false;
+      var changed = false;
+
+      for (final conn in snapshot.connections) {
+        if (conn.process.isEmpty && conn.processPath.isEmpty) {
+          anyMissingProcess = true;
+        }
+        if (!conn.matchesApp(widget.app.packageName)) continue;
+
+        final targetHost = _extractHostKey(conn);
+        if (targetHost.isEmpty) continue;
+        final isNewConn = _seenConnIds.add(conn.id);
+        final prev = _connBytes[conn.id];
+        final deltaUp = prev == null
+            ? conn.upload
+            : (conn.upload - prev.up).clamp(0, 1 << 40).toInt();
+        final deltaDown = prev == null
+            ? conn.download
+            : (conn.download - prev.down).clamp(0, 1 << 40).toInt();
+        _connBytes[conn.id] = (up: conn.upload, down: conn.download);
+
+        final agg = _domains[targetHost];
+        if (agg == null) {
+          if (_domains.length >= _maxUniqueDomains) {
+            final oldestKey = _domains.entries
+                .reduce((a, b) => a.value.lastSeen.isBefore(b.value.lastSeen) ? a : b)
+                .key;
+            _domains.remove(oldestKey);
+          }
+          _domains[targetHost] = _DomainAggregate(
+            host: targetHost,
+            lastChain: conn.chains,
+            lastRule: conn.rule.isEmpty ? '-' : conn.rule,
+            lastNetwork: conn.network.toUpperCase(),
+            lastSeen: now,
+          )
+            ..upload = deltaUp
+            ..download = deltaDown;
+          changed = true;
+        } else {
+          if (isNewConn) agg.hitCount++;
+          agg.upload += deltaUp;
+          agg.download += deltaDown;
+          agg.lastChain = conn.chains;
+          agg.lastRule = conn.rule.isEmpty ? '-' : conn.rule;
+          agg.lastNetwork = conn.network.toUpperCase();
+          agg.lastSeen = now;
+          if (isNewConn || deltaUp > 0 || deltaDown > 0) changed = true;
+        }
+
+        if (isNewConn) {
+          _rawLogs.insert(
+            0,
+            _RawLogRecord(
+              key: conn.id,
+              host: targetHost,
+              network: conn.network.toUpperCase(),
+              chain: conn.chains,
+              rule: conn.rule.isEmpty ? '-' : conn.rule,
+              upload: conn.upload,
+              download: conn.download,
+              seenAt: now,
+            ),
+          );
+          if (_rawLogs.length > _maxRawLogs) {
+            _rawLogs.removeRange(_maxRawLogs, _rawLogs.length);
+          }
+          changed = true;
+        }
+      }
+
+      if (anyMissingProcess != _sawAnyWithoutProcess) {
+        _sawAnyWithoutProcess = anyMissingProcess;
+        changed = true;
+      }
+      if (changed && mounted) setState(() {});
+    } catch (_) {
+      // 单次轮询失败忽略
+    } finally {
+      _polling = false;
+    }
+  }
+
+  String _extractHostKey(ConnectionInfo conn) {
+    if (conn.host.trim().isNotEmpty) return conn.host.trim().toLowerCase();
+    final dest = conn.destination.trim();
+    if (dest.isEmpty) return '';
+    // IPv6 `[addr]:port` or IPv4 `ip:port`
+    if (dest.startsWith('[')) {
+      final end = dest.indexOf(']');
+      return end > 1 ? dest.substring(1, end) : dest;
+    }
+    final colon = dest.lastIndexOf(':');
+    return colon > 0 ? dest.substring(0, colon) : dest;
+  }
+
+  List<_DomainAggregate> get _filteredDomains {
+    final q = _searchCtrl.text.trim().toLowerCase();
+    final list = _domains.values.where((d) {
+      switch (_chainFilter) {
+        case _ChainFilter.direct:
+          if (!d.isDirect) return false;
+          break;
+        case _ChainFilter.proxy:
+          if (d.isDirect || d.isReject) return false;
+          break;
+        case _ChainFilter.reject:
+          if (!d.isReject) return false;
+          break;
+        case _ChainFilter.all:
+          break;
+      }
+      if (q.isEmpty) return true;
+      return d.host.contains(q) ||
+          d.lastChain.toLowerCase().contains(q) ||
+          d.lastRule.toLowerCase().contains(q);
+    }).toList();
+    list.sort((a, b) => b.lastSeen.compareTo(a.lastSeen));
+    return list;
+  }
+
+  List<_RawLogRecord> get _filteredLogs {
+    final q = _searchCtrl.text.trim().toLowerCase();
+    if (q.isEmpty) return _rawLogs;
+    return _rawLogs
+        .where(
+          (e) =>
+              e.host.contains(q) ||
+              e.chain.toLowerCase().contains(q) ||
+              e.rule.toLowerCase().contains(q),
+        )
+        .toList(growable: false);
+  }
+
+  void _clear() {
+    setState(() {
+      _domains.clear();
+      _rawLogs.clear();
+      _seenConnIds.clear();
+      _connBytes.clear();
+      _selectedHosts.clear();
+    });
+  }
+
+  Future<void> _exportToOverride() async {
+    if (_selectedHosts.isEmpty) return;
+    final store = await OverrideStore.instance();
+    final modules = store.modules;
+    final groupTargets = <String>{'DIRECT', 'REJECT'};
+    try {
+      final groups = await ref.read(bridgeProvider).queryProxies();
+      for (final g in groups) {
+        if (g.name.trim().isNotEmpty && !g.hidden) {
+          groupTargets.add(g.name.trim());
+        }
+      }
+    } catch (_) {}
+
+    if (!mounted) return;
+    final result = await showDialog<_ExportResult>(
+      context: context,
+      builder: (_) => _ExportOverrideDialog(
+        defaultName: '${widget.app.label}-分流',
+        selectedDomainsCount: _selectedHosts.length,
+        modules: modules,
+        targets: groupTargets.toList(growable: false),
+      ),
+    );
+    if (result == null || !mounted) return;
+
+    final template = RoutingTemplate(
+      id: DateTime.now().millisecondsSinceEpoch.toString(),
+      name: result.templateName,
+      apps: result.includeApp ? [widget.app.packageName] : const [],
+      domains: _selectedHosts.toList()..sort(),
+      targets: result.targets,
+    );
+
+    if (result.existingModuleId == null) {
+      final config = OverrideConfig(routingTemplates: [template]);
+      final created = await store.add(
+        name: result.templateName,
+        content: config.toYaml(),
+      );
+      if (result.mountToCurrentProfile) {
+        final profileStore = await ProfileStore.instance();
+        final currentId = ref.read(currentProfileIdProvider);
+        final profiles = await profileStore.list();
+        for (final profile in profiles) {
+          if (profile.id == currentId &&
+              !profile.overrideIds.contains(created.id)) {
+            await profileStore.setOverrideIds(
+              profile,
+              [...profile.overrideIds, created.id],
+            );
+            break;
+          }
+        }
+      }
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            '已新建覆写「${created.name}」并写入 ${_selectedHosts.length} 条域名规则',
+          ),
+        ),
+      );
+    } else {
+      final targetModule = store.byId(result.existingModuleId!);
+      if (targetModule == null) return;
+      OverrideConfig existingConfig;
+      try {
+        existingConfig = OverrideConfig.fromYaml(targetModule.content);
+      } catch (_) {
+        existingConfig = const OverrideConfig();
+      }
+      final updatedConfig = existingConfig.copyWith(
+        routingTemplates: [...existingConfig.routingTemplates, template],
+      );
+      await store.update(targetModule.copyWith(content: updatedConfig.toYaml()));
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            '已合并到覆写「${targetModule.name}」的自定义分流模板，重新连接后生效',
+          ),
+        ),
+      );
+    }
+  }
+
+  String _formatTime(DateTime t) =>
+      '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}:${t.second.toString().padLeft(2, '0')}';
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final domains = _filteredDomains;
+    final logs = _filteredLogs;
+    final allSelected =
+        domains.isNotEmpty && domains.every((d) => _selectedHosts.contains(d.host));
+
+    return Scaffold(
+      appBar: AppBar(
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              widget.app.label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            Text(
+              widget.app.packageName,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          IconButton(
+            tooltip: _paused ? '继续监控' : '暂停监控',
+            onPressed: () => setState(() => _paused = !_paused),
+            icon: Icon(_paused ? Icons.play_arrow : Icons.pause),
+          ),
+          IconButton(
+            tooltip: '清空记录',
+            onPressed: _clear,
+            icon: const Icon(Icons.delete_outline),
+          ),
+        ],
+      ),
+      body: Column(
+        children: [
+          Padding(
+            padding: AppLayout.pagePadding(context, top: 8, bottom: 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SizedBox(
+                  width: double.infinity,
+                  child: SegmentedButton<_MonitorView>(
+                    segments: [
+                      ButtonSegment(
+                        value: _MonitorView.uniqueDomains,
+                        label: Text('去重域名 (${_domains.length})', maxLines: 1),
+                      ),
+                      ButtonSegment(
+                        value: _MonitorView.rawLogs,
+                        label: Text('实时日志 (${_rawLogs.length})', maxLines: 1),
+                      ),
+                    ],
+                    showSelectedIcon: false,
+                    selected: {_view},
+                    onSelectionChanged: (v) => setState(() => _view = v.first),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _searchCtrl,
+                  onChanged: (_) => setState(() {}),
+                  decoration: const InputDecoration(
+                    isDense: true,
+                    hintText: '筛选域名 / 链路 / 规则',
+                    prefixIcon: Icon(Icons.search, size: 20),
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                if (_view == _MonitorView.uniqueDomains) ...[
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      for (final (filter, label) in const [
+                        (_ChainFilter.all, '全部'),
+                        (_ChainFilter.direct, '直连'),
+                        (_ChainFilter.proxy, '代理'),
+                        (_ChainFilter.reject, '拒绝'),
+                      ])
+                        FilterChip(
+                          label: Text(label),
+                          selected: _chainFilter == filter,
+                          onSelected: (_) => setState(() => _chainFilter = filter),
+                        ),
+                    ],
+                  ),
+                  Row(
+                    children: [
+                      TextButton(
+                        onPressed: domains.isEmpty
+                            ? null
+                            : () => setState(() {
+                                  if (allSelected) {
+                                    for (final d in domains) {
+                                      _selectedHosts.remove(d.host);
+                                    }
+                                  } else {
+                                    _selectedHosts.addAll(domains.map((d) => d.host));
+                                  }
+                                }),
+                        child: Text(allSelected ? '取消全选' : '全选当前'),
+                      ),
+                      TextButton(
+                        onPressed: domains.isEmpty
+                            ? null
+                            : () => setState(() {
+                                  for (final d in domains) {
+                                    if (!_selectedHosts.remove(d.host)) {
+                                      _selectedHosts.add(d.host);
+                                    }
+                                  }
+                                }),
+                        child: const Text('反选'),
+                      ),
+                      const Spacer(),
+                      if (_selectedHosts.isNotEmpty)
+                        TextButton(
+                          onPressed: () => setState(_selectedHosts.clear),
+                          child: const Text('清空'),
+                        ),
+                    ],
+                  ),
+                ],
+                if (_sawAnyWithoutProcess && _domains.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '暂未捕获到该应用的进程连接。请确认应用正在联网；若刚刚更新或切换了配置，点击下方按钮重连即可启用进程识别。',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        OutlinedButton.icon(
+                          onPressed: () async {
+                            final profiles =
+                                await ref.read(profilesProvider.future);
+                            if (profiles.isEmpty) return;
+                            final id =
+                                await CurrentProfileController.readPersistedId();
+                            final target = profiles.firstWhere(
+                              (p) => p.id == id,
+                              orElse: () => profiles.first,
+                            );
+                            final core =
+                                ref.read(coreControllerProvider.notifier);
+                            await core.disconnect();
+                            await core.connect(target);
+                          },
+                          icon: const Icon(Icons.refresh, size: 18),
+                          label: const Text('重连并启用进程识别'),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: _view == _MonitorView.uniqueDomains
+                ? (domains.isEmpty
+                    ? Center(
+                        child: Text(
+                          '正在监听 ${widget.app.label} 的网络请求…',
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      )
+                    : ListView.builder(
+                        itemCount: domains.length,
+                        itemBuilder: (context, index) {
+                          final item = domains[index];
+                          final checked = _selectedHosts.contains(item.host);
+                          return CheckboxListTile(
+                            dense: true,
+                            value: checked,
+                            onChanged: (v) => setState(() {
+                              if (v ?? false) {
+                                _selectedHosts.add(item.host);
+                              } else {
+                                _selectedHosts.remove(item.host);
+                              }
+                            }),
+                            title: Text(
+                              item.host,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            subtitle: Text(
+                              '${item.lastNetwork} · ${item.hitCount} 次 · ${item.lastRule} → ${item.lastChain.isEmpty ? '-' : item.lastChain} · ↑${TrafficInfo.formatBytes(item.upload)} ↓${TrafficInfo.formatBytes(item.download)}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          );
+                        },
+                      ))
+                : (logs.isEmpty
+                    ? Center(
+                        child: Text(
+                          '暂无实时请求日志',
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      )
+                    : ListView.builder(
+                        itemCount: logs.length,
+                        itemBuilder: (context, index) {
+                          final rec = logs[index];
+                          final selected = _selectedHosts.contains(rec.host);
+                          return ListTile(
+                            dense: true,
+                            leading: Text(
+                              _formatTime(rec.seenAt),
+                              style: theme.textTheme.labelSmall,
+                            ),
+                            title: Text(
+                              rec.host,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            subtitle: Text(
+                              '${rec.network} · ${rec.rule} → ${rec.chain.isEmpty ? '-' : rec.chain}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            trailing: Icon(
+                              selected
+                                  ? Icons.check_circle
+                                  : Icons.add_circle_outline,
+                              size: 20,
+                              color: selected
+                                  ? theme.colorScheme.primary
+                                  : theme.colorScheme.onSurfaceVariant,
+                            ),
+                            onTap: () => setState(() {
+                              if (!selected) {
+                                _selectedHosts.add(rec.host);
+                              } else {
+                                _selectedHosts.remove(rec.host);
+                              }
+                            }),
+                          );
+                        },
+                      )),
+          ),
+        ],
+      ),
+      bottomNavigationBar: _selectedHosts.isEmpty
+          ? null
+          : SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+                child: FilledButton.icon(
+                  onPressed: _exportToOverride,
+                  icon: const Icon(Icons.rule_folder_outlined),
+                  label: Text('导出所选 ${_selectedHosts.length} 条为覆写模板'),
+                ),
+              ),
+            ),
+    );
+  }
+}
+
+class _ExportResult {
+  const _ExportResult({
+    required this.templateName,
+    required this.targets,
+    required this.existingModuleId,
+    required this.mountToCurrentProfile,
+    required this.includeApp,
+  });
+
+  final String templateName;
+  final List<String> targets;
+  final String? existingModuleId;
+  final bool mountToCurrentProfile;
+  final bool includeApp;
+}
+
+class _ExportOverrideDialog extends StatefulWidget {
+  const _ExportOverrideDialog({
+    required this.defaultName,
+    required this.selectedDomainsCount,
+    required this.modules,
+    required this.targets,
+  });
+
+  final String defaultName;
+  final int selectedDomainsCount;
+  final List<OverrideModule> modules;
+  final List<String> targets;
+
+  @override
+  State<_ExportOverrideDialog> createState() => _ExportOverrideDialogState();
+}
+
+class _ExportOverrideDialogState extends State<_ExportOverrideDialog> {
+  late final TextEditingController _nameCtrl =
+      TextEditingController(text: widget.defaultName);
+  late final Set<String> _chosenTargets = {
+    widget.targets.contains('DIRECT') ? 'DIRECT' : widget.targets.first,
+  };
+  bool _mergeIntoExisting = false;
+  String? _selectedModuleId;
+  bool _mountToCurrent = true;
+  bool _includeApp = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.modules.isNotEmpty) {
+      _selectedModuleId = widget.modules.first.id;
+    }
+  }
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final canMerge = widget.modules.isNotEmpty;
+    return AlertDialog(
+      title: Text('导出 ${widget.selectedDomainsCount} 条域名为分流模板'),
+      content: SizedBox(
+        width: 420,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TextField(
+                controller: _nameCtrl,
+                decoration: const InputDecoration(
+                  labelText: '模板 / 覆写名称',
+                  border: OutlineInputBorder(),
+                  isDense: true,
+                ),
+              ),
+              const SizedBox(height: 12),
+              Text('目标动作（可多选，多选时自动建组）',
+                  style: Theme.of(context).textTheme.labelMedium),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final target in widget.targets)
+                    FilterChip(
+                      label: Text(target),
+                      selected: _chosenTargets.contains(target),
+                      onSelected: (selected) => setState(() {
+                        if (selected) {
+                          _chosenTargets.add(target);
+                        } else if (_chosenTargets.length > 1) {
+                          _chosenTargets.remove(target);
+                        }
+                      }),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              CheckboxListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                value: _includeApp,
+                onChanged: (v) => setState(() => _includeApp = v ?? false),
+                title: const Text('同时包含该应用本身（PROCESS 规则）'),
+              ),
+              const Divider(),
+              SegmentedButton<bool>(
+                segments: [
+                  const ButtonSegment(value: false, label: Text('新建覆写')),
+                  ButtonSegment(
+                    value: true,
+                    enabled: canMerge,
+                    label: const Text('合并入已有'),
+                  ),
+                ],
+                showSelectedIcon: false,
+                selected: {_mergeIntoExisting && canMerge},
+                onSelectionChanged: (v) =>
+                    setState(() => _mergeIntoExisting = v.first),
+              ),
+              const SizedBox(height: 10),
+              if (!_mergeIntoExisting || !canMerge)
+                CheckboxListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  value: _mountToCurrent,
+                  onChanged: (v) => setState(() => _mountToCurrent = v ?? true),
+                  title: const Text('自动挂载到当前订阅'),
+                )
+              else
+                DropdownButtonFormField<String>(
+                  initialValue: _selectedModuleId,
+                  decoration: const InputDecoration(
+                    labelText: '选择目标覆写模块',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                  items: [
+                    for (final m in widget.modules)
+                      DropdownMenuItem(value: m.id, child: Text(m.name)),
+                  ],
+                  onChanged: (v) => setState(() => _selectedModuleId = v),
+                ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: () {
+            final name = _nameCtrl.text.trim().isEmpty
+                ? widget.defaultName
+                : _nameCtrl.text.trim();
+            Navigator.of(context).pop(
+              _ExportResult(
+                templateName: name,
+                targets: _chosenTargets.toList(growable: false),
+                existingModuleId:
+                    (_mergeIntoExisting && canMerge) ? _selectedModuleId : null,
+                mountToCurrentProfile: _mountToCurrent,
+                includeApp: _includeApp,
+              ),
+            );
+          },
+          child: const Text('保存'),
+        ),
+      ],
+    );
+  }
+}

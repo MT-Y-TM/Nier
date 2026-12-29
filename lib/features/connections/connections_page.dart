@@ -8,6 +8,8 @@ import '../../providers.dart';
 import '../../theme_system/theme_system.dart';
 import '../../ui/app_layout.dart';
 import '../../ui/fancy_motion.dart';
+import '../overrides/app_picker.dart';
+import 'app_network_monitor_page.dart';
 
 /// 连接排序字段。
 enum ConnectionSortField {
@@ -150,7 +152,41 @@ class _ConnectionsPageState extends ConsumerState<ConnectionsPage> {
             children: [
               Row(
                 children: [
-                  Text('连接', style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700)),
+                  InkWell(
+                    borderRadius: BorderRadius.circular(10),
+                    onTap: () async {
+                      final app = await showSingleAppPicker(context);
+                      if (app == null || !context.mounted) return;
+                      await Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => AppNetworkMonitorPage(app: app),
+                        ),
+                      );
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 4,
+                        vertical: 2,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            '连接',
+                            style: theme.textTheme.headlineSmall?.copyWith(
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          Icon(
+                            Icons.radar_outlined,
+                            size: 18,
+                            color: theme.colorScheme.primary,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
                   const SizedBox(width: 8),
                   Text('${connections.length}', style: theme.textTheme.bodyMedium),
                   const Spacer(),

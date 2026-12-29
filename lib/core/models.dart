@@ -241,6 +241,8 @@ class ConnectionInfo {
   final String chains;
   final String rule;
   final String rulePayload;
+  final String process;
+  final String processPath;
   final int upload;
   final int download;
   final DateTime? start;
@@ -255,6 +257,8 @@ class ConnectionInfo {
     this.chains = '',
     this.rule = '',
     this.rulePayload = '',
+    this.process = '',
+    this.processPath = '',
     this.upload = 0,
     this.download = 0,
     this.start,
@@ -274,6 +278,8 @@ class ConnectionInfo {
       chains: chainsRaw.join(' → '),
       rule: map['rule'] as String? ?? '',
       rulePayload: map['rulePayload'] as String? ?? '',
+      process: metadata['process'] as String? ?? '',
+      processPath: metadata['processPath'] as String? ?? '',
       upload: _int(map['upload']),
       download: _int(map['download']),
       start: startRaw == null ? null : DateTime.tryParse(startRaw)?.toLocal(),
@@ -305,7 +311,26 @@ class ConnectionInfo {
     return destination.isEmpty ? '(unknown)' : destination;
   }
 
-  /// 连接页搜索：匹配域名、目标地址、来源、链路、规则与网络类型。
+  /// 判断该连接是否属于指定应用（兼容 Android 包名与 Windows 路径/进程名）。
+  bool matchesApp(String target) {
+    final needle = target.trim().toLowerCase();
+    if (needle.isEmpty) return false;
+    final proc = process.trim().toLowerCase();
+    final path = processPath.trim().toLowerCase();
+    if (proc.isEmpty && path.isEmpty) return false;
+    if (path == needle || proc == needle) return true;
+    String baseName(String value) {
+      final idx = value.lastIndexOf(RegExp(r'[\\/]'));
+      return idx >= 0 ? value.substring(idx + 1) : value;
+    }
+    final needleBase = baseName(needle);
+    if (needleBase.isNotEmpty) {
+      if (proc == needleBase || baseName(path) == needleBase) return true;
+    }
+    return false;
+  }
+
+  /// 连接页搜索：匹配域名、目标地址、来源、链路、规则、进程与网络类型。
   bool matchesSearch(String query) {
     final keyword = query.trim().toLowerCase();
     if (keyword.isEmpty) return true;
@@ -316,6 +341,8 @@ class ConnectionInfo {
       chains,
       rule,
       rulePayload,
+      process,
+      processPath,
       network,
       type,
     ].any((value) => value.toLowerCase().contains(keyword));

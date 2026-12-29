@@ -28,10 +28,30 @@ Future<Set<String>?> showInstalledAppPicker(
   );
 }
 
+/// 从已安装应用中单选一个应用（供连接页单应用网络监控使用）。
+Future<InstalledApp?> showSingleAppPicker(BuildContext context) {
+  return showModalBottomSheet<InstalledApp>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    builder: (_) => SizedBox(
+      height: MediaQuery.of(context).size.height * 0.86,
+      child: const _InstalledAppPickerSheet(
+        initial: {},
+        singleSelect: true,
+      ),
+    ),
+  );
+}
+
 class _InstalledAppPickerSheet extends ConsumerStatefulWidget {
-  const _InstalledAppPickerSheet({required this.initial});
+  const _InstalledAppPickerSheet({
+    required this.initial,
+    this.singleSelect = false,
+  });
 
   final Set<String> initial;
+  final bool singleSelect;
 
   @override
   ConsumerState<_InstalledAppPickerSheet> createState() =>
@@ -187,6 +207,9 @@ class _InstalledAppPickerSheetState
         _apps = <InstalledApp>[...added, ..._apps];
       }
     });
+    if (widget.singleSelect && resolved.isNotEmpty && mounted) {
+      Navigator.pop(context, resolved.first);
+    }
   }
 
   Future<Uint8List?> _iconFor(String packageName) {
@@ -215,12 +238,16 @@ class _InstalledAppPickerSheetState
         padding: const EdgeInsets.fromLTRB(16, 12, 8, 4),
         child: Row(
           children: [
-            Text('选择应用', style: theme.textTheme.titleMedium),
-            const Spacer(),
-            TextButton(
-              onPressed: () => Navigator.pop(context, _selected),
-              child: const Text('确定'),
+            Text(
+              widget.singleSelect ? '选择要监控的应用（单选）' : '选择应用',
+              style: theme.textTheme.titleMedium,
             ),
+            const Spacer(),
+            if (!widget.singleSelect)
+              TextButton(
+                onPressed: () => Navigator.pop(context, _selected),
+                child: const Text('确定'),
+              ),
           ],
         ),
       ),
@@ -306,6 +333,46 @@ class _InstalledAppPickerSheetState
             itemBuilder: (context, index) {
               if (index < headers.length) return headers[index];
               final app = apps[index - headers.length];
+              final iconWidget = FutureBuilder<Uint8List?>(
+                future: _iconFor(app.packageName),
+                builder: (context, snapshot) {
+                  final bytes = snapshot.data;
+                  if (bytes == null) {
+                    return CircleAvatar(
+                      radius: 18,
+                      backgroundColor: theme.colorScheme.surfaceContainerHighest,
+                      child: Icon(
+                        Platform.isWindows ? Icons.apps : Icons.android,
+                        size: 20,
+                        color: theme.colorScheme.primary,
+                      ),
+                    );
+                  }
+                  return ClipRRect(
+                    borderRadius: BorderRadius.circular(9),
+                    child: Image.memory(
+                      bytes,
+                      width: 36,
+                      height: 36,
+                      gaplessPlayback: true,
+                      filterQuality: FilterQuality.low,
+                    ),
+                  );
+                },
+              );
+              if (widget.singleSelect) {
+                return ListTile(
+                  dense: true,
+                  leading: iconWidget,
+                  title: Text(app.label, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  subtitle: Text(
+                    app.packageName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  onTap: () => Navigator.pop(context, app),
+                );
+              }
               return CheckboxListTile(
                 dense: true,
                 value: _selected.contains(app.packageName),
@@ -322,33 +389,7 @@ class _InstalledAppPickerSheetState
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
-                secondary: FutureBuilder<Uint8List?>(
-                  future: _iconFor(app.packageName),
-                  builder: (context, snapshot) {
-                    final bytes = snapshot.data;
-                    if (bytes == null) {
-                      return CircleAvatar(
-                        radius: 18,
-                        backgroundColor: theme.colorScheme.surfaceContainerHighest,
-                        child: Icon(
-                          Platform.isWindows ? Icons.apps : Icons.android,
-                          size: 20,
-                          color: theme.colorScheme.primary,
-                        ),
-                      );
-                    }
-                    return ClipRRect(
-                      borderRadius: BorderRadius.circular(9),
-                      child: Image.memory(
-                        bytes,
-                        width: 36,
-                        height: 36,
-                        gaplessPlayback: true,
-                        filterQuality: FilterQuality.low,
-                      ),
-                    );
-                  },
-                ),
+                secondary: iconWidget,
               );
             },
           ),

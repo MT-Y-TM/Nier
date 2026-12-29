@@ -455,22 +455,15 @@ if (\$proc -and \$proc.Name -ieq 'mihomo.exe' -and \$proc.ExecutablePath -and (\
       mode: routingMode,
       packages: routingPackages,
     );
-    _ensureFindProcessModeIfNeeded(raw);
+    _ensureFindProcessMode(raw);
     return YamlWriter.write(raw);
   }
 
-  /// 当规则中包含任意 PROCESS-* 匹配（来自应用分流、覆写或自定义分流模板）时，
-  /// 确保启用 `find-process-mode: always`，否则 Windows 内核无法可靠识别进程路径/名称。
-  void _ensureFindProcessModeIfNeeded(Map<String, dynamic> raw) {
+  /// Windows 端默认开启 `find-process-mode: always`（对齐 Clash Verge Rev / Clash Party），
+  /// 确保单应用网络监控与 PROCESS-* 分流规则都能可靠获取到 `metadata.process` / `processPath`。
+  void _ensureFindProcessMode(Map<String, dynamic> raw) {
     final current = raw['find-process-mode']?.toString().trim().toLowerCase();
-    if (current != null && current.isNotEmpty && current != 'off') return;
-    final rules = raw['rules'];
-    if (rules is! Iterable) return;
-    final hasProcessRule = rules.any((entry) {
-      final upper = '$entry'.toUpperCase();
-      return upper.contains('PROCESS-NAME') || upper.contains('PROCESS-PATH');
-    });
-    if (hasProcessRule) {
+    if (current == null || current.isEmpty || current == 'off') {
       raw['find-process-mode'] = 'always';
     }
   }
