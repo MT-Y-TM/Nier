@@ -12,6 +12,7 @@ import '../../services/override_store.dart';
 import '../../services/profile_store.dart';
 import '../../services/routing_templates.dart';
 import '../../ui/app_layout.dart';
+import '../../ui/nier_select.dart';
 
 enum _MonitorView { uniqueDomains, rawLogs }
 
@@ -1322,16 +1323,12 @@ class _ExportOverrideDialogState extends State<_ExportOverrideDialog> {
                   title: const Text('自动挂载到当前订阅'),
                 )
               else
-                DropdownButtonFormField<String>(
-                  initialValue: _selectedModuleId,
-                  decoration: const InputDecoration(
-                    labelText: '选择目标覆写模块',
-                    border: OutlineInputBorder(),
-                    isDense: true,
-                  ),
+                NierSelect<String>(
+                  labelText: '选择目标覆写模块',
+                  value: _selectedModuleId ?? widget.modules.first.id,
                   items: [
                     for (final m in widget.modules)
-                      DropdownMenuItem(value: m.id, child: Text(m.name)),
+                      NierSelectItem(value: m.id, label: m.name),
                   ],
                   onChanged: (v) => setState(() => _selectedModuleId = v),
                 ),

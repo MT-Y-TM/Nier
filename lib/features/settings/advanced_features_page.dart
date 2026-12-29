@@ -9,6 +9,7 @@ import '../../services/automation_settings.dart';
 import '../../services/health_check_settings.dart';
 import '../../services/ui_motion_settings.dart';
 import '../../ui/app_layout.dart';
+import '../../ui/nier_select.dart';
 import '../../ui/fancy_motion.dart';
 import 'mcp_settings_card.dart';
 
@@ -111,19 +112,19 @@ class AdvancedFeaturesPage extends ConsumerWidget {
                     dense: true,
                     contentPadding: const EdgeInsets.symmetric(horizontal: 16),
                     title: const Text('刷新周期'),
-                    trailing: DropdownButton<int>(
+                    trailing: NierSelect<int>(
+                      compact: true,
                       value: _switchIntervals.contains(automation.autoSwitchIntervalMinutes)
                           ? automation.autoSwitchIntervalMinutes
                           : 30,
                       items: [
                         for (final minutes in _switchIntervals)
-                          DropdownMenuItem(
+                          NierSelectItem(
                             value: minutes,
-                            child: Text('$minutes 分钟'),
+                            label: '$minutes 分钟',
                           ),
                       ],
                       onChanged: (value) {
-                        if (value == null) return;
                         controller.save(
                           automation.copyWith(autoSwitchIntervalMinutes: value),
                         );

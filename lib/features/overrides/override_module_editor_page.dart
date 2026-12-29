@@ -16,6 +16,7 @@ import '../../services/rule_search_replace.dart';
 import '../../services/rule_validator.dart';
 import '../../services/runtime_actions.dart';
 import '../../ui/app_layout.dart';
+import '../../ui/nier_select.dart';
 import '../../ui/fancy_motion.dart';
 import '../../ui/smooth_scroll.dart';
 import 'override_providers.dart';
@@ -1449,29 +1450,19 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
               ],
             ),
             const SizedBox(height: 12),
-            InputDecorator(
-              decoration: const InputDecoration(
-                labelText: '匹配方式',
-                border: OutlineInputBorder(),
-                isDense: true,
-              ),
-              child: DropdownButtonHideUnderline(
-                child: DropdownButton<String>(
-                  value: type,
-                  isExpanded: true,
-                  items: [
-                    for (final item in RuleValidator.ruleTypes.toList()..sort())
-                      DropdownMenuItem(value: item, child: Text(item)),
-                  ],
-                  onChanged: (value) {
-                    if (value == null) return;
-                    setState(() {
-                      _quickType = value;
-                      if (!_quickSupportsNoResolve) _quickNoResolve = false;
-                    });
-                  },
-                ),
-              ),
+            NierSelect<String>(
+              labelText: '匹配方式',
+              value: type,
+              items: [
+                for (final item in RuleValidator.ruleTypes.toList()..sort())
+                  NierSelectItem(value: item, label: item),
+              ],
+              onChanged: (value) {
+                setState(() {
+                  _quickType = value;
+                  if (!_quickSupportsNoResolve) _quickNoResolve = false;
+                });
+              },
             ),
             const SizedBox(height: 10),
             GlassTextField(
@@ -1492,23 +1483,14 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
                 Expanded(
-                  child: InputDecorator(
-                    decoration: const InputDecoration(
-                      labelText: '动作（策略组 / 节点）',
-                      border: OutlineInputBorder(),
-                      isDense: true,
-                    ),
-                    child: DropdownButtonHideUnderline(
-                      child: DropdownButton<String>(
-                        value: target,
-                        isExpanded: true,
-                        items: [
-                          for (final item in targets)
-                            DropdownMenuItem(value: item, child: Text(item)),
-                        ],
-                        onChanged: (value) => setState(() => _quickTarget = value),
-                      ),
-                    ),
+                  child: NierSelect<String>(
+                    labelText: '动作（策略组 / 节点）',
+                    value: target,
+                    items: [
+                      for (final item in targets)
+                        NierSelectItem(value: item, label: item),
+                    ],
+                    onChanged: (value) => setState(() => _quickTarget = value),
                   ),
                 ),
                 if (_quickSupportsNoResolve) ...[
@@ -1631,21 +1613,16 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
       children: [
         const _SectionHeader(title: 'TUN 覆写'),
         const SizedBox(height: 16),
-        InputDecorator(
-          decoration: const InputDecoration(labelText: '网络栈 (stack)', border: OutlineInputBorder()),
-          child: DropdownButtonHideUnderline(
-            child: DropdownButton<String?>(
-              isExpanded: true,
-              value: _tunStack,
-              items: const [
-                DropdownMenuItem<String?>(value: null, child: Text('跟随配置（默认 mixed）')),
-                DropdownMenuItem<String?>(value: 'system', child: Text('system（系统栈）')),
-                DropdownMenuItem<String?>(value: 'gvisor', child: Text('gvisor（用户态栈）')),
-                DropdownMenuItem<String?>(value: 'mixed', child: Text('mixed（混合）')),
-              ],
-              onChanged: (value) => setState(() => _tunStack = value),
-            ),
-          ),
+        NierSelect<String?>(
+          labelText: '网络栈 (stack)',
+          value: _tunStack,
+          items: const [
+            NierSelectItem<String?>(value: null, label: '跟随配置（默认 mixed）'),
+            NierSelectItem<String?>(value: 'system', label: 'system（系统栈）'),
+            NierSelectItem<String?>(value: 'gvisor', label: 'gvisor（用户态栈）'),
+            NierSelectItem<String?>(value: 'mixed', label: 'mixed（混合）'),
+          ],
+          onChanged: (value) => setState(() => _tunStack = value),
         ),
         const SizedBox(height: 20),
         GlassTextField(
