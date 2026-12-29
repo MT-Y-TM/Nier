@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../services/mcp_log_store.dart';
 import '../../services/mcp_service.dart';
 import '../../services/mcp_settings.dart';
 
@@ -15,21 +16,125 @@ class McpSettingsCard extends ConsumerStatefulWidget {
 
 class _McpSettingsCardState extends ConsumerState<McpSettingsCard> {
   late final TextEditingController _portController;
+  late final TextEditingController _maxLogMbController;
   bool _portFocused = false;
+  bool _maxLogFocused = false;
   bool _showHeaderValue = false;
+  int _logSizeBytes = 0;
 
   @override
   void initState() {
     super.initState();
+    final initial = ref.read(mcpSettingsProvider);
     _portController = TextEditingController(
-      text: ref.read(mcpSettingsProvider).safePort.toString(),
+      text: initial.safePort.toString(),
     );
+    _maxLogMbController = TextEditingController(
+      text: initial.safeMaxLogMb.toString(),
+    );
+    _refreshLogSize();
   }
 
   @override
   void dispose() {
     _portController.dispose();
+    _maxLogMbController.dispose();
     super.dispose();
+  }
+
+  Future<void> _refreshLogSize() async {
+    final store = await McpLogStore.instance();
+    final bytes = await store.sizeBytes();
+    if (mounted) setState(() => _logSizeBytes = bytes);
+  }
+
+  Future<void> _showAuditLogs() async {
+    final store = await McpLogStore.instance();
+    final entries = await store.readRecent(limit: 150);
+    await _refreshLogSize();
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('MCP 调用日志'),
+        content: SizedBox(
+          width: 520,
+          height: 380,
+          child: entries.isEmpty
+              ? const Center(child: Text('暂无 MCP 调用记录'))
+              : ListView.separated(
+                  itemCount: entries.length,
+                  separatorBuilder: (_, _) => const Divider(height: 1),
+                  itemBuilder: (context, index) {
+                    final e = entries[index];
+                    final ts =
+                        '${e.timestamp.month.toString().padLeft(2, '0')}-${e.timestamp.day.toString().padLeft(2, '0')} '
+                        '${e.timestamp.hour.toString().padLeft(2, '0')}:${e.timestamp.minute.toString().padLeft(2, '0')}:${e.timestamp.second.toString().padLeft(2, '0')}';
+                    final title = e.tool != null && e.tool!.isNotEmpty
+                        ? '${e.tool} (${e.durationMs}ms)'
+                        : '${e.method} (${e.durationMs}ms)';
+                    final detail = [
+                      ts,
+                      '调用方: ${e.caller}',
+                      if (e.remote.isNotEmpty) e.remote,
+                      if (e.argsSummary != null && e.argsSummary!.isNotEmpty)
+                        '参数: ${e.argsSummary}',
+                      if (!e.ok && e.error != null) '错误: ${e.error}',
+                    ].join('\n');
+                    return ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      leading: Icon(
+                        e.ok ? Icons.check_circle_outline : Icons.error_outline,
+                        size: 18,
+                        color: e.ok
+                            ? Theme.of(context).colorScheme.primary
+                            : Theme.of(context).colorScheme.error,
+                      ),
+                      title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
+                      subtitle: Text(
+                        detail,
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    );
+                  },
+                ),
+        ),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('关闭'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  String _formatMb(int bytes) =>
+      '${(bytes / (1024 * 1024)).toStringAsFixed(2)} MB';
+
+  Future<void> _saveMaxLogMb() async {
+    final raw = int.tryParse(_maxLogMbController.text.trim());
+    if (raw == null || raw < 1 || raw > maxMcpLogMbLimit) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          duration: Duration(seconds: 3),
+          content: Text('日志上限范围需在 1～500 MB 之间'),
+        ),
+      );
+      return;
+    }
+    await ref.read(mcpSettingsProvider.notifier).setMaxLogMb(raw);
+    final store = await McpLogStore.instance();
+    await store.enforceLimit(maxMb: raw);
+    await _refreshLogSize();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        duration: const Duration(seconds: 3),
+        content: Text('已保存日志上限：$raw MB'),
+      ),
+    );
   }
 
   void _copy(BuildContext context, String text, String message) {
@@ -70,6 +175,10 @@ class _McpSettingsCardState extends ConsumerState<McpSettingsCard> {
     if (!_portFocused &&
         _portController.text != settings.safePort.toString()) {
       _portController.text = settings.safePort.toString();
+    }
+    if (!_maxLogFocused &&
+        _maxLogMbController.text != settings.safeMaxLogMb.toString()) {
+      _maxLogMbController.text = settings.safeMaxLogMb.toString();
     }
 
     final statusText = !settings.enabled
@@ -120,7 +229,6 @@ class _McpSettingsCardState extends ConsumerState<McpSettingsCard> {
                             decoration: const InputDecoration(
                               labelText: '监听端口',
                               isDense: true,
-                              border: OutlineInputBorder(),
                             ),
                             onSubmitted: (_) => _savePort(),
                           ),
@@ -248,6 +356,87 @@ class _McpSettingsCardState extends ConsumerState<McpSettingsCard> {
                         },
                         icon: const Icon(Icons.refresh, size: 18),
                         label: const Text('重置 Token'),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  const Divider(height: 1),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          '调用日志上限（1～500 MB）',
+                          style: theme.textTheme.bodyMedium,
+                        ),
+                      ),
+                      Text(
+                        '已用 ${_formatMb(_logSizeBytes)}',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Focus(
+                          onFocusChange: (focused) => _maxLogFocused = focused,
+                          child: TextField(
+                            controller: _maxLogMbController,
+                            keyboardType: TextInputType.number,
+                            inputFormatters: [
+                              FilteringTextInputFormatter.digitsOnly,
+                            ],
+                            decoration: const InputDecoration(
+                              labelText: '最大日志大小 (MB)',
+                              isDense: true,
+                            ),
+                            onSubmitted: (_) => _saveMaxLogMb(),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      FilledButton.tonal(
+                        onPressed: _saveMaxLogMb,
+                        child: const Text('应用'),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    '默认 10 MB，最大 500 MB；超出上限时自动删除最早记录再写入新日志。',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      OutlinedButton.icon(
+                        onPressed: _showAuditLogs,
+                        icon: const Icon(Icons.history_rounded, size: 18),
+                        label: const Text('查看调用日志'),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: () async {
+                          final store = await McpLogStore.instance();
+                          await store.clear();
+                          await _refreshLogSize();
+                          if (!context.mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              duration: Duration(seconds: 2),
+                              content: Text('已清空 MCP 调用日志'),
+                            ),
+                          );
+                        },
+                        icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                        label: const Text('清空日志'),
                       ),
                     ],
                   ),

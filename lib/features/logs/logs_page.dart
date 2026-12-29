@@ -88,10 +88,6 @@ class _LogsPageState extends ConsumerState<LogsPage> {
                         },
                         icon: const Icon(Icons.close, size: 18),
                       ),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
-                  borderSide: BorderSide(color: theme.colorScheme.outlineVariant),
-                ),
               ),
             ),
           ),

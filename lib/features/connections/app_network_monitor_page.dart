@@ -531,7 +531,6 @@ class _AppNetworkMonitorPageState extends ConsumerState<AppNetworkMonitorPage> {
                           isDense: true,
                           hintText: '筛选域名 / 链路 / 规则',
                           prefixIcon: Icon(Icons.search, size: 18),
-                          border: OutlineInputBorder(),
                         ),
                       ),
                     ),
@@ -926,7 +925,6 @@ class _AppNetworkMonitorPageState extends ConsumerState<AppNetworkMonitorPage> {
                     isDense: true,
                     hintText: '筛选域名或规则',
                     prefixIcon: Icon(Icons.search, size: 18),
-                    border: OutlineInputBorder(),
                   ),
                 ),
               ] else
@@ -960,7 +958,6 @@ class _AppNetworkMonitorPageState extends ConsumerState<AppNetworkMonitorPage> {
                           isDense: true,
                           hintText: '筛选域名 / 链路 / 规则',
                           prefixIcon: Icon(Icons.search, size: 18),
-                          border: OutlineInputBorder(),
                         ),
                       ),
                     ),
@@ -1273,7 +1270,6 @@ class _ExportOverrideDialogState extends State<_ExportOverrideDialog> {
                 controller: _nameCtrl,
                 decoration: const InputDecoration(
                   labelText: '模板 / 覆写名称',
-                  border: OutlineInputBorder(),
                   isDense: true,
                 ),
               ),

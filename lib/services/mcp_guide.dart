@@ -15,7 +15,7 @@ const Map<String, String> mcpHelpTopics = {
 1. 状态/模式：`nier_get_status` / `nier_set_mode(direct|rule|global)` / `nier_set_running(bool)`
 2. 选节点：`nier_list_proxies(group?)` → `nier_test_delay(group?|node?)`（有效延迟 `0 < delay < 65535`）→ `nier_select_proxy(group, node)`
 3. 换订阅：`nier_list_profiles` → `nier_switch_profile(profile_id)`
-4. 查规则/连接/日志：`nier_list_rules(search?)`、`nier_get_connections(search?)`、`nier_get_recent_logs(level?, limit?)`
+4. 查规则/连接/日志：`nier_list_rules(search?)`、`nier_get_connections(search?)`（返回 `process` / `process_path`，可用包名或 exe 名筛选）、`nier_get_recent_logs(level?, limit?)`
 ''',
   'overrides': '''
 覆写 YAML 协议（`nier_save_override`）：
@@ -30,7 +30,7 @@ rules:
 routing-templates:
   - id: tpl-1
     name: 自定义分流模板名
-    apps: [com.example.app]      # 生成 PROCESS-NAME（Android/桌面进程名）
+    apps: [com.example.app]      # 完整路径自动生成 PROCESS-PATH，纯名称/包名生成 PROCESS-NAME
     domains: [example.com]       # 可填域名或 URL，生成 DOMAIN-SUFFIX
     targets: [DIRECT]            # 1个直接指向；多个自动生成 url-test 切换组
 dns: {}

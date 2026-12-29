@@ -529,7 +529,6 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
                       onChanged: (_) => setLocal(() {}),
                       style: const TextStyle(fontSize: 12),
                       decoration: const InputDecoration(
-                        border: OutlineInputBorder(),
                         hintText: "rules:\n  - 'DOMAIN-SUFFIX,example.com,DIRECT'\n或直接粘贴规则行",
                       ),
                     ),
@@ -816,7 +815,6 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
                     controller: nameCtrl,
                     decoration: const InputDecoration(
                       labelText: '模板名称',
-                      border: OutlineInputBorder(),
                     ),
                   ),
                   const SizedBox(height: 12),
@@ -859,7 +857,6 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
                     decoration: const InputDecoration(
                       labelText: '网址/域名（每行一个，可批量粘贴）',
                       hintText: 'example.com\nhttps://www.example.org/path',
-                      border: OutlineInputBorder(),
                     ),
                   ),
                   const SizedBox(height: 12),
@@ -1159,7 +1156,6 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
                   maxLines: 4,
                   decoration: const InputDecoration(
                     labelText: '规则内容',
-                    border: OutlineInputBorder(),
                   ),
                   onChanged: (_) => setLocal(() => error = null),
                 ),
@@ -1282,7 +1278,6 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
                             onPressed: () => setState(_ruleSearchCtrl.clear),
                             icon: const Icon(Icons.close, size: 18),
                           ),
-                    border: const OutlineInputBorder(),
                   ),
                 ),
                 const SizedBox(height: 8),
@@ -1292,7 +1287,6 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
                     isDense: true,
                     hintText: '替换为（留空表示删除匹配内容）',
                     prefixIcon: Icon(Icons.find_replace, size: 20),
-                    border: OutlineInputBorder(),
                   ),
                 ),
                 const SizedBox(height: 4),
@@ -1474,7 +1468,6 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
               decoration: InputDecoration(
                 labelText: type == 'MATCH' ? '匹配内容（MATCH 不需要填写）' : '匹配内容',
                 hintText: RuleValidator.payloadHints[type] ?? '',
-                border: const OutlineInputBorder(),
                 isDense: true,
               ),
             ),
@@ -1599,7 +1592,6 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
           decoration: const InputDecoration(
             labelText: 'proxy-groups',
             alignLabelWithHint: true,
-            border: OutlineInputBorder(),
             hintText: '- name: 节点选择\n  type: select\n  proxies: [节点A, DIRECT]',
           ),
         ),
@@ -1631,7 +1623,6 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
           decoration: const InputDecoration(
             labelText: 'MTU',
             hintText: '留空使用默认值 9000',
-            border: OutlineInputBorder(),
           ),
         ),
       ],
@@ -1656,7 +1647,6 @@ class _OverrideModuleEditorPageState extends ConsumerState<OverrideModuleEditorP
           style: const TextStyle(fontSize: 12),
           decoration: InputDecoration(
             alignLabelWithHint: true,
-            border: const OutlineInputBorder(),
             hintText: template,
           ),
         ),
@@ -1771,7 +1761,6 @@ class _RuleBatchField extends StatelessWidget {
               decoration: InputDecoration(
                 hintText: hint,
                 alignLabelWithHint: true,
-                border: const OutlineInputBorder(),
               ),
             ),
             const SizedBox(height: 8),

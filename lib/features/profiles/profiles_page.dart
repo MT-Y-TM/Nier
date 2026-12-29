@@ -272,7 +272,6 @@ class _ProfilesPageState extends ConsumerState<ProfilesPage> {
                       controller: nameCtrl,
                       decoration: const InputDecoration(
                         labelText: '配置名称',
-                        border: OutlineInputBorder(),
                       ),
                     ),
                     const SizedBox(height: 12),
@@ -283,7 +282,6 @@ class _ProfilesPageState extends ConsumerState<ProfilesPage> {
                       decoration: const InputDecoration(
                         labelText: '订阅链接（留空表示本地配置）',
                         hintText: 'https://example.com/subscribe',
-                        border: OutlineInputBorder(),
                       ),
                     ),
                     const SizedBox(height: 8),
@@ -302,7 +300,6 @@ class _ProfilesPageState extends ConsumerState<ProfilesPage> {
                         decoration: const InputDecoration(
                           labelText: '刷新间隔（分钟）',
                           hintText: '默认 30',
-                          border: OutlineInputBorder(),
                           isDense: true,
                         ),
                       ),

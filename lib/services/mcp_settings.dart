@@ -8,8 +8,11 @@ const String _kMcpEnabledKey = 'nier.mcp.enabled';
 const String _kMcpPortKey = 'nier.mcp.port';
 const String _kMcpTokenKey = 'nier.mcp.token';
 const String _kMcpAllowLanKey = 'nier.mcp.allowLan';
+const String _kMcpMaxLogMbKey = 'nier.mcp.maxLogMb';
 
 const int defaultMcpPort = 19780;
+const int defaultMcpMaxLogMb = 10;
+const int maxMcpLogMbLimit = 500;
 
 /// 生成 32 位十六进制随机 Bearer Token。
 String generateMcpToken() {
@@ -25,14 +28,17 @@ class McpSettings {
     this.port = defaultMcpPort,
     this.token = '',
     this.allowLan = false,
+    this.maxLogMb = defaultMcpMaxLogMb,
   });
 
   final bool enabled;
   final int port;
   final String token;
   final bool allowLan;
+  final int maxLogMb;
 
   int get safePort => port.clamp(1024, 65535);
+  int get safeMaxLogMb => maxLogMb.clamp(1, maxMcpLogMbLimit);
 
   String get host => allowLan ? '0.0.0.0' : '127.0.0.1';
 
@@ -63,12 +69,14 @@ http_headers = { Authorization = "Bearer $token" }
     int? port,
     String? token,
     bool? allowLan,
+    int? maxLogMb,
   }) {
     return McpSettings(
       enabled: enabled ?? this.enabled,
       port: port ?? this.port,
       token: token ?? this.token,
       allowLan: allowLan ?? this.allowLan,
+      maxLogMb: maxLogMb ?? this.maxLogMb,
     );
   }
 }
@@ -95,6 +103,8 @@ class McpSettingsController extends StateNotifier<McpSettings> {
         65535,
       );
       final allowLan = prefs.getBool(_kMcpAllowLanKey) ?? false;
+      final maxLogMb = (prefs.getInt(_kMcpMaxLogMbKey) ?? defaultMcpMaxLogMb)
+          .clamp(1, maxMcpLogMbLimit);
       var token = (prefs.getString(_kMcpTokenKey) ?? '').trim();
       if (token.isEmpty) {
         token = generateMcpToken();
@@ -106,6 +116,7 @@ class McpSettingsController extends StateNotifier<McpSettings> {
         port: port,
         token: token,
         allowLan: allowLan,
+        maxLogMb: maxLogMb,
       );
     } catch (_) {
       if (!_touched && mounted && state.token.isEmpty) {
@@ -123,6 +134,7 @@ class McpSettingsController extends StateNotifier<McpSettings> {
       await prefs.setInt(_kMcpPortKey, next.safePort);
       await prefs.setString(_kMcpTokenKey, next.token);
       await prefs.setBool(_kMcpAllowLanKey, next.allowLan);
+      await prefs.setInt(_kMcpMaxLogMbKey, next.safeMaxLogMb);
     } catch (_) {
       // 忽略写入失败
     }
@@ -139,6 +151,10 @@ class McpSettingsController extends StateNotifier<McpSettings> {
 
   Future<void> setAllowLan(bool allowLan) {
     return _save(state.copyWith(allowLan: allowLan));
+  }
+
+  Future<void> setMaxLogMb(int mb) {
+    return _save(state.copyWith(maxLogMb: mb.clamp(1, maxMcpLogMbLimit)));
   }
 
   Future<void> regenerateToken() {

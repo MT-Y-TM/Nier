@@ -141,7 +141,6 @@ class _AppRoutingPageState extends ConsumerState<AppRoutingPage> {
           autofocus: true,
           decoration: const InputDecoration(
             hintText: r'例如 C:\Program Files\App\app.exe 或 app.exe',
-            border: OutlineInputBorder(),
           ),
           onSubmitted: (v) => Navigator.of(context).pop(v),
         ),
@@ -372,7 +371,6 @@ class _AppRoutingPageState extends ConsumerState<AppRoutingPage> {
           isDense: true,
           hintText: Platform.isWindows ? '搜索应用名称、进程名或路径' : '搜索应用名称或包名',
           prefixIcon: const Icon(Icons.search, size: 20),
-          border: const OutlineInputBorder(),
         ),
       ),
       const SizedBox(height: 8),

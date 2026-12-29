@@ -14,6 +14,7 @@ import 'config_composer.dart';
 import 'health_check_controller.dart';
 import 'health_check_settings.dart';
 import 'mcp_guide.dart';
+import 'mcp_log_store.dart';
 import 'mcp_server.dart';
 import 'mcp_settings.dart';
 import 'override_store.dart';
@@ -54,7 +55,17 @@ final mcpServiceProvider =
 
 class McpServiceController extends StateNotifier<McpRuntimeState> {
   McpServiceController(this._ref) : super(const McpRuntimeState()) {
-    _server = NierMcpServer(onCallTool: _handleToolCall);
+    _server = NierMcpServer(
+      onCallTool: _handleToolCall,
+      onAuditLog: _recordAuditLog,
+    );
+  }
+
+  void _recordAuditLog(McpCallLogEntry entry) {
+    final maxMb = _ref.read(mcpSettingsProvider).safeMaxLogMb;
+    unawaited(
+      McpLogStore.instance().then((store) => store.append(entry, maxMb: maxMb)),
+    );
   }
 
   final Ref _ref;
@@ -524,6 +535,8 @@ class McpServiceController extends StateNotifier<McpRuntimeState> {
             'chains': c.chains,
             'rule': c.rule,
             'rule_payload': c.rulePayload,
+            'process': c.process,
+            'process_path': c.processPath,
             'upload': c.upload,
             'download': c.download,
           },

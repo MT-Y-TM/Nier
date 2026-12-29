@@ -150,7 +150,6 @@ class _InstalledAppPickerSheetState
           autofocus: true,
           decoration: const InputDecoration(
             hintText: r'例如 C:\Program Files\App\app.exe 或 msedge.exe',
-            border: OutlineInputBorder(),
           ),
           onSubmitted: (v) => Navigator.of(context).pop(v),
         ),
@@ -260,7 +259,6 @@ class _InstalledAppPickerSheetState
             isDense: true,
             hintText: Platform.isWindows ? '搜索应用名称、进程名或路径' : '搜索应用名称或包名',
             prefixIcon: const Icon(Icons.search, size: 20),
-            border: const OutlineInputBorder(),
           ),
         ),
       ),

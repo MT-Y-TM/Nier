@@ -113,7 +113,6 @@ class _FontPickerSheetState extends State<_FontPickerSheet> {
               isDense: true,
               hintText: '输入字体名称快速匹配，例如 微软雅黑 / Segoe UI',
               prefixIcon: Icon(Icons.search, size: 20),
-              border: OutlineInputBorder(),
             ),
           ),
         ),

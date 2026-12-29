@@ -105,6 +105,26 @@ ThemeData buildNierTheme(
       filled: true,
       fillColor: scheme.surface.withValues(alpha: isDark ? 0.72 : 0.80),
       border: OutlineInputBorder(borderRadius: radius),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: radius,
+        borderSide: BorderSide(color: scheme.outlineVariant),
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: radius,
+        borderSide: BorderSide(color: scheme.primary, width: 1.8),
+      ),
+      disabledBorder: OutlineInputBorder(
+        borderRadius: radius,
+        borderSide: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.4)),
+      ),
+      errorBorder: OutlineInputBorder(
+        borderRadius: radius,
+        borderSide: BorderSide(color: scheme.error),
+      ),
+      focusedErrorBorder: OutlineInputBorder(
+        borderRadius: radius,
+        borderSide: BorderSide(color: scheme.error, width: 1.8),
+      ),
     ),
     chipTheme: ChipThemeData(
       backgroundColor: scheme.surface.withValues(alpha: isDark ? 0.72 : 0.80),

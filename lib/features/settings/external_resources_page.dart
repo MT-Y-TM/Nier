@@ -158,7 +158,6 @@ class _ExternalResourcesPageState extends ConsumerState<ExternalResourcesPage> {
                 minLines: 4,
                 maxLines: 8,
                 decoration: const InputDecoration(
-                  border: OutlineInputBorder(),
                   hintText: 'https://...',
                 ),
               ),

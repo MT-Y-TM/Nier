@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'mcp_guide.dart';
+import 'mcp_log_store.dart';
 
 /// 单个 MCP Tool 的定义与执行结果。
 class McpToolResult {
@@ -30,18 +31,23 @@ typedef McpToolHandler = Future<McpToolResult> Function(
   Map<String, dynamic> arguments,
 );
 
+typedef McpAuditLogger = void Function(McpCallLogEntry entry);
+
 /// 内置轻量级 MCP Streamable HTTP Server（仅依赖 `dart:io`）。
 ///
 /// 零额外可执行文件，Android 与 Windows 共用同一套实现。
 class NierMcpServer {
   NierMcpServer({
     required this.onCallTool,
+    this.onAuditLog,
     String serverVersion = '',
   }) : _serverVersion = serverVersion;
 
   static const String protocolVersion = '2025-03-26';
 
   final McpToolHandler onCallTool;
+  final McpAuditLogger? onAuditLog;
+  final Map<String, String> _knownClients = {};
   String _serverVersion;
 
   String get serverVersion => _serverVersion;
@@ -418,7 +424,30 @@ class NierMcpServer {
       return;
     }
 
+    final remoteIp = request.connectionInfo?.remoteAddress.address ?? '';
+    final userAgent =
+        (request.headers.value(HttpHeaders.userAgentHeader) ?? '').trim();
+    final origin = (request.headers.value('origin') ?? '').trim();
+    final clientKey = '$remoteIp|$userAgent';
+    final callerLabel = _formatCaller(
+      clientKey: clientKey,
+      remoteIp: remoteIp,
+      userAgent: userAgent,
+      origin: origin,
+    );
+
     if (!_isAuthorized(request.headers.value(HttpHeaders.authorizationHeader))) {
+      onAuditLog?.call(
+        McpCallLogEntry(
+          timestamp: DateTime.now(),
+          caller: callerLabel,
+          remote: remoteIp,
+          method: 'auth_failed',
+          ok: false,
+          error: 'Unauthorized',
+          durationMs: 0,
+        ),
+      );
       response.statusCode = HttpStatus.unauthorized;
       response.headers.set(HttpHeaders.wwwAuthenticateHeader, 'Bearer');
       await _writeJson(response, {'error': 'Unauthorized'});
@@ -462,10 +491,22 @@ class NierMcpServer {
       final results = <Map<String, dynamic>>[];
       for (final item in decoded) {
         if (item is Map<String, dynamic>) {
-          final reply = await _dispatchRpc(item);
+          final reply = await _dispatchRpc(
+            item,
+            clientKey: clientKey,
+            remoteIp: remoteIp,
+            userAgent: userAgent,
+            origin: origin,
+          );
           if (reply != null) results.add(reply);
         } else if (item is Map) {
-          final reply = await _dispatchRpc(Map<String, dynamic>.from(item));
+          final reply = await _dispatchRpc(
+            Map<String, dynamic>.from(item),
+            clientKey: clientKey,
+            remoteIp: remoteIp,
+            userAgent: userAgent,
+            origin: origin,
+          );
           if (reply != null) results.add(reply);
         } else {
           results.add(_rpcError(null, -32600, 'Invalid Request'));
@@ -481,7 +522,13 @@ class NierMcpServer {
     }
 
     if (decoded is Map) {
-      final reply = await _dispatchRpc(Map<String, dynamic>.from(decoded));
+      final reply = await _dispatchRpc(
+        Map<String, dynamic>.from(decoded),
+        clientKey: clientKey,
+        remoteIp: remoteIp,
+        userAgent: userAgent,
+        origin: origin,
+      );
       if (reply == null) {
         response.statusCode = HttpStatus.accepted;
         await response.close();
@@ -495,7 +542,34 @@ class NierMcpServer {
     await _writeJson(response, _rpcError(null, -32600, 'Invalid Request'));
   }
 
-  Future<Map<String, dynamic>?> _dispatchRpc(Map<String, dynamic> msg) async {
+  String _formatCaller({
+    required String clientKey,
+    required String remoteIp,
+    required String userAgent,
+    required String origin,
+  }) {
+    final known = _knownClients[clientKey];
+    if (known != null && known.isNotEmpty) return known;
+    if (origin.isNotEmpty) return origin;
+    if (userAgent.isNotEmpty) return userAgent;
+    return remoteIp.isEmpty ? 'unknown' : remoteIp;
+  }
+
+  String _summarizeArgs(Map<String, dynamic> args) {
+    if (args.isEmpty) return '';
+    final encoded = jsonEncode(args);
+    return encoded.length <= 240
+        ? encoded
+        : '${encoded.substring(0, 240)}…';
+  }
+
+  Future<Map<String, dynamic>?> _dispatchRpc(
+    Map<String, dynamic> msg, {
+    required String clientKey,
+    required String remoteIp,
+    required String userAgent,
+    required String origin,
+  }) async {
     final hasId = msg.containsKey('id');
     final id = msg['id'];
     final method = msg['method'];
@@ -513,10 +587,19 @@ class NierMcpServer {
       return null;
     }
 
+    final sw = Stopwatch()..start();
     try {
       switch (method) {
         case 'initialize':
-          return _rpcResult(id, {
+          final clientInfo = params['clientInfo'];
+          if (clientInfo is Map) {
+            final name = clientInfo['name']?.toString().trim() ?? '';
+            final ver = clientInfo['version']?.toString().trim() ?? '';
+            if (name.isNotEmpty) {
+              _knownClients[clientKey] = ver.isEmpty ? name : '$name/$ver';
+            }
+          }
+          final reply = _rpcResult(id, {
             'protocolVersion': protocolVersion,
             'capabilities': {
               'tools': {'listChanged': false},
@@ -527,9 +610,40 @@ class NierMcpServer {
             },
             'instructions': mcpServerInstructions.trim(),
           });
+          onAuditLog?.call(
+            McpCallLogEntry(
+              timestamp: DateTime.now(),
+              caller: _formatCaller(
+                clientKey: clientKey,
+                remoteIp: remoteIp,
+                userAgent: userAgent,
+                origin: origin,
+              ),
+              remote: remoteIp,
+              method: method,
+              ok: true,
+              durationMs: sw.elapsedMilliseconds,
+            ),
+          );
+          return reply;
         case 'ping':
           return _rpcResult(id, const <String, dynamic>{});
         case 'tools/list':
+          onAuditLog?.call(
+            McpCallLogEntry(
+              timestamp: DateTime.now(),
+              caller: _formatCaller(
+                clientKey: clientKey,
+                remoteIp: remoteIp,
+                userAgent: userAgent,
+                origin: origin,
+              ),
+              remote: remoteIp,
+              method: method,
+              ok: true,
+              durationMs: sw.elapsedMilliseconds,
+            ),
+          );
           return _rpcResult(id, {'tools': toolDefinitions});
         case 'tools/call':
           final name = params['name'];
@@ -541,11 +655,46 @@ class NierMcpServer {
               ? Map<String, dynamic>.from(rawArgs)
               : const <String, dynamic>{};
           final result = await onCallTool(name, args);
+          onAuditLog?.call(
+            McpCallLogEntry(
+              timestamp: DateTime.now(),
+              caller: _formatCaller(
+                clientKey: clientKey,
+                remoteIp: remoteIp,
+                userAgent: userAgent,
+                origin: origin,
+              ),
+              remote: remoteIp,
+              method: method,
+              tool: name,
+              argsSummary: _summarizeArgs(args),
+              ok: !result.isError,
+              error: result.isError ? result.data?.toString() : null,
+              durationMs: sw.elapsedMilliseconds,
+            ),
+          );
           return _rpcResult(id, result.toJson());
         default:
           return _rpcError(id, -32601, 'Method not found: $method');
       }
     } catch (error) {
+      onAuditLog?.call(
+        McpCallLogEntry(
+          timestamp: DateTime.now(),
+          caller: _formatCaller(
+            clientKey: clientKey,
+            remoteIp: remoteIp,
+            userAgent: userAgent,
+            origin: origin,
+          ),
+          remote: remoteIp,
+          method: method,
+          tool: method == 'tools/call' ? params['name']?.toString() : null,
+          ok: false,
+          error: error.toString(),
+          durationMs: sw.elapsedMilliseconds,
+        ),
+      );
       return _rpcError(id, -32603, 'Internal error: $error');
     }
   }

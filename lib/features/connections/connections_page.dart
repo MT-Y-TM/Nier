@@ -225,10 +225,6 @@ class _ConnectionsPageState extends ConsumerState<ConnectionsPage> {
                           },
                           icon: const Icon(Icons.close, size: 18),
                         ),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(12),
-                    borderSide: BorderSide(color: theme.colorScheme.outlineVariant),
-                  ),
                 ),
               ),
               const SizedBox(height: 10),

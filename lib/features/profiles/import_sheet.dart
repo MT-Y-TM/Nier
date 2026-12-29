@@ -183,7 +183,6 @@ class _ImportSheetState extends ConsumerState<_ImportSheet> {
               decoration: const InputDecoration(
                 labelText: '订阅地址',
                 hintText: 'https://example.com/subscribe',
-                border: OutlineInputBorder(),
               ),
             ),
             const SizedBox(height: 16),
@@ -202,7 +201,6 @@ class _ImportSheetState extends ConsumerState<_ImportSheet> {
               decoration: const InputDecoration(
                 labelText: 'Clash / Mihomo 配置内容',
                 alignLabelWithHint: true,
-                border: OutlineInputBorder(),
               ),
             ),
             const SizedBox(height: 16),
