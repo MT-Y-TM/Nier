@@ -9,16 +9,17 @@ Android 原生层负责 VPN/TUN 生命周期与进程内 Go 内核，Windows 端
 ┌─────────────────────────────────────────────────────────────┐
 │ Flutter UI (lib/)                                            │
 │  features/shell (左右滑页 / 可拖拽侧边栏 / 关闭弹窗)            │
-│  home · proxies · connections · logs · profiles · overrides  │
-│  settings · update · easter_egg (可插拔彩蛋骨架)               │
-│  ui/ (fancy_motion 果冻弹簧与入场 / windows_title_bar)         │
+│  home · proxies · connections (+app_network_monitor)           │
+│  logs · profiles · overrides · settings · update · easter_egg  │
+│  ui/ (fancy_motion / nier_select / nier_menu / title_bar)      │
 │  theme_system/ (分卡主题、自适应遮罩、自适应封面解码、液态玻璃)  │
 ├─────────────────────────────────────────────────────────────┤
 │ 状态管理与后台服务 (Riverpod / lib/services/)                 │
 │  lib/providers.dart  CoreController / 当前配置 / 代理组       │
 │  config_composer · routing_templates · clash_rule_format     │
 │  automation_scheduler · app_routing_settings · auto_select   │
-│  mcp_server · mcp_service · mcp_settings                     │
+│  windows_admin · windows_apps · windows_integration          │
+│  mcp_server · mcp_service · mcp_settings · mcp_log_store     │
 │  single_instance · app_update_service · atom_release_parser  │
 ├─────────────────────────────────────────────────────────────┤
 │ 桥接层 (lib/core/)                                           │
@@ -30,7 +31,8 @@ Android 原生层负责 VPN/TUN 生命周期与进程内 Go 内核，Windows 端
 │  NierPlugin      通道处理、VPN 授权、后台线程读取应用与图标    │
 │  CoreManager     内核状态机、IO/测速线程池、流量轮询、节点解析 │
 │  NierVpnService  VpnService.Builder 建立 TUN、应用分流、通知栏 │
-│  NierCore        JNI 声明（libniercore.so）                   │
+│  NierTileService 系统控制中心快捷磁贴与状态实时同步            │
+│  NierCore        JNI 声明（libniercore.so，含 ProcessResolver）│
 ├─────────────────────────────────────────────────────────────┤
 │ Go 内核 (android/app/src/main/golang/)                        │
 │  main.go / exports.go   C ABI 导出 + JNI 桥接                 │
@@ -52,8 +54,10 @@ Android 原生层负责 VPN/TUN 生命周期与进程内 Go 内核，Windows 端
   `Java_com_nier_client_core_NierCore_*`。
 - 构建参数：`-tags "foss with_gvisor cmfa"`，与 ClashMetaForAndroid 保持一致：
   - `with_gvisor` 启用 gVisor 网络栈；
-  - `cmfa` 让 mihomo 以嵌入模式运行（不启动外部控制器、使用应用侧 DNS/进程回调约定），
-    并避免编译 Android 上不可用的包名匹配逻辑。
+  - `cmfa` 让 mihomo 以嵌入模式运行（启用 `features.CMFA` 并走应用侧 `process.DefaultPackageNameResolver` 包名回调）。
+- Android 进程/包名解析通过 `ProcessResolver` JNI 桥接实现（`proguard-rules.pro` 显式保留接口）：
+  - **Android 10+（API 29+）**：优先调用 `ConnectivityManager.getConnectionOwnerUid()` 再映射为包名；
+  - **Android 9 及以下（API 24–28）及兜底**：调用 `process.FindProcessName` 获取 `/proc/net/*` 中的 UID（即使后续 `/proc/<pid>/fd` 被 SELinux 拒绝也保留有效 `uid`），再回调 `PackageManager.getPackagesForUid(uid)`。
 
 ### 2. TUN 接管
 
@@ -126,6 +130,7 @@ AppSupport/overrides/
 - 代理页分组默认折叠，展开状态保存在 `proxyExpandedProvider`；展示布局支持根据窗口宽度自适应多列，并持久化保存在 `lib/services/proxy_view_settings.dart`（含默认顺序 / A-Z / 延迟低到高排序）；
 - 测速支持自定义并发（0~64，0 为不设上限，`lib/services/health_check_settings.dart`），支持点击单个节点延迟徽章单独测速（`testNodeDelay`）及每个分组的「定位当前使用中节点」按钮；
 - 连接页搜索框固定在顶部，支持按排序条件（当前上传/下载、累计上传/下载）与升序/降序独立组合排序，并支持单条或全部断开；
+- 点击「连接」标题可单选单个应用进入跨平台「单应用网络监控」页（`lib/features/connections/app_network_monitor_page.dart`）：宽屏为表格 + 右侧筛选/导出面板，窄屏精简去噪；打开期间通过 `appMonitorActiveProvider` 在切后台时保留路由树与轮询，以便无小窗的手机切去目标应用复现请求后回来一键导出为覆写模板；
 - 代理组卡片标题栏使用 `clipBehavior: Clip.antiAlias` 确保 hover/水波纹圆角与卡片完全贴合。
 
 ### 6. Geo 数据
@@ -184,18 +189,21 @@ Android 13+ 在应用启动时申请 `POST_NOTIFICATIONS` 运行时权限。
 - `lib/theme_system/adaptive_cover_image.dart` 实现背景图自适应最小覆盖解码（对齐 `ResizeImagePolicy.cover` 思路），减少大图解码内存；
 - 默认模式（跟随系统 / 浅色 / 深色）下，`BackgroundReadabilityHost` 对绘制后的背景做 64×64 像素采样，并通过二分查找（`_solveVeilOpacity`）计算浅色白遮罩或深色黑遮罩达到 WCAG 4.5:1 对比度的最小透明度，在严格保留用户亮暗模式的前提下保障文字清晰可读；
 - 选择「跟随壁纸」时，启用 `readableSurfaceTheme`（`lib/theme_system/contrast_theme.dart`）按壁纸明暗动态切换前景与浮层对比度配色；
-- `lib/ui/fancy_motion.dart` 提供果冻弹簧动画参数（`JellyMotion.defaultSpatial`）、`FancyReveal`（配合 `TabVisitScope` 每次切换页签重播从上往下入场）、`JellyTap` 与 `showJellyDialog`；首页模式切换使用液态玻璃 `LiquidBottomTabs`。
-- `lib/features/easter_egg/` 提供可插拔彩蛋槽位与注册表骨架（默认不注册具体彩蛋）。
+- `lib/ui/fancy_motion.dart` 提供果冻弹簧动画参数（`JellyMotion.defaultSpatial` / `bouncyCurve`）、`FancyReveal`、`JellyTap` 与 `showJellyDialog`；首页模式切换使用液态玻璃 `LiquidBottomTabs`；
+- `lib/ui/nier_select.dart` 与 `lib/ui/nier_menu.dart` 提供圆角严格跟随主题 `cornerRadius` 的液态玻璃果冻下拉框与弹出菜单；全局主题（`lib/theme_system/app_theme.dart`）统一 5 类按钮高度为 `42px` 并补全所有状态的输入框主题圆角边框；
+- `lib/features/easter_egg/` 提供可插拔彩蛋槽位与注册表骨架，并在 `0.2.4` 中注册了控件圆角彩蛋（纯 `CustomPainter` 矢量人物与时间轴跳动文案）。
 
 ### 13. Windows 桌面端集成
 
 详见 [`docs/WINDOWS.md`](WINDOWS.md)，核心包括：
 
-- **控制器端口动态分配**（`lib/core/windows_bridge.dart`）：启动 `mihomo.exe` 时自动寻找空闲本地端口，避免与 Clash Party 等工具的 `7893` 端口冲突；
-- **单实例与版本冲突检查**（`lib/services/single_instance.dart`）：同版本重复启动时唤醒已有窗口，不同版本提示先关闭当前实例；
-- **自定义 / 原生标题栏**（`lib/ui/windows_title_bar.dart`、`windows/runner/flutter_window.cpp`）：通过 `nier/window` 通道支持原生 DWM 亮暗同步、透明/纯色/渐变/图片标题栏、边缘缩放、最大化不遮挡任务栏（`WM_GETMINMAXINFO`）与窗口四角独立圆角裁剪（`SetWindowRgn`）；
+- **控制器端口动态分配与随机秘钥**（`lib/core/windows_bridge.dart`）：启动 `mihomo.exe` 时自动寻找空闲本地端口并随机生成 192 位 `secret`，默认启用 `find-process-mode: always`；
+- **TUN 模式与提权自启**（`lib/services/windows_admin.dart`、`lib/services/windows_integration.dart`）：仅在开启 TUN 时申请管理员权限；开启开机自启时自动注册计划任务（`Nier`，`-RunLevel Highest`）静默提权启动；启动阶段若未获权限则直接退出当前非提权实例；重启后自动恢复上次连接状态（`nier.core.last_connected.v1`）；
+- **Windows 应用分流与拖拽选择**（`lib/services/windows_apps.dart`、`windows/runner/flutter_window.cpp`）：通过开始菜单快捷方式与注册表枚举已安装应用，支持原生 `WM_DROPFILES` 拖入 `.lnk` / `.exe`、浏览选择与手动输入；完整路径自动生成 `PROCESS-PATH`，纯进程名生成 `PROCESS-NAME`；
+- **单实例与版本冲突检查**（`lib/services/single_instance.dart`）：同版本重复启动时唤醒已有窗口，提权重启时支持 `--elevated-relaunch --wait-pid=` 等待旧实例释放锁；不同版本提示先关闭当前实例；
+- **自定义 / 原生标题栏与窗口动画**（`lib/ui/windows_title_bar.dart`、`windows/runner/flutter_window.cpp`、`windows/runner/genie_animator.cpp`）：通过 `nier/window` 通道支持原生 DWM 亮暗同步、五档标题栏、边缘缩放、拖拽缩放防抖（`140ms`）、四角独立圆角裁剪、多屏感知 Genie 最小化/恢复、预计算 `StretchBlt` 的 Accordion 弹性最大化/还原动画与 CRT 退出动画；
 - **统一关闭行为与托盘菜单**：原生与自定义标题栏共用「本次关闭窗口想要如何做？」询问弹窗（`取消` / `停止程序` / `关闭窗口` + `记住并以后不再询问`）；托盘右键菜单提供订阅二级菜单、连接/断开、模式切换与快速测速；
-- **Inno Setup 安装器**（`installer/nier.iss`、`installer/Languages/ChineseSimplified.isl`）：简体中文向导、固定 `AppId` 记忆目录、保留 `Make New Folder` 按钮并自动补齐 `\Nier` 子目录、`DisableDirPage=no`、安装/卸载前自动终止 `nier.exe` / `mihomo.exe`、排除 `data\` 用户数据目录实现无损覆盖升级。
+- **Inno Setup 安装器**（`installer/nier.iss`、`installer/Languages/ChineseSimplified.isl`）：简体中文向导、固定 `AppId` 记忆目录、保留新建文件夹按钮并自动补齐 `\Nier` 子目录、安装/卸载前仅终止自身目录下的 `nier.exe` / `mihomo.exe`（高权限占用时按需提权清理）、卸载清理计划任务、排除 `data\` 用户数据目录实现无损覆盖升级。
 
 ### 14. 内置 MCP 服务
 
@@ -205,7 +213,8 @@ Android 13+ 在应用启动时申请 `POST_NOTIFICATIONS` 运行时权限。
   - 默认监听 `127.0.0.1:19780`，端口可配置为 `1024～65535`；
   - 默认仅本机访问；可开启「允许局域网访问」监听 `0.0.0.0`，用于跨设备/手机端联调，需注意 Token 保密；
   - 使用随机 Bearer Token 鉴权（`Authorization: Bearer <token>`），支持热轮换；UI 可复制 URL、Header、JSON 与 TOML 配置；
-- 提供 17 个工具，覆盖状态/启停与模式切换、订阅与节点选择、延迟测速、连接与日志排障、规则校验、覆写模块读写热重载（`nier_save_override`、`nier_delete_override`）、`routing-templates` 自定义分流模板，以及 `nier_help` 自描述帮助；
+- `lib/services/mcp_log_store.dart` 实现本地调用审计日志（`<appSupportDirectory>/mcp/calls.log`，JSONL 格式），串行写入记录调用方（优先记忆 `initialize` 上报的 `clientInfo`，否则回退 `Origin` / `User-Agent` / 远端 IP）、工具/方法、参数摘要、耗时与错误；上限默认 `10 MB`（支持 `1～500 MB` 数字输入设置），超限时先淘汰最早的完整记录再写入；
+- 提供 17 个工具，覆盖状态/启停与模式切换、订阅与节点选择、延迟测速、连接（返回 `process` / `process_path`）与日志排障、规则校验、覆写模块读写热重载（`nier_save_override`、`nier_delete_override`）、`routing-templates` 自定义分流模板，以及 `nier_help` 自描述帮助；
 - MCP 变更代理相关状态后会刷新客户端 UI；UI 不可见时按可见性策略避免无意义重建。
 
 ### 15. 应用图标
