@@ -37,3 +37,6 @@ final releaseMemoryInBackgroundProvider =
 
 /// 应用当前是否处于后台（用于销毁界面树、释放图片等 GUI 资源）。
 final appBackgroundedProvider = StateProvider<bool>((ref) => false);
+
+/// 临时禁止后台销毁 UI 树的引用计数（例如拉起系统相册/文件选择器期间）。
+final suppressBackgroundTeardownProvider = StateProvider<int>((ref) => 0);

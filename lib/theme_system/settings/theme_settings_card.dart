@@ -11,6 +11,7 @@ import '../app_theme_settings.dart';
 import '../liquid_glass_settings.dart';
 import '../theme_asset_service.dart';
 import '../theme_controller.dart';
+import '../../services/app_performance_settings.dart';
 import '../../services/font_size_settings.dart';
 import '../../services/system_fonts.dart';
 import 'background_image_editor_page.dart';
@@ -880,9 +881,16 @@ class _ThemeSettingsCardBodyState
   }
 
   Future<void> _pickTitleBarImage() async {
-    final path = await ref
-        .read(themeAssetServiceProvider)
-        .pickAndCopyBackgroundImage();
+    final suppress = ref.read(suppressBackgroundTeardownProvider.notifier);
+    suppress.state++;
+    String? path;
+    try {
+      path = await ref
+          .read(themeAssetServiceProvider)
+          .pickAndCopyBackgroundImage();
+    } finally {
+      suppress.state = (suppress.state - 1).clamp(0, 1 << 20);
+    }
     if (path == null || !mounted) return;
     final initial = ref
         .read(themeSettingsProvider)
@@ -915,18 +923,24 @@ class _ThemeSettingsCardBodyState
   }
 
   Future<void> _pickFont(AppThemeSettings settings) async {
-    final result = await showFontPicker(
-      context,
-      currentFamily: settings.fontFamily,
-    );
-    if (result == null || !mounted) return;
-    await _run(
-      () => ref
-          .read(themeSettingsProvider.notifier)
-          .update(
-            (current) => current.copyWith(fontFamily: result.family),
-          ),
-    );
+    final suppress = ref.read(suppressBackgroundTeardownProvider.notifier);
+    suppress.state++;
+    try {
+      final result = await showFontPicker(
+        context,
+        currentFamily: settings.fontFamily,
+      );
+      if (result == null || !mounted) return;
+      await _run(
+        () => ref
+            .read(themeSettingsProvider.notifier)
+            .update(
+              (current) => current.copyWith(fontFamily: result.family),
+            ),
+      );
+    } finally {
+      suppress.state = (suppress.state - 1).clamp(0, 1 << 20);
+    }
   }
 
   Future<void> _pickColor(
@@ -975,7 +989,14 @@ class _ThemeSettingsCardBodyState
   Future<void> _editBackgroundImage(BuildContext context) async {
     await _run(() async {
       final service = ref.read(themeAssetServiceProvider);
-      final copiedPath = await service.pickAndCopyBackgroundImage();
+      final suppress = ref.read(suppressBackgroundTeardownProvider.notifier);
+      suppress.state++;
+      String? copiedPath;
+      try {
+        copiedPath = await service.pickAndCopyBackgroundImage();
+      } finally {
+        suppress.state = (suppress.state - 1).clamp(0, 1 << 20);
+      }
       if (copiedPath == null) return;
       var saved = false;
       try {
