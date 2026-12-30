@@ -765,21 +765,22 @@ class GithubAppUpdateService implements AppUpdateService {
   }
 }
 
-/// 版本号比较：返回负数表示 left < right。
+/// 版本号解析：支持常规 3 段（如 `0.2.4`）与版本内修复 4 段（如 `0.2.4.1`），缺省段按 `0` 处理。
 List<int> parseVersionNumbers(String value) {
   final normalized = value.trim().replaceFirst(RegExp(r'^[vV]'), '');
   final core = normalized.split('-').first.split('+').first;
   final parts = core.split('.');
   return [
-    for (var index = 0; index < 3; index++)
+    for (var index = 0; index < 4; index++)
       if (index < parts.length) int.tryParse(parts[index]) ?? 0 else 0,
   ];
 }
 
+/// 版本号比较：返回负数表示 left < right（`0.2.4` < `0.2.4.1` < `0.2.4.2` < `0.2.5`）。
 int compareVersions(String left, String right) {
   final leftParts = parseVersionNumbers(left);
   final rightParts = parseVersionNumbers(right);
-  for (var index = 0; index < 3; index++) {
+  for (var index = 0; index < 4; index++) {
     final delta = leftParts[index].compareTo(rightParts[index]);
     if (delta != 0) {
       return delta;

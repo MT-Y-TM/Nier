@@ -126,7 +126,12 @@ jobs:
         run: bash tool/build_core.sh arm64
 
       - name: Build Android release APK
-        run: flutter build apk --release --target-platform android-arm64
+        run: |
+          TAG="${GITHUB_REF_NAME#v}"
+          BUILD_NUMBER=$(awk '/^version:/ { print $2 }' pubspec.yaml | cut -d+ -f2)
+          if [ -z "$BUILD_NUMBER" ]; then BUILD_NUMBER="1"; fi
+          echo "Building Android with build-name=${TAG}, build-number=${BUILD_NUMBER}"
+          flutter build apk --release --target-platform android-arm64 --build-name="${TAG}" --build-number="${BUILD_NUMBER}"
 
       - name: Verify ARM64-only APK
         run: |
@@ -204,7 +209,13 @@ jobs:
         run: flutter pub get
 
       - name: Build Windows portable release
-        run: flutter build windows --release
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}".TrimStart("v")
+          $verLine = (Get-Content pubspec.yaml | Where-Object { $_ -match '^version:\s*' } | Select-Object -First 1)
+          $buildNumber = if ($verLine -match '\+(\d+)') { $matches[1] } else { "1" }
+          Write-Host "Building Windows with build-name=$tag, build-number=$buildNumber"
+          flutter build windows --release --build-name="$tag" --build-number="$buildNumber"
 
       - name: Verify Windows bundle
         shell: pwsh
@@ -258,8 +269,12 @@ jobs:
         run: |
           VERSION=$(awk '/^version:/ { print $2 }' pubspec.yaml | cut -d+ -f1)
           TAG="${GITHUB_REF_NAME#v}"
-          if [ "$VERSION" != "$TAG" ]; then
-            echo "Tag ($TAG) does not match pubspec version ($VERSION)" >&2
+          if [ "$VERSION" = "$TAG" ]; then
+            echo "Exact 3-segment release match: $TAG"
+          elif echo "$TAG" | grep -Eq "^${VERSION//./\\.}\.[0-9]+$"; then
+            echo "4-segment hotfix release match: tag=$TAG base=$VERSION"
+          else
+            echo "Tag ($TAG) does not match pubspec version ($VERSION or ${VERSION}.<N>)" >&2
             exit 1
           fi
 
